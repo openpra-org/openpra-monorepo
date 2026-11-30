@@ -82,7 +82,7 @@ services:
     image: ${IMAGE_BACKEND}
     <<: *shared-nestjs_conf
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3000/q/job-types"]
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/q/health').then((response) => process.exit(response.ok ? 0 : 1), () => process.exit(1))"]
       <<: *healthcheck-fragments
     command: "node dist/src/main.js"
     environment:

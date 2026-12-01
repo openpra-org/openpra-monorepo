@@ -28,6 +28,10 @@ export class ScMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.scWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.scWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown } | null> {
     const doc = await this.scWorkbookModel.findOne({ workbookId }).exec();
     if (!doc) return null;

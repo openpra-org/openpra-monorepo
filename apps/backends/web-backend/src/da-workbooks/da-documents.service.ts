@@ -4,7 +4,9 @@ import { Client } from "minio";
 import { Model } from "mongoose";
 import { randomUUID } from "crypto";
 import { ProjectsService } from "../projects/projects.service";
+import type { Readable } from "stream";
 import { WorkbookRolesService, type WorkbookRoleName } from "../workbooks/workbook-roles.service";
+import { WorkbookDocumentRegistry, type WorkbookBundleFile, type WorkbookDocumentStore } from "../workbooks/workbook-document-registry";
 import { DaWorkbook, type DaWorkbookDocument } from "./da-workbook.schema";
 import { DaWorkbookFile, type DaWorkbookDocumentDocument } from "./da-workbook-document.schema";
 
@@ -43,7 +45,9 @@ interface ActingUser {
 }
 
 @Injectable()
-export class DaDocumentsService implements OnModuleInit {
+export class DaDocumentsService implements OnModuleInit, WorkbookDocumentStore {
+  readonly elementCode = "DA";
+  readonly maxBytes = MAX_BYTES;
   private readonly logger = new Logger(DaDocumentsService.name);
   private client!: Client;
   private bucket!: string;
@@ -53,6 +57,7 @@ export class DaDocumentsService implements OnModuleInit {
     @InjectModel(DaWorkbookFile.name) private readonly daDocModel: Model<DaWorkbookDocumentDocument>,
     private readonly projectsService: ProjectsService,
     private readonly rolesService: WorkbookRolesService,
+    private readonly documentRegistry: WorkbookDocumentRegistry,
   ) {}
 
   onModuleInit(): void {
@@ -72,6 +77,7 @@ export class DaDocumentsService implements OnModuleInit {
 
     this.client = new Client({ endPoint: endpoint, port, useSSL, accessKey, secretKey });
     this.bucket = bucket;
+    this.documentRegistry.register(this);
     void this.ensureBucket();
   }
 
@@ -157,6 +163,23 @@ export class DaDocumentsService implements OnModuleInit {
     if (!doc) throw new NotFoundException("Document not found");
     const url = await this.client.presignedGetObject(this.bucket, doc.minioKey, 60 * 5);
     return { url, filename: doc.filename };
+  }
+
+  async bundleFiles(workbookId: string): Promise<WorkbookBundleFile[]> {
+    const docs = await this.daDocModel.find({ workbookId }).sort({ createdAt: 1 }).exec();
+    return docs.map((d) => ({ documentId: d.documentId, filename: d.filename, mimeType: d.mimeType, size: d.size, details: {} }));
+  }
+
+  async readBundleFile(workbookId: string, documentId: string): Promise<Readable> {
+    const doc = await this.daDocModel.findOne({ workbookId, documentId }).exec();
+    if (!doc) throw new NotFoundException("Document not found");
+    return this.client.getObject(this.bucket, doc.minioKey);
+  }
+
+  async addBundleFile(workbookId: string, file: WorkbookBundleFile, content: Buffer, uploadedBy: string): Promise<void> {
+    const minioKey = `${workbookId}/${file.documentId}-${file.filename}`;
+    await this.client.putObject(this.bucket, minioKey, content, content.length, { "Content-Type": file.mimeType });
+    await this.daDocModel.create({ documentId: file.documentId, workbookId, filename: file.filename, mimeType: file.mimeType, size: content.length, minioKey, uploadedBy });
   }
 
   async removeAllForWorkbook(workbookId: string): Promise<void> {

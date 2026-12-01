@@ -20,6 +20,7 @@ function WorkspaceLegacy({
   onTogglePin,
   onRename,
   onDuplicate,
+  onExport,
   onShare,
   onOpenSharing,
   onToggleArchive,
@@ -37,6 +38,7 @@ function WorkspaceLegacy({
   onTogglePin: () => void;
   onRename: () => void;
   onDuplicate: () => void;
+  onExport?: () => void;
   onShare: () => void;
   onOpenSharing?: () => void;
   onToggleArchive: () => void;
@@ -119,6 +121,7 @@ function WorkspaceLegacy({
                 onTogglePin={onTogglePin}
                 onRename={onRename}
                 onDuplicate={onDuplicate}
+                onExport={onExport}
                 onShare={onShare}
                 onToggleArchive={onToggleArchive}
                 onDelete={onDelete}

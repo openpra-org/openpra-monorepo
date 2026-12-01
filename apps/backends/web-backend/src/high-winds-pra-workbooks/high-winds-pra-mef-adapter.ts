@@ -5,7 +5,7 @@ import { reviewBlockingHighWindsPraDiagnostics, synchronizeHighWindsPraDerivedRe
 import { HighWindsPRASchema } from "interfaces-mef-types/zod/high-winds/high-winds-pra";
 import { stripNulls } from "../pos-workbooks/mef-normalize";
 import { HIGH_WINDS_PRA_EXAMPLES, exampleWorkbookName } from "../example-workbooks/seeds";
-import { WorkbookElementRegistry, type WorkbookElementAdapter, type WorkbookExampleVariant } from "../workbooks/workbook-element-registry";
+import { WorkbookElementRegistry, withModifiedDates, type WorkbookElementAdapter, type WorkbookExampleVariant, type WorkbookSaveOptions } from "../workbooks/workbook-element-registry";
 import { createBlankHighWindsPra } from "./blank-high-winds-pra";
 import { HighWindsPraWorkbook, type HighWindsPraWorkbookDocument } from "./high-winds-pra-workbook.schema";
 import { HighWindsPraWorkbooksService } from "./high-winds-pra-workbooks.service";
@@ -26,17 +26,21 @@ export class HighWindsPraMefAdapter implements WorkbookElementAdapter, OnModuleI
     await this.workbookModel.create({ workbookId, projectId, ownerUsername, mef: createBlankHighWindsPra(name, ownerUsername) });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.workbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown } | null> {
     const doc = await this.workbookModel.findOne({ workbookId }).exec();
     return doc ? { projectId: doc.projectId, ownerUsername: doc.ownerUsername, mef: doc.mef } : null;
   }
 
-  async save(workbookId: string, mef: unknown): Promise<unknown> {
+  async save(workbookId: string, mef: unknown, _expectedRevision?: number, options?: WorkbookSaveOptions): Promise<unknown> {
     const doc = await this.workbookModel.findOne({ workbookId }).exec();
     if (!doc) throw new BadRequestException("High Winds PRA workbook not found");
     const parsed = HighWindsPRASchema.safeParse(stripNulls(mef));
     if (!parsed.success) throw new BadRequestException(`Invalid High Winds PRA workbook payload: ${parsed.error.message}`);
-    doc.mef = synchronizeHighWindsPraDerivedRegisters(parsed.data);
+    doc.mef = withModifiedDates(synchronizeHighWindsPraDerivedRegisters(parsed.data), parsed.data, options);
     await doc.save();
     return doc.mef;
   }

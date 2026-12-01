@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import { EventSequenceAnalysisSchema } from "interfaces-mef-types/zod/es/event-sequence-analysis";
+import { withEndStateCatalog } from "interfaces-mef-types/es/es-end-states";
 import { WorkbookElementRegistry, type WorkbookElementAdapter, type WorkbookExampleVariant } from "../workbooks/workbook-element-registry";
 import { ES_EXAMPLES, exampleWorkbookName } from "../example-workbooks/seeds";
 import { EsWorkbooksService } from "./es-workbooks.service";
@@ -30,8 +31,12 @@ export class EsMefAdapter implements WorkbookElementAdapter, OnModuleInit {
   }
 
   async createBlank(workbookId: string, projectId: string, name: string, ownerUsername: string): Promise<void> {
-    const mef = createBlankEs(name, ownerUsername);
+    const mef = withEndStateCatalog(createBlankEs(name, ownerUsername));
     await this.esWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
+  }
+
+  async remove(workbookId: string): Promise<void> {
+    await this.esWorkbookModel.deleteOne({ workbookId }).exec();
   }
 
   async load(workbookId: string): Promise<{

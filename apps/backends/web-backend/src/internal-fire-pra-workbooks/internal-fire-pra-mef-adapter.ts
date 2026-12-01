@@ -5,7 +5,7 @@ import { reviewBlockingInternalFirePraDiagnostics, synchronizeInternalFirePraDer
 import { InternalFirePRASchema } from "interfaces-mef-types/zod/internal-fire/internal-fire-pra";
 import { INTERNAL_FIRE_PRA_EXAMPLES, exampleWorkbookName } from "../example-workbooks/seeds";
 import { stripNulls } from "../pos-workbooks/mef-normalize";
-import { WorkbookElementRegistry, type WorkbookElementAdapter, type WorkbookExampleVariant } from "../workbooks/workbook-element-registry";
+import { WorkbookElementRegistry, withModifiedDates, type WorkbookElementAdapter, type WorkbookExampleVariant, type WorkbookSaveOptions } from "../workbooks/workbook-element-registry";
 import { createBlankInternalFirePra } from "./blank-internal-fire-pra";
 import { InternalFirePraWorkbook, type InternalFirePraWorkbookDocument } from "./internal-fire-pra-workbook.schema";
 import { InternalFirePraWorkbooksService } from "./internal-fire-pra-workbooks.service";
@@ -26,17 +26,21 @@ export class InternalFirePraMefAdapter implements WorkbookElementAdapter, OnModu
     await this.workbookModel.create({ workbookId, projectId, ownerUsername, mef: createBlankInternalFirePra(name, ownerUsername) });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.workbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown } | null> {
     const doc = await this.workbookModel.findOne({ workbookId }).exec();
     return doc ? { projectId: doc.projectId, ownerUsername: doc.ownerUsername, mef: doc.mef } : null;
   }
 
-  async save(workbookId: string, mef: unknown): Promise<unknown> {
+  async save(workbookId: string, mef: unknown, _expectedRevision?: number, options?: WorkbookSaveOptions): Promise<unknown> {
     const doc = await this.workbookModel.findOne({ workbookId }).exec();
     if (!doc) throw new BadRequestException("Internal Fire PRA workbook not found");
     const parsed = InternalFirePRASchema.safeParse(stripNulls(mef));
     if (!parsed.success) throw new BadRequestException(`Invalid Internal Fire PRA workbook payload: ${parsed.error.message}`);
-    doc.mef = synchronizeInternalFirePraDerivedRegisters(parsed.data);
+    doc.mef = withModifiedDates(synchronizeInternalFirePraDerivedRegisters(parsed.data), parsed.data, options);
     await doc.save();
     return doc.mef;
   }

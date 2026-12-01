@@ -144,15 +144,7 @@ async function postMultipart<T>(path: string, formData: FormData): Promise<T> {
   if (token !== null) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(path, { method: "POST", headers, body: formData });
   if (response.status === 401) { onUnauthorized(); throw new Error("Session expired"); }
-  if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    try {
-      const parsed = JSON.parse(text) as { message?: string };
-      throw new Error(parsed.message ?? text ?? response.statusText);
-    } catch {
-      throw new Error(text || response.statusText);
-    }
-  }
+  if (!response.ok) throw new Error(await readError(response));
   return response.json() as Promise<T>;
 }
 

@@ -34,6 +34,10 @@ export class HrMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.hrWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.hrWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown; revision: number } | null> {
     const doc = await this.hrWorkbookModel.findOne({ workbookId }).exec();
     if (!doc) return null;

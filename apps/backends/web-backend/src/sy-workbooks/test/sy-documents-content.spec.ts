@@ -6,6 +6,7 @@ import { Readable } from "stream";
 import { SyDocumentsService, byteRange } from "../sy-documents.service";
 import { ProjectsService } from "../../projects/projects.service";
 import { WorkbookRolesService } from "../../workbooks/workbook-roles.service";
+import { WorkbookDocumentRegistry } from "../../workbooks/workbook-document-registry";
 
 function query<T>(value: T): { exec: jest.Mock } {
   return { exec: jest.fn().mockResolvedValue(value) };
@@ -26,6 +27,7 @@ describe("SyDocumentsService content", () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         SyDocumentsService,
+        WorkbookDocumentRegistry,
         { provide: getModelToken("SyWorkbook"), useValue: { findOne: jest.fn().mockReturnValue(query({ workbookId: "sy-1", projectId: "project-1" })) } },
         { provide: getModelToken("SyWorkbookFile"), useValue: fileModel },
         { provide: ProjectsService, useValue: { resolveAccess: jest.fn().mockResolvedValue({ doc: {}, role: "viewer" }) } },

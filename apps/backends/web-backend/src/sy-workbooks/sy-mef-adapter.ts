@@ -35,6 +35,10 @@ export class SyMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.syWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.syWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{
     projectId: string;
     ownerUsername: string;

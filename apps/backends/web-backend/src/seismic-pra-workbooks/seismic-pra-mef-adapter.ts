@@ -26,6 +26,10 @@ export class SeismicPraMefAdapter implements WorkbookElementAdapter, OnModuleIni
     await this.workbookModel.create({ workbookId, projectId, ownerUsername, mef: createBlankSeismicPra(name, ownerUsername) });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.workbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown } | null> {
     const doc = await this.workbookModel.findOne({ workbookId }).exec();
     return doc ? { projectId: doc.projectId, ownerUsername: doc.ownerUsername, mef: doc.mef } : null;

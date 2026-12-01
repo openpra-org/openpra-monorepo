@@ -32,6 +32,10 @@ export class RiMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.riWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.riWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown } | null> {
     const doc = await this.riWorkbookModel.findOne({ workbookId }).exec();
     if (!doc) return null;

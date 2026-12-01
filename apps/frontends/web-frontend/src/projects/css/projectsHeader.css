@@ -74,6 +74,9 @@
   .ap__head {
     gap: 14px;
   }
+  .ap__head-l {
+    flex-basis: 100%;
+  }
   .ap__title {
     font-size: 26px;
   }

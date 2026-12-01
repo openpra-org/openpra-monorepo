@@ -4,7 +4,9 @@ import { randomUUID } from "crypto";
 import { Client } from "minio";
 import { Model } from "mongoose";
 import { ProjectsService } from "../projects/projects.service";
+import type { Readable } from "stream";
 import { WorkbookRolesService, type WorkbookRoleName } from "../workbooks/workbook-roles.service";
+import { WorkbookDocumentRegistry, type WorkbookBundleFile, type WorkbookDocumentStore } from "../workbooks/workbook-document-registry";
 import { SeismicPraWorkbookFile, type SeismicPraWorkbookDocumentDocument } from "./seismic-pra-workbook-document.schema";
 import { SeismicPraWorkbook, type SeismicPraWorkbookDocument } from "./seismic-pra-workbook.schema";
 
@@ -34,7 +36,9 @@ interface UploadInput { buffer: Buffer; mimeType: string; size: number; original
 interface ActingUser { username: string }
 
 @Injectable()
-export class SeismicPraDocumentsService implements OnModuleInit {
+export class SeismicPraDocumentsService implements OnModuleInit, WorkbookDocumentStore {
+  readonly elementCode = "S";
+  readonly maxBytes = MAX_BYTES;
   private readonly logger = new Logger(SeismicPraDocumentsService.name);
   private client!: Client;
   private bucket!: string;
@@ -44,6 +48,7 @@ export class SeismicPraDocumentsService implements OnModuleInit {
     @InjectModel(SeismicPraWorkbookFile.name) private readonly documentModel: Model<SeismicPraWorkbookDocumentDocument>,
     private readonly projectsService: ProjectsService,
     private readonly rolesService: WorkbookRolesService,
+    private readonly documentRegistry: WorkbookDocumentRegistry,
   ) {}
 
   onModuleInit(): void {
@@ -62,6 +67,7 @@ export class SeismicPraDocumentsService implements OnModuleInit {
       secretKey,
     });
     this.bucket = process.env["MINIO_SEISMIC_PRA_DOCUMENTS_BUCKET"] ?? "seismic-pra-workbook-documents";
+    this.documentRegistry.register(this);
     void this.ensureBucket();
   }
 
@@ -140,6 +146,23 @@ export class SeismicPraDocumentsService implements OnModuleInit {
     const document = await this.documentModel.findOne({ workbookId, documentId }).exec();
     if (!document) throw new NotFoundException("Document not found");
     return { url: await this.client.presignedGetObject(this.bucket, document.minioKey, 60 * 5), filename: document.filename };
+  }
+
+  async bundleFiles(workbookId: string): Promise<WorkbookBundleFile[]> {
+    const docs = await this.documentModel.find({ workbookId }).sort({ createdAt: 1 }).exec();
+    return docs.map((d) => ({ documentId: d.documentId, filename: d.filename, mimeType: d.mimeType, size: d.size, details: {} }));
+  }
+
+  async readBundleFile(workbookId: string, documentId: string): Promise<Readable> {
+    const doc = await this.documentModel.findOne({ workbookId, documentId }).exec();
+    if (!doc) throw new NotFoundException("Document not found");
+    return this.client.getObject(this.bucket, doc.minioKey);
+  }
+
+  async addBundleFile(workbookId: string, file: WorkbookBundleFile, content: Buffer, uploadedBy: string): Promise<void> {
+    const minioKey = `${workbookId}/${file.documentId}-${file.filename}`;
+    await this.client.putObject(this.bucket, minioKey, content, content.length, { "Content-Type": file.mimeType });
+    await this.documentModel.create({ documentId: file.documentId, workbookId, filename: file.filename, mimeType: file.mimeType, size: content.length, minioKey, uploadedBy });
   }
 
   async removeAllForWorkbook(workbookId: string): Promise<void> {

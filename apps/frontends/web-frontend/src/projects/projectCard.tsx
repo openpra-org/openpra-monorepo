@@ -11,6 +11,7 @@ interface ProjectCardProps {
   onTogglePin: () => void;
   onRename: () => void;
   onDuplicate: () => void;
+  onExport?: () => void;
   onShare: () => void;
   onToggleArchive: () => void;
   onDelete: () => void;

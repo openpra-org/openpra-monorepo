@@ -4,7 +4,9 @@ import { Client } from "minio";
 import { Model } from "mongoose";
 import { randomUUID } from "crypto";
 import { ProjectsService } from "../projects/projects.service";
+import type { Readable } from "stream";
 import { WorkbookRolesService, type WorkbookRoleName } from "../workbooks/workbook-roles.service";
+import { WorkbookDocumentRegistry, type WorkbookBundleFile, type WorkbookDocumentStore } from "../workbooks/workbook-document-registry";
 import { RcWorkbook, type RcWorkbookDocument } from "./rc-workbook.schema";
 import { RcWorkbookFile, type RcWorkbookDocumentDocument } from "./rc-workbook-document.schema";
 
@@ -42,8 +44,12 @@ interface ActingUser {
   username: string;
 }
 
+const BUNDLE_FLAGS = ["caseArtifactOriginal", "sourceTermOriginal", "siteInputOriginal", "responseInputOriginal", "weatherInputOriginal", "transportInputOriginal", "doseInputOriginal"] as const;
+
 @Injectable()
-export class RcDocumentsService implements OnModuleInit {
+export class RcDocumentsService implements OnModuleInit, WorkbookDocumentStore {
+  readonly elementCode = "RC";
+  readonly maxBytes = MAX_BYTES;
   private readonly logger = new Logger(RcDocumentsService.name);
   private client!: Client;
   private bucket!: string;
@@ -53,6 +59,7 @@ export class RcDocumentsService implements OnModuleInit {
     @InjectModel(RcWorkbookFile.name) private readonly rcDocModel: Model<RcWorkbookDocumentDocument>,
     private readonly projectsService: ProjectsService,
     private readonly rolesService: WorkbookRolesService,
+    private readonly documentRegistry: WorkbookDocumentRegistry,
   ) {}
 
   onModuleInit(): void {
@@ -72,6 +79,7 @@ export class RcDocumentsService implements OnModuleInit {
 
     this.client = new Client({ endPoint: endpoint, port, useSSL, accessKey, secretKey });
     this.bucket = bucket;
+    this.documentRegistry.register(this);
     void this.ensureBucket();
   }
 
@@ -185,6 +193,23 @@ export class RcDocumentsService implements OnModuleInit {
     if (!file) return;
     await this.client.removeObject(this.bucket, file.minioKey);
     await file.deleteOne();
+  }
+
+  async bundleFiles(workbookId: string): Promise<WorkbookBundleFile[]> {
+    const docs = await this.rcDocModel.find({ workbookId }).sort({ createdAt: 1 }).exec();
+    return docs.map((d) => ({ documentId: d.documentId, filename: d.filename, mimeType: d.mimeType, size: d.size, details: Object.fromEntries(BUNDLE_FLAGS.filter((flag) => d[flag] === true).map((flag) => [flag, true])) }));
+  }
+
+  async readBundleFile(workbookId: string, documentId: string): Promise<Readable> {
+    const doc = await this.rcDocModel.findOne({ workbookId, documentId }).exec();
+    if (!doc) throw new NotFoundException("Document not found");
+    return this.client.getObject(this.bucket, doc.minioKey);
+  }
+
+  async addBundleFile(workbookId: string, file: WorkbookBundleFile, content: Buffer, uploadedBy: string): Promise<void> {
+    const minioKey = `${workbookId}/${file.documentId}-${file.filename}`;
+    await this.client.putObject(this.bucket, minioKey, content, content.length, { "Content-Type": file.mimeType });
+    await this.rcDocModel.create({ documentId: file.documentId, workbookId, filename: file.filename, mimeType: file.mimeType, size: content.length, minioKey, uploadedBy, ...Object.fromEntries(BUNDLE_FLAGS.filter((flag) => file.details[flag] === true).map((flag) => [flag, true])) });
   }
 
   async removeAllForWorkbook(workbookId: string, preserveSourceTerms = false): Promise<void> {

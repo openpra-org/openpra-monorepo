@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { MongooseModule } from "@nestjs/mongoose";
+import { MulterModule } from "@nestjs/platform-express";
 import { AuthModule } from "./auth/auth.module";
 import { OrgsModule } from "./orgs/orgs.module";
 import { ProjectsModule } from "./projects/projects.module";
@@ -32,10 +33,27 @@ import { ExternalFloodPraWorkbooksModule } from "./external-flood-pra-workbooks/
 import { OtherHazardsPraWorkbooksModule } from "./other-hazards-pra-workbooks/other-hazards-pra-workbooks.module";
 import { AnalyticsModule } from "./analytics/analytics.module";
 import { NewlyDevelopedMethodsModule } from "./newly-developed-methods/newly-developed-methods.module";
+import { ProjectBundlesModule } from "./project-bundles/project-bundles.module";
+
+function utf8FileName(name: string): string {
+  const bytes = Buffer.from(name, "latin1");
+  if (bytes.toString("latin1") !== name) return name;
+  const text = bytes.toString("utf8");
+  return Buffer.from(text, "utf8").equals(bytes) ? text : name;
+}
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: "apps/backends/web-backend/.env" }),
+    {
+      ...MulterModule.register({
+        fileFilter: (_request, file, accept) => {
+          file.originalname = utf8FileName(file.originalname);
+          accept(null, true);
+        },
+      }),
+      global: true,
+    },
     MongooseModule.forRootAsync({
       useFactory: () => ({
         uri: process.env["MONGO_URI"] ?? "mongodb://127.0.0.1:27017/openpra",
@@ -72,6 +90,7 @@ import { NewlyDevelopedMethodsModule } from "./newly-developed-methods/newly-dev
     ExternalFloodPraWorkbooksModule,
     OtherHazardsPraWorkbooksModule,
     NewlyDevelopedMethodsModule,
+    ProjectBundlesModule,
   ],
 })
 export class AppModule {}

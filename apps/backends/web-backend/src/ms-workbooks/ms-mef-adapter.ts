@@ -28,6 +28,10 @@ export class MsMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.msWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.msWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown } | null> {
     const doc = await this.msWorkbookModel.findOne({ workbookId }).exec();
     if (!doc) return null;

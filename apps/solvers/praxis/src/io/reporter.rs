@@ -612,6 +612,48 @@ fn write_sil_section<W: Write>(writer: &mut Writer<W>, sil: &Sil) -> Result<()> 
     Ok(())
 }
 
+/// Writes the input sampler with its resolution bound and the count rule of a run, when
+/// the run config holds them.
+pub(crate) fn write_sampler_and_count_rule<W: Write>(
+    writer: &mut Writer<W>,
+    cfg: &MonteCarloRunConfig,
+) -> Result<()> {
+    if let Some(sampler) = &cfg.sampler {
+        let mut elem = BytesStart::new("sampler");
+        elem.push_attribute(("name", sampler.name.as_str()));
+        elem.push_attribute(("omega", sampler.omega_bits.to_string().as_str()));
+        elem.push_attribute(("inputs", sampler.inputs.to_string().as_str()));
+        elem.push_attribute((
+            "smallest-input",
+            sampler.smallest_input.to_string().as_str(),
+        ));
+        elem.push_attribute((
+            "resolution-bound",
+            sampler.resolution_bound.to_string().as_str(),
+        ));
+        elem.push_attribute((
+            "inputs-never-realized",
+            sampler.inputs_never_realized.to_string().as_str(),
+        ));
+        writer.write_event(Event::Empty(elem))?;
+    }
+    if let Some(rule) = &cfg.count_rule {
+        let mut elem = BytesStart::new("count-rule");
+        elem.push_attribute(("k", rule.k.to_string().as_str()));
+        elem.push_attribute(("epsilon", rule.epsilon.to_string().as_str()));
+        elem.push_attribute(("confidence", rule.confidence.to_string().as_str()));
+        elem.push_attribute(("guarantee-holds", rule.guarantee_holds.to_string().as_str()));
+        elem.push_attribute(("reached", rule.tau_k.is_some().to_string().as_str()));
+        if let Some(tau) = rule.tau_k {
+            elem.push_attribute(("tau-k", tau.to_string().as_str()));
+        }
+        elem.push_attribute(("hits", rule.hits.to_string().as_str()));
+        elem.push_attribute(("samples", rule.samples.to_string().as_str()));
+        writer.write_event(Event::Empty(elem))?;
+    }
+    Ok(())
+}
+
 fn write_monte_carlo_section<W: Write>(
     writer: &mut Writer<W>,
     mc: &MonteCarloResult,
@@ -656,6 +698,8 @@ fn write_monte_carlo_section<W: Write>(
             elem.push_attribute(("omega", params.omega.to_string().as_str()));
             writer.write_event(Event::Empty(elem))?;
         }
+
+        write_sampler_and_count_rule(writer, cfg)?;
 
         if cfg.early_stop.is_some() {
             writer.write_event(Event::Start(BytesStart::new("convergence")))?;

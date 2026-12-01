@@ -182,6 +182,8 @@ pub fn write_results_with_monte_carlo<W: Write>(
             writer.write_event(Event::Empty(elem))?;
         }
 
+        crate::io::reporter::write_sampler_and_count_rule(writer, cfg)?;
+
         if cfg.early_stop.is_some() {
             writer.write_event(Event::Start(BytesStart::new("convergence")))?;
 
@@ -462,6 +464,8 @@ mod tests {
             burn_in: None,
             confidence: None,
             policy: None,
+            sampler: None,
+            count_rule: None,
         };
 
         let mut writer = Writer::new(Vec::new());

@@ -1,5 +1,6 @@
 use crate::algorithms::pdag::Connective;
 use crate::mc::bitpack::Bitpack;
+#[cfg(test)]
 use crate::mc::bitpack::{get_lane, set_lane, OMEGA};
 use crate::mc::plan::{GateDescriptor, GateInput};
 
@@ -83,6 +84,10 @@ fn eval_iff(operands: &[GateInput], node_words: &[Bitpack]) -> Bitpack {
     all_true | all_false
 }
 
+/// At least `k` of the `n` operands, over all 64 lanes at once. Word `c[m]` holds the lanes
+/// with at least `m + 1` ones among the operands read so far, so that each operand costs
+/// `2 target` word operations with `target = min(k, n - k + 1)`; when `k` exceeds that, the
+/// gate counts zeros, since at least `k` ones are at most `n - k` zeros.
 #[inline]
 fn eval_atleast(operands: &[GateInput], node_words: &[Bitpack], k: usize) -> Bitpack {
     let n = operands.len();
@@ -93,24 +98,35 @@ fn eval_atleast(operands: &[GateInput], node_words: &[Bitpack], k: usize) -> Bit
         return 0u64;
     }
 
-    let mut out = 0u64;
-    for lane in 0..OMEGA {
-        let mut count = 0usize;
-        for op in operands {
-            let mut v = get_lane(node_words[op.index.unsigned_abs() as usize], lane);
-            if op.is_negated {
-                v = !v;
-            }
-            if v {
-                count += 1;
-                if count >= k {
-                    break;
-                }
-            }
+    let count_zeros = k > n - k + 1;
+    let target = if count_zeros { n - k + 1 } else { k };
+
+    let mut small = [0u64; 64];
+    let mut large = Vec::new();
+    let counters: &mut [u64] = if target <= small.len() {
+        &mut small[..target]
+    } else {
+        large.resize(target, 0u64);
+        &mut large[..]
+    };
+
+    for op in operands {
+        let mut x = operand_word(op, node_words);
+        if count_zeros {
+            x = !x;
         }
-        set_lane(&mut out, lane, count >= k);
+        for m in (1..target).rev() {
+            counters[m] |= counters[m - 1] & x;
+        }
+        counters[0] |= x;
     }
-    out
+
+    let reached = counters[target - 1];
+    if count_zeros {
+        !reached
+    } else {
+        reached
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +228,42 @@ mod tests {
                     arity,
                     0xC0FFEE_u64 ^ ((ci as u64) << 16) ^ (arity as u64),
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn packed_atleast_matches_scalar_for_wide_gates_and_every_k() {
+        for arity in [7usize, 12, 20, 70] {
+            let mut rng = ChaCha8Rng::seed_from_u64(0xA7_1EA5 ^ arity as u64);
+            let mut node_words = vec![0u64; arity + 1];
+            let mut gate_inputs = Vec::with_capacity(arity);
+            for i in 0..arity {
+                let idx = (i + 1) as i32;
+                node_words[idx as usize] = rng.gen();
+                gate_inputs.push(GateInput {
+                    index: idx,
+                    is_negated: rng.gen::<bool>() && rng.gen::<bool>(),
+                });
+            }
+            for k in 0..=arity + 1 {
+                let desc = GateDescriptor {
+                    connective: Connective::AtLeast,
+                    operands: gate_inputs.clone(),
+                    min_number: Some(k),
+                };
+                let out = eval_gate_word(&desc, &node_words);
+                for lane in 0..OMEGA {
+                    let count = gate_inputs
+                        .iter()
+                        .filter(|op| get_lane(node_words[op.index as usize], lane) != op.is_negated)
+                        .count();
+                    assert_eq!(
+                        get_lane(out, lane),
+                        count >= k,
+                        "arity={arity} k={k} lane={lane}"
+                    );
+                }
             }
         }
     }

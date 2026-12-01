@@ -1,4 +1,6 @@
-use crate::cli::args::{Algorithm, Analysis, Approximation, Args, Backend, Vrt as CliVrt};
+use crate::cli::args::{
+    Algorithm, Analysis, Approximation, Args, Backend, Sampler as CliSampler, Vrt as CliVrt,
+};
 use crate::cli::metadata::{
     display_zbdd_metadata, prompt_for_limits_with_defaults, ZbddSequenceMetadata,
 };
@@ -14,7 +16,9 @@ use praxis::algorithms::mocus::{CutSet, Mocus};
 use praxis::algorithms::noncoherent_mocus::NonCoherentMocus;
 use praxis::algorithms::pdag::{NodeIndex, Pdag};
 use praxis::algorithms::zbdd_engine::ZbddEngine;
-use praxis::mc::core::{ConvergenceSettings, VrtMode, VrtSettings};
+use praxis::mc::core::{ConvergenceSettings, CountRuleReport, SamplerReport, VrtMode, VrtSettings};
+use praxis::mc::count_rule::CountRule;
+use praxis::mc::cpu_engine::InputSampler;
 use praxis::mc::plan::{choose_run_params_for_num_trials, RunParams};
 use praxis::mc::DpMonteCarloAnalysis;
 
@@ -947,26 +951,6 @@ pub fn run_post_event_tree(
             }
         }
 
-        let mc_analysis = if let Some(params) = explicit_params {
-            DpMonteCarloAnalysis::with_run_params(&fault_tree, params)?
-        } else {
-            DpMonteCarloAnalysis::new(&fault_tree, Some(cli.seed), cli.num_trials as usize)?
-        };
-
-        let backend_requested = match backend {
-            Backend::Cpu => "cpu",
-            Backend::Cuda => "cuda",
-            Backend::Wgpu => "wgpu",
-        }
-        .to_string();
-
-        let convergence = ConvergenceSettings {
-            enabled: cli.early_stop,
-            delta: cli.delta,
-            confidence: cli.confidence,
-            burn_in: cli.burn_in,
-        };
-
         let is_max_events = cli
             .is_max_events
             .map_or(usize::MAX, |events| events as usize);
@@ -988,13 +972,102 @@ pub fn run_post_event_tree(
             },
         };
 
+        let sampler = match (cli.sampler, backend) {
+            (CliSampler::Sliced64, Backend::Cuda | Backend::Wgpu) => {
+                return Err(anyhow::anyhow!(
+                    "--sampler sliced64 runs on the CPU backend only; the GPU kernels use threshold32"
+                )
+                .into());
+            }
+            _ if vrt.mode != VrtMode::None => InputSampler::Threshold32,
+            (CliSampler::Threshold32, _) => InputSampler::Threshold32,
+            (CliSampler::Sliced64, Backend::Cpu) | (CliSampler::Auto, Backend::Cpu) => {
+                InputSampler::Sliced64
+            }
+            (CliSampler::Auto, _) => InputSampler::Threshold32,
+        };
+
+        let count_rule = if cli.uses_count_rule() {
+            if backend != Backend::Cpu {
+                return Err(anyhow::anyhow!(
+                    "--stop-count, --rel-error and --fail-prob run on the CPU backend only"
+                )
+                .into());
+            }
+            if vrt.mode != VrtMode::None {
+                return Err(anyhow::anyhow!("The count rule cannot be combined with --vrt").into());
+            }
+            if cli.early_stop {
+                return Err(anyhow::anyhow!(
+                    "The count rule replaces --early-stop; give one of them"
+                )
+                .into());
+            }
+            let epsilon = cli.rel_error.unwrap_or(0.1);
+            Some(match cli.stop_count {
+                Some(k) => CountRule::new(k, epsilon)?,
+                None => CountRule::from_requirement(epsilon, cli.fail_prob.unwrap_or(0.05))?,
+            })
+        } else {
+            None
+        };
+
+        let mc_analysis = if let Some(params) = explicit_params {
+            DpMonteCarloAnalysis::with_run_params(&fault_tree, params)?
+        } else {
+            DpMonteCarloAnalysis::new(&fault_tree, Some(cli.seed), cli.num_trials as usize)?
+        }
+        .with_sampler(sampler)
+        .with_threads(cli.threads);
+
+        let resolution = mc_analysis.resolution()?;
+        let sampler_report = SamplerReport {
+            name: sampler.name().to_string(),
+            omega_bits: resolution.omega_bits,
+            inputs: resolution.inputs,
+            smallest_input: resolution.smallest_input,
+            resolution_bound: resolution.relative_bound,
+            inputs_never_realized: resolution.inputs_never_realized,
+        };
+
+        let backend_requested = match backend {
+            Backend::Cpu => "cpu",
+            Backend::Cuda => "cuda",
+            Backend::Wgpu => "wgpu",
+        }
+        .to_string();
+
+        let convergence = ConvergenceSettings {
+            enabled: cli.early_stop,
+            delta: cli.delta,
+            confidence: cli.confidence,
+            burn_in: cli.burn_in,
+        };
+
+        let mut count_report: Option<CountRuleReport> = None;
+
         let (backend_used, mc_result) = match backend {
             Backend::Cpu => {
                 if verbose {
-                    eprintln!("Running Monte Carlo simulation on CPU...");
+                    eprintln!(
+                        "Running Monte Carlo simulation on CPU (sampler {})...",
+                        sampler.name()
+                    );
                 }
                 let start = std::time::Instant::now();
-                let result = if vrt.mode == VrtMode::None {
+                let result = if let Some(rule) = count_rule {
+                    let outcome = mc_analysis.run_cpu_count_rule(rule, cli.watch)?;
+                    count_report = Some(CountRuleReport {
+                        k: outcome.rule.k(),
+                        epsilon: outcome.rule.epsilon(),
+                        confidence: outcome.confidence,
+                        guarantee_holds: outcome.guarantee_holds,
+                        tau_k: outcome.tau_k,
+                        hits: outcome.hits,
+                        samples: outcome.samples,
+                    });
+                    count_outcome_result(&outcome)
+                } else if vrt.mode == VrtMode::None {
                     mc_analysis.run_cpu_with_watch_and_convergence(cli.watch, convergence)?
                 } else {
                     mc_analysis.run_cpu_with_watch_convergence_and_vrt(
@@ -1142,14 +1215,19 @@ pub fn run_post_event_tree(
             burn_in: cli.early_stop.then_some(cli.burn_in),
             confidence: cli.early_stop.then_some(cli.confidence),
             policy: cli.early_stop.then_some("wald-linear+log10".to_string()),
+            sampler: Some(sampler_report.clone()),
+            count_rule: count_report.clone(),
         });
 
         if verbose {
             eprintln!("Monte Carlo simulation complete!");
-            eprintln!("Estimated probability: {}", mc_result.probability_estimate);
-            eprintln!("Standard deviation: {}", mc_result.std_dev);
             eprintln!(
-                "95% CI: [{}, {}]",
+                "Estimated probability: {:e}",
+                mc_result.probability_estimate
+            );
+            eprintln!("Standard deviation: {:e}", mc_result.std_dev);
+            eprintln!(
+                "Interval: [{:e}, {:e}]",
                 mc_result.confidence_interval_lower, mc_result.confidence_interval_upper
             );
             eprintln!(
@@ -1164,14 +1242,54 @@ pub fn run_post_event_tree(
             println!("\n=== Monte Carlo Simulation Results ===");
             println!("MC Engine: DPMC");
             println!(
-                "Estimated Probability: {:.6}",
+                "Sampler: {} ({} bits; resolution bound {:.3e} over {} inputs, smallest input {:.3e})",
+                sampler_report.name,
+                sampler_report.omega_bits,
+                sampler_report.resolution_bound,
+                sampler_report.inputs,
+                sampler_report.smallest_input
+            );
+            if sampler_report.inputs_never_realized > 0 {
+                println!(
+                    "Warning: {} inputs with a positive probability below 2^-{} never occur with this sampler",
+                    sampler_report.inputs_never_realized, sampler_report.omega_bits
+                );
+            }
+            if let Some(rule) = &count_report {
+                println!(
+                    "Count Rule: stop at occurrence {} with relative error {} and confidence c* = {:.6}",
+                    rule.k, rule.epsilon, rule.confidence
+                );
+                if !rule.guarantee_holds {
+                    println!(
+                        "Warning: the estimate ell*/(tau_k + 1) keeps c* for every probability only when k >= 5 and rho ln(rho)/(rho - 1) >= (k + sqrt(k) + 1)/k"
+                    );
+                }
+                match rule.tau_k {
+                    Some(tau) => println!("Occurrence {} at Sample: {}", rule.k, tau),
+                    None => println!(
+                        "CUT: {} occurrences in {} samples; the cap came before occurrence {}, so the run delivers no guaranteed estimate",
+                        rule.hits, rule.samples, rule.k
+                    ),
+                }
+            }
+            println!(
+                "Estimated Probability: {:.6e}",
                 mc_result.probability_estimate
             );
-            println!("Standard Deviation: {:.6}", mc_result.std_dev);
-            println!(
-                "95% Confidence Interval: [{:.6}, {:.6}]",
-                mc_result.confidence_interval_lower, mc_result.confidence_interval_upper
-            );
+            println!("Standard Deviation: {:.6e}", mc_result.std_dev);
+            match &count_report {
+                Some(rule) if rule.tau_k.is_some() => println!(
+                    "Interval with confidence {:.6}: [{:.6e}, {:.6e}]",
+                    rule.confidence,
+                    mc_result.confidence_interval_lower,
+                    mc_result.confidence_interval_upper
+                ),
+                _ => println!(
+                    "95% Confidence Interval: [{:.6e}, {:.6e}]",
+                    mc_result.confidence_interval_lower, mc_result.confidence_interval_upper
+                ),
+            }
             println!("Number of Trials: {}", mc_result.num_trials);
             println!("Successes: {}", mc_result.successes);
             println!("======================================\n");
@@ -1416,7 +1534,12 @@ pub fn run_post_event_tree(
         println!("\n=== Fault Tree Analysis Results ===");
         println!("Fault Tree: {}", fault_tree.element().id());
         println!("Top Event: {}", fault_tree.top_event());
-        println!("Top Event Probability: {:.6}", result.top_event_probability);
+        let p = result.top_event_probability;
+        if p == 0.0 || p >= 1.0e-3 {
+            println!("Top Event Probability: {:.6}", p);
+        } else {
+            println!("Top Event Probability: {:.15e}", p);
+        }
         println!("Gates Analyzed: {}", result.gates_analyzed);
         println!("Basic Events: {}", result.basic_events_count);
         println!("===================================\n");
@@ -1429,4 +1552,44 @@ pub fn run_post_event_tree(
         computed_monte_carlo,
         computed_monte_carlo_config,
     })
+}
+
+/// The Monte Carlo result of a count-rule run: the estimate `ell*/(tau_k + 1)` with the interval
+/// `[b, a]` times it, and the approximate standard deviation `estimate/sqrt(k)`. A run cut by its
+/// cap gives the plain share of occurrences with the Wald interval and no guarantee.
+fn count_outcome_result(
+    outcome: &praxis::mc::dpmc::CountRunOutcome,
+) -> praxis::mc::core::MonteCarloResult {
+    match (outcome.estimate, outcome.interval) {
+        (Some(estimate), Some((lower, upper))) => praxis::mc::core::MonteCarloResult {
+            probability_estimate: estimate,
+            num_trials: usize::try_from(outcome.samples).unwrap_or(usize::MAX),
+            std_dev: estimate / (outcome.rule.k() as f64).sqrt(),
+            confidence_interval_lower: lower,
+            confidence_interval_upper: upper,
+            successes: usize::try_from(outcome.hits).unwrap_or(usize::MAX),
+            peak_rss_mib: outcome.peak_rss_mib,
+            peak_vram_mib: None,
+        },
+        _ => {
+            let n = outcome.samples.max(1) as f64;
+            let m = (outcome.hits as f64) / n;
+            let std_dev = if outcome.samples <= 1 {
+                0.0
+            } else {
+                ((n * m * (1.0 - m)) / (n - 1.0)).sqrt()
+            };
+            let (lower, upper) = praxis::mc::stats::ci_wald(m, outcome.samples);
+            praxis::mc::core::MonteCarloResult {
+                probability_estimate: m,
+                num_trials: usize::try_from(outcome.samples).unwrap_or(usize::MAX),
+                std_dev,
+                confidence_interval_lower: lower,
+                confidence_interval_upper: upper,
+                successes: usize::try_from(outcome.hits).unwrap_or(usize::MAX),
+                peak_rss_mib: outcome.peak_rss_mib,
+                peak_vram_mib: None,
+            }
+        }
+    }
 }

@@ -2,19 +2,23 @@ use crate::algorithms::pdag::{Pdag, PdagNode};
 use crate::core::fault_tree::FaultTree;
 use crate::mc::bernoulli::threshold_from_probability;
 use crate::mc::core::{ConvergenceSettings, MonteCarloResult, VrtMode, VrtSettings};
-use crate::mc::counter::blueprint_counter_with_increment;
+use crate::mc::count_rule::CountRule;
+use crate::mc::cpu_engine::{
+    resolution_report, run_tallies, run_until_count, CpuCircuit, EngineSettings, InputRule,
+    InputSampler, ResolutionReport, WordSpace,
+};
 use crate::mc::gpu_soa::GpuSoaPlan;
 use crate::mc::importance_sampling::{
     bernoulli_log_likelihood_ratio, effective_bias_factor, proposal_probability, LogWeightTally,
 };
 use crate::mc::memory::HostMemoryTracker;
 use crate::mc::packed_gate::eval_gate_word;
-use crate::mc::philox::{philox4x32_10, Philox4x32Key};
+use crate::mc::philox::Philox4x32Key;
 use crate::mc::plan::{choose_run_params_for_num_trials, DpMcPlan, RunParams};
 use crate::mc::stratified::{draw_seed, StratifiedDesign, StratifiedEstimate};
-use crate::mc::tally::{
-    effective_bits_per_iteration, popcount_tallies_from_node_words_u64, NodeTallies,
-};
+#[cfg(feature = "gpu")]
+use crate::mc::tally::effective_bits_per_iteration;
+use crate::mc::tally::NodeTallies;
 use crate::Result;
 
 use indicatif::{ProgressBar, ProgressStyle};
@@ -50,6 +54,27 @@ pub struct DpMonteCarloAnalysis<'a> {
     fault_tree: &'a FaultTree,
     seed: u64,
     run: DpRunConfig,
+    sampler: InputSampler,
+    threads: usize,
+}
+
+/// The outcome of a run that stops at the `k`-th occurrence of the event of interest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CountRunOutcome {
+    pub rule: CountRule,
+    /// The confidence `c*(k)` with which the interval holds the probability.
+    pub confidence: f64,
+    /// Whether the shifted estimator keeps `c*(k)` for every probability.
+    pub guarantee_holds: bool,
+    /// The sample at which the `k`-th occurrence came; `None` when the run was cut by its cap.
+    pub tau_k: Option<u64>,
+    pub hits: u64,
+    pub samples: u64,
+    /// `ell*/(tau_k + 1)`, if the `k`-th occurrence came.
+    pub estimate: Option<f64>,
+    /// `[b estimate, a estimate]`, if the `k`-th occurrence came.
+    pub interval: Option<(f64, f64)>,
+    pub peak_rss_mib: Option<f64>,
 }
 
 struct BuiltDpmc {
@@ -76,7 +101,54 @@ impl<'a> DpMonteCarloAnalysis<'a> {
             fault_tree,
             seed: actual_seed,
             run: DpRunConfig::NumTrials(num_trials),
+            sampler: InputSampler::Threshold32,
+            threads: 0,
         })
+    }
+
+    /// Chooses the rule that turns random bits into inputs on the CPU. The GPU kernels use
+    /// `Threshold32` in every case.
+    pub fn with_sampler(mut self, sampler: InputSampler) -> Self {
+        self.sampler = sampler;
+        self
+    }
+
+    /// Chooses the number of CPU threads; 0 takes every available core.
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
+    }
+
+    pub fn sampler(&self) -> InputSampler {
+        self.sampler
+    }
+
+    /// The probabilities of the inputs of the circuit, in the order of the plan.
+    pub fn input_probabilities(&self) -> Result<Vec<f64>> {
+        let built =
+            self.build_dpmc(RunParams::new(1, 1, 1, RunParams::DEFAULT_OMEGA, self.seed))?;
+        Ok(built.event_probabilities)
+    }
+
+    /// The resolution bound of the CPU sampler for this circuit.
+    pub fn resolution(&self) -> Result<ResolutionReport> {
+        Ok(resolution_report(
+            &self.input_probabilities()?,
+            self.sampler,
+        ))
+    }
+
+    fn engine_settings(&self) -> EngineSettings {
+        EngineSettings::with_threads(self.threads)
+    }
+
+    fn cpu_circuit(&self, built: &BuiltDpmc) -> Result<CpuCircuit> {
+        let rules: Vec<InputRule> = built
+            .event_probabilities
+            .iter()
+            .map(|&p| InputRule::from_probability(p, self.sampler))
+            .collect();
+        CpuCircuit::new(&built.pdag, &built.plan, &built.soa, &rules)
     }
 
     pub fn with_run_params(fault_tree: &'a FaultTree, params: RunParams) -> Result<Self> {
@@ -97,6 +169,8 @@ impl<'a> DpMonteCarloAnalysis<'a> {
             fault_tree,
             seed: params.seed,
             run: DpRunConfig::Params(params),
+            sampler: InputSampler::Threshold32,
+            threads: 0,
         })
     }
 
@@ -169,6 +243,81 @@ impl<'a> DpMonteCarloAnalysis<'a> {
             successes: usize::try_from(successes_u64).unwrap_or(usize::MAX),
             peak_rss_mib,
             peak_vram_mib: None,
+        })
+    }
+
+    /// Samples on the CPU until the `k`-th occurrence of the top event, with the trials of the
+    /// run as the cap, and estimates `ell*/(tau_k + 1)` with the interval
+    /// `[b estimate, a estimate]` of the rule. A run whose cap comes first is cut and delivers
+    /// no estimate.
+    pub fn run_cpu_count_rule(&self, rule: CountRule, watch: bool) -> Result<CountRunOutcome> {
+        let (params, cap) = match self.run {
+            DpRunConfig::NumTrials(num_trials) => {
+                let chosen = choose_run_params_for_num_trials(num_trials, self.seed)?;
+                (chosen.params, num_trials as u64)
+            }
+            DpRunConfig::Params(params) => (params, params.total_trials_covered() as u64),
+        };
+        let built = self.build_dpmc(params)?;
+        let circuit = self.cpu_circuit(&built)?;
+        let space = WordSpace::new(&params, cap)?;
+        let settings = self.engine_settings();
+
+        let progress = if watch {
+            let pb = ProgressBar::new(cap.max(1));
+            pb.set_style(
+                ProgressStyle::with_template(
+                    "mc [count rule] [{bar:40.cyan/blue}] {pos}/{len} samples {msg}",
+                )
+                .unwrap()
+                .progress_chars("##-"),
+            );
+            pb.enable_steady_tick(std::time::Duration::from_millis(120));
+            Some(pb)
+        } else {
+            None
+        };
+        let t0 = watch.then(Instant::now);
+        let mut host_mem = HostMemoryTracker::new_current_process();
+
+        let outcome = run_until_count(
+            &circuit,
+            &space,
+            built.key,
+            &settings,
+            rule.k(),
+            |hits, samples| {
+                let mem = host_mem.sample();
+                if let Some(pb) = progress.as_ref() {
+                    let thr = t0
+                        .as_ref()
+                        .map(|t| crate::mc::core::format_bits_per_sec(samples, t.elapsed()))
+                        .unwrap_or_else(|| "0.00 Mbit/s".to_string());
+                    let mem_msg = mem
+                        .map(|m| format!("  rss={:.0}MiB/{:.1}%", m.rss_mib(), m.percent_used()))
+                        .unwrap_or_default();
+                    pb.set_position(samples);
+                    pb.set_message(format!("hits {hits}/{}  thr={thr}{mem_msg}", rule.k()));
+                }
+            },
+        )?;
+        if let Some(pb) = progress {
+            pb.finish_and_clear();
+        }
+        let _ = host_mem.sample();
+
+        let estimate = outcome.tau_k.map(|tau| rule.estimate(tau));
+        let interval = estimate.map(|e| rule.interval(e));
+        Ok(CountRunOutcome {
+            rule,
+            confidence: rule.confidence()?,
+            guarantee_holds: rule.shift_guarantee_holds(),
+            tau_k: outcome.tau_k,
+            hits: outcome.hits,
+            samples: outcome.samples,
+            estimate,
+            interval,
+            peak_rss_mib: host_mem.peak_rss_mib(),
         })
     }
 
@@ -1611,22 +1760,22 @@ impl<'a> DpMonteCarloAnalysis<'a> {
     fn run_cpu_tallies(
         &self,
         built: &BuiltDpmc,
-        valid_lanes_last_word: u32,
+        _valid_lanes_last_word: u32,
         total_trials_requested: usize,
         watch: bool,
         convergence: ConvergenceSettings,
     ) -> Result<(NodeTallies, Option<f64>)> {
-        let num_nodes = built.soa.layout.num_nodes as usize;
-        let b_count = built.plan.params.b as u32;
-        let p_count = built.plan.params.p as u32;
-
-        let mut tallies = NodeTallies::new(num_nodes);
+        let params = built.plan.params;
+        let total_samples =
+            (total_trials_requested as u64).min(params.total_trials_covered() as u64);
+        let circuit = self.cpu_circuit(built)?;
+        let space = WordSpace::new(&params, total_samples)?;
+        let settings = self.engine_settings();
 
         let progress = if watch {
-            let total_iters = built.plan.params.t as u64;
-            let pb = ProgressBar::new(total_iters);
+            let pb = ProgressBar::new(total_samples.max(1));
             pb.set_style(
-                ProgressStyle::with_template("mc [{bar:40.cyan/blue}] {pos}/{len} it {msg}")
+                ProgressStyle::with_template("mc [{bar:40.cyan/blue}] {pos}/{len} samples {msg}")
                     .unwrap()
                     .progress_chars("##-"),
             );
@@ -1638,143 +1787,23 @@ impl<'a> DpMonteCarloAnalysis<'a> {
 
         let t0 = watch.then(Instant::now);
         let mut host_mem = HostMemoryTracker::new_current_process();
-        let mut latest_mem = host_mem.sample();
+        let root_node = built.plan.root;
+        let root = root_node.unsigned_abs() as usize;
 
-        for iter in 0..built.plan.params.t {
-            let t_counter = (iter as u32) + 1u32;
-
-            let total_words = (b_count as usize) * (p_count as usize) * num_nodes;
-            let mut node_words: Vec<u64> = vec![0u64; total_words];
-
-            for b in 0..b_count {
-                for p in 0..p_count {
-                    let base = ((b * p_count + p) as usize) * num_nodes;
-                    let view = &mut node_words[base..base + num_nodes];
-
-                    for (event_ord, &node) in built.soa.event_nodes.iter().enumerate() {
-                        let node = node.unsigned_abs() as usize;
-                        let thr = built.thresholds[event_ord];
-                        let full = built.full_ranges[event_ord] != 0u32;
-                        view[node] = sample_event_word(
-                            event_ord as u32,
-                            p,
-                            b,
-                            t_counter,
-                            built.key,
-                            thr,
-                            full,
-                        );
-                    }
-                }
+        let outcome = run_tallies(&circuit, &space, built.key, &settings, |ones, bits_done| {
+            let mem = host_mem.sample();
+            let mut successes = ones.get(root).copied().unwrap_or(0u64);
+            if root_node < 0 {
+                successes = bits_done.saturating_sub(successes);
             }
-
-            for layer in &built.soa.layers {
-                for &node in &layer.constants {
-                    let node = node.abs();
-                    let value = match built.pdag.get_node(node) {
-                        Some(PdagNode::Constant { value, .. }) => *value,
-                        other => {
-                            return Err(crate::error::PraxisError::Logic(format!(
-                                "Expected constant node {node}, got {other:?}"
-                            )))
-                        }
-                    };
-
-                    for b in 0..b_count {
-                        for p in 0..p_count {
-                            let idx = built.soa.layout.index(b, p, node as u32);
-                            node_words[idx] = if value { !0u64 } else { 0u64 };
-                        }
-                    }
-                }
-            }
-
-            for layer in &built.soa.layers {
-                for gates in layer.gate_groups.values() {
-                    for &out_node in &gates.out_nodes {
-                        let desc = built.plan.gates.get(&(out_node as i32)).ok_or_else(|| {
-                            crate::error::PraxisError::Logic(format!(
-                                "missing gate descriptor for node {out_node}"
-                            ))
-                        })?;
-
-                        for b in 0..b_count {
-                            for p in 0..p_count {
-                                let base = ((b * p_count + p) as usize) * num_nodes;
-                                let view = &node_words[base..base + num_nodes];
-                                let w = eval_gate_word(desc, view);
-                                node_words[base + out_node as usize] = w;
-                            }
-                        }
-                    }
-                }
-            }
-
-            let ones_by_node = popcount_tallies_from_node_words_u64(
-                built.soa.layout.num_nodes,
-                b_count,
-                p_count,
-                &node_words,
-                valid_lanes_last_word,
-            )?;
-
-            let bits_in_iteration = effective_bits_per_iteration(
-                built.plan.params.b,
-                built.plan.params.p,
-                built.plan.params.omega,
-                valid_lanes_last_word,
-            )?;
-
-            tallies.add_iteration(&ones_by_node, bits_in_iteration)?;
-
-            if convergence.enabled {
-                let bits_done = tallies.bits_total();
-                let root_node = built.plan.root;
-                let root = root_node.unsigned_abs() as usize;
-                let ones = tallies.ones_by_node().get(root).copied().unwrap_or(0u64);
-                let successes = if root_node < 0 {
-                    bits_done.saturating_sub(ones)
-                } else {
-                    ones
-                };
-                let p_hat = if bits_done == 0 {
-                    0.0
-                } else {
-                    (successes as f64) / (bits_done as f64)
-                };
-
-                if crate::mc::stats::should_stop_convergence_wald_linear_and_log10(
-                    p_hat,
-                    bits_done,
-                    convergence.delta,
-                    convergence.confidence,
-                    convergence.burn_in,
-                ) {
-                    if let Some(pb) = progress.as_ref() {
-                        pb.inc(1);
-                    }
-                    break;
-                }
-            }
+            let p_hat = if bits_done == 0 {
+                0.0
+            } else {
+                (successes as f64) / (bits_done as f64)
+            };
 
             if let Some(pb) = progress.as_ref() {
-                if watch || iter % 32 == 0 || iter + 1 == built.plan.params.t {
-                    latest_mem = host_mem.sample();
-                }
-                let bits_done = tallies.bits_total();
-                let root_node = built.plan.root;
-                let root = root_node.unsigned_abs() as usize;
-                let mut successes = tallies.ones_by_node().get(root).copied().unwrap_or(0u64);
-                if root_node < 0 {
-                    successes = bits_done.saturating_sub(successes);
-                }
-                let p_hat = if bits_done == 0 {
-                    0.0
-                } else {
-                    (successes as f64) / (bits_done as f64)
-                };
                 let (ci_low, ci_high) = crate::mc::stats::ci_wald(p_hat, bits_done);
-
                 let z = crate::mc::stats::normal_quantile_two_sided(convergence.confidence)
                     .unwrap_or(1.96);
                 let p = p_hat.clamp(0.0, 1.0);
@@ -1783,18 +1812,16 @@ impl<'a> DpMonteCarloAnalysis<'a> {
                     crate::mc::stats::half_width_wald(p, bits_done, z).unwrap_or(f64::NAN);
                 let eps_log = crate::mc::stats::half_width_log10_wald(p, bits_done, z, 1.0e-12)
                     .unwrap_or(f64::NAN);
-
                 let thr = t0
                     .as_ref()
                     .map(|t| crate::mc::core::format_bits_per_sec(bits_done, t.elapsed()))
                     .unwrap_or_else(|| "0.00 Mbit/s".to_string());
-                let mem_msg = latest_mem
+                let mem_msg = mem
                     .map(|m| format!("  rss={:.0}MiB/{:.1}%", m.rss_mib(), m.percent_used()))
                     .unwrap_or_default();
+                pb.set_position(bits_done);
                 pb.set_message(format!(
-                    "trials {}/{}  p̂={:.6e}  eps_lin={:.3e}/{:.3e}  eps_log={:.3e}/{:.3e}  CI95=[{:.3e},{:.3e}]  thr={}{}",
-                    bits_done,
-                    total_trials_requested,
+                    "p\u{302}={:.6e}  eps_lin={:.3e}/{:.3e}  eps_log={:.3e}/{:.3e}  CI95=[{:.3e},{:.3e}]  thr={}{}",
                     p_hat,
                     eps_lin,
                     target_lin,
@@ -1805,14 +1832,27 @@ impl<'a> DpMonteCarloAnalysis<'a> {
                     thr,
                     mem_msg
                 ));
-                pb.inc(1);
             }
-        }
+
+            convergence.enabled
+                && crate::mc::stats::should_stop_convergence_wald_linear_and_log10(
+                    p_hat,
+                    bits_done,
+                    convergence.delta,
+                    convergence.confidence,
+                    convergence.burn_in,
+                )
+        })?;
 
         if let Some(pb) = progress {
             pb.finish_and_clear();
         }
+        let _ = host_mem.sample();
 
+        let mut tallies = NodeTallies::new(circuit.num_nodes());
+        if outcome.samples > 0 {
+            tallies.add_iteration(&outcome.ones, outcome.samples)?;
+        }
         Ok((tallies, host_mem.peak_rss_mib()))
     }
 
@@ -1899,22 +1939,7 @@ fn sample_event_word(
     if thr == 0u32 {
         return 0u64;
     }
-
-    let mut out = 0u64;
-
-    for block in 0u32..16u32 {
-        let ctr = blueprint_counter_with_increment(event_ord, p, b, t, block);
-        let r = philox4x32_10(ctr, key);
-
-        for j in 0..4u32 {
-            let lane = block * 4u32 + j;
-            if r[j as usize] < thr {
-                out |= 1u64 << lane;
-            }
-        }
-    }
-
-    out
+    crate::mc::cpu_engine::sample_word_threshold32(event_ord, p, b, t, key, thr)
 }
 
 #[cfg(test)]
@@ -1954,6 +1979,187 @@ mod tests {
         assert_eq!(a.num_trials, 1000);
         assert_eq!(a.successes, b.successes);
         assert_eq!(a.probability_estimate, b.probability_estimate);
+    }
+
+    /// TOP = (E1 AND E2) OR (E2 AND E3), with an exact probability of 0.0784 at the
+    /// probabilities below.
+    fn two_and_fault_tree() -> FaultTree {
+        let mut ft = FaultTree::new("FT2", "TOP").unwrap();
+        let mut top = Gate::new("TOP".to_string(), Formula::Or).unwrap();
+        top.add_operand("G12".to_string());
+        top.add_operand("G23".to_string());
+        ft.add_gate(top).unwrap();
+        let mut g12 = Gate::new("G12".to_string(), Formula::And).unwrap();
+        g12.add_operand("E1".to_string());
+        g12.add_operand("E2".to_string());
+        ft.add_gate(g12).unwrap();
+        let mut g23 = Gate::new("G23".to_string(), Formula::And).unwrap();
+        g23.add_operand("E2".to_string());
+        g23.add_operand("E3".to_string());
+        ft.add_gate(g23).unwrap();
+        for (id, p) in [("E1", 0.2), ("E2", 0.28), ("E3", 0.1)] {
+            ft.add_basic_event(BasicEvent::new(id.to_string(), p).unwrap())
+                .unwrap();
+        }
+        ft
+    }
+
+    /// The tallies of the plan word by word, in the plan's order, with the 32-bit sampler.
+    fn reference_threshold32_ones(analysis: &DpMonteCarloAnalysis, params: RunParams) -> Vec<u64> {
+        let built = analysis.build_dpmc(params).unwrap();
+        let num_nodes = built.soa.layout.num_nodes as usize;
+        let mut ones = vec![0u64; num_nodes];
+        for iter in 0..params.t {
+            let t = iter as u32 + 1;
+            for b in 0..params.b as u32 {
+                for p in 0..params.p as u32 {
+                    let mut words = vec![0u64; num_nodes];
+                    for (ord, &node) in built.soa.event_nodes.iter().enumerate() {
+                        words[node.unsigned_abs() as usize] = sample_event_word(
+                            ord as u32,
+                            p,
+                            b,
+                            t,
+                            built.key,
+                            built.thresholds[ord],
+                            built.full_ranges[ord] != 0,
+                        );
+                    }
+                    for layer in &built.soa.layers {
+                        for group in layer.gate_groups.values() {
+                            for &out in &group.out_nodes {
+                                let desc = built.plan.gates.get(&(out as i32)).unwrap();
+                                words[out as usize] = eval_gate_word(desc, &words);
+                            }
+                        }
+                    }
+                    for (dst, w) in ones.iter_mut().zip(words) {
+                        *dst += u64::from(w.count_ones());
+                    }
+                }
+            }
+        }
+        ones
+    }
+
+    #[test]
+    fn threshold32_stream_matches_the_reference_for_every_thread_count() {
+        let ft = two_and_fault_tree();
+        let params = RunParams::new(3, 2, 5, 64, 0x5EED);
+        let reference = {
+            let analysis = DpMonteCarloAnalysis::with_run_params(&ft, params).unwrap();
+            reference_threshold32_ones(&analysis, params)
+        };
+        for threads in [1usize, 2, 7] {
+            let analysis = DpMonteCarloAnalysis::with_run_params(&ft, params)
+                .unwrap()
+                .with_threads(threads);
+            let built = analysis.build_dpmc(params).unwrap();
+            let (tallies, _) = analysis
+                .run_cpu_tallies(
+                    &built,
+                    0,
+                    params.total_trials_covered(),
+                    false,
+                    ConvergenceSettings::disabled(),
+                )
+                .unwrap();
+            assert_eq!(
+                tallies.ones_by_node(),
+                reference.as_slice(),
+                "threads={threads}"
+            );
+            assert_eq!(tallies.bits_total(), params.total_trials_covered() as u64);
+        }
+    }
+
+    #[test]
+    fn sliced64_estimate_agrees_with_the_exact_probability() {
+        let ft = two_and_fault_tree();
+        let n = 2_000_000usize;
+        let r = DpMonteCarloAnalysis::new(&ft, Some(91), n)
+            .unwrap()
+            .with_sampler(InputSampler::Sliced64)
+            .run_cpu()
+            .unwrap();
+        assert_eq!(r.num_trials, n);
+        let exact = 0.0784;
+        let sd = (exact * (1.0 - exact) / n as f64).sqrt();
+        assert!(
+            (r.probability_estimate - exact).abs() < 4.0 * sd,
+            "estimate={} exact={exact}",
+            r.probability_estimate
+        );
+    }
+
+    #[test]
+    fn count_rule_interval_covers_the_exact_probability_at_its_confidence() {
+        let ft = two_and_fault_tree();
+        let exact = 0.0784;
+        let rule = CountRule::new(120, 0.2).unwrap();
+        let confidence = rule.confidence().unwrap();
+        let runs = 300u64;
+        let mut covered = 0u64;
+        for seed in 0..runs {
+            let outcome = DpMonteCarloAnalysis::new(&ft, Some(1000 + seed), 100_000)
+                .unwrap()
+                .with_sampler(InputSampler::Sliced64)
+                .with_threads(1)
+                .run_cpu_count_rule(rule, false)
+                .unwrap();
+            let (low, high) = outcome.interval.expect("the cap leaves room for 120 hits");
+            if low <= exact && exact <= high {
+                covered += 1;
+            }
+        }
+        let share = covered as f64 / runs as f64;
+        let sd = (confidence * (1.0 - confidence) / runs as f64).sqrt();
+        assert!(
+            share >= confidence - 4.0 * sd,
+            "coverage {share} below the confidence {confidence}"
+        );
+    }
+
+    #[test]
+    fn count_rule_stops_at_the_kth_occurrence_and_is_thread_independent() {
+        let ft = two_and_fault_tree();
+        let rule = CountRule::new(40, 0.3).unwrap();
+        let one = DpMonteCarloAnalysis::new(&ft, Some(5), 50_000)
+            .unwrap()
+            .with_sampler(InputSampler::Sliced64)
+            .with_threads(1)
+            .run_cpu_count_rule(rule, false)
+            .unwrap();
+        let many = DpMonteCarloAnalysis::new(&ft, Some(5), 50_000)
+            .unwrap()
+            .with_sampler(InputSampler::Sliced64)
+            .with_threads(5)
+            .run_cpu_count_rule(rule, false)
+            .unwrap();
+        assert_eq!(one.tau_k, many.tau_k);
+        let tau = one.tau_k.unwrap();
+        // Exactly 40 occurrences among the first tau samples, the last of them at tau.
+        let before = DpMonteCarloAnalysis::new(&ft, Some(5), tau as usize - 1)
+            .unwrap()
+            .with_sampler(InputSampler::Sliced64)
+            .run_cpu()
+            .unwrap();
+        let upto = DpMonteCarloAnalysis::new(&ft, Some(5), tau as usize)
+            .unwrap()
+            .with_sampler(InputSampler::Sliced64)
+            .run_cpu()
+            .unwrap();
+        assert_eq!(before.successes, 39);
+        assert_eq!(upto.successes, 40);
+        // A cap below tau cuts the run.
+        let cut = DpMonteCarloAnalysis::new(&ft, Some(5), tau as usize - 1)
+            .unwrap()
+            .with_sampler(InputSampler::Sliced64)
+            .run_cpu_count_rule(rule, false)
+            .unwrap();
+        assert_eq!(cut.tau_k, None);
+        assert_eq!(cut.hits, 39);
+        assert!(cut.estimate.is_none());
     }
 
     #[test]

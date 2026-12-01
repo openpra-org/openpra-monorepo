@@ -48,6 +48,37 @@ pub struct MonteCarloRunConfig {
     pub burn_in: Option<u64>,
     pub confidence: Option<f64>,
     pub policy: Option<String>,
+    /// The rule that turned random bits into inputs, with its resolution bound.
+    pub sampler: Option<SamplerReport>,
+    /// The stopping rule at a fixed count of occurrences, when the run used it.
+    pub count_rule: Option<CountRuleReport>,
+}
+
+/// The input sampler of a run and the bound `(1 + 2^-omega/p_min)^n - 1` on the relative
+/// change of the probability that its resolution makes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SamplerReport {
+    pub name: String,
+    pub omega_bits: u32,
+    pub inputs: usize,
+    pub smallest_input: f64,
+    pub resolution_bound: f64,
+    pub inputs_never_realized: usize,
+}
+
+/// A run that stops at the `k`-th occurrence and estimates `ell*/(tau_k + 1)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CountRuleReport {
+    pub k: u64,
+    pub epsilon: f64,
+    /// The confidence `c*(k)` of the estimate and of its interval.
+    pub confidence: f64,
+    /// Whether the shifted estimator keeps `c*(k)` for every probability.
+    pub guarantee_holds: bool,
+    /// The sample of the `k`-th occurrence, or `None` for a run cut by its cap.
+    pub tau_k: Option<u64>,
+    pub hits: u64,
+    pub samples: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

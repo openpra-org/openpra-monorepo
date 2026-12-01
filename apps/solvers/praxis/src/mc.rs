@@ -1,7 +1,9 @@
 pub mod bernoulli;
 pub mod bitpack;
 pub mod core;
+pub mod count_rule;
 pub mod counter;
+pub mod cpu_engine;
 pub mod diagnostics;
 pub mod gpu_exec;
 pub mod gpu_soa;

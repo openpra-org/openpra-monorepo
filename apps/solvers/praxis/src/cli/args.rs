@@ -36,7 +36,7 @@ pub struct Args {
     pub seed: u64,
 
     #[arg(long = "num-trials", default_value = "10000")]
-    pub num_trials: u32,
+    pub num_trials: u64,
 
     #[arg(long = "bitpacks-per-batch")]
     pub bitpacks_per_batch: Option<u32>,
@@ -193,6 +193,42 @@ pub struct Args {
     #[arg(long = "stratify-events", default_value = "4")]
     pub stratify_events: u32,
 
+    #[arg(
+        long = "sampler",
+        value_enum,
+        default_value_t = Sampler::Auto,
+        help = "Rule that turns random bits into Monte Carlo inputs: threshold32 compares a 32-bit word with floor(p 2^32), the GPU rule; sliced64 compares a 64-bit uniform integer with ceil(p 2^64) digit by digit over the 64 lanes of a word; auto takes sliced64 on the CPU and threshold32 on a GPU. Variance-reduction runs use threshold32"
+    )]
+    pub sampler: Sampler,
+
+    #[arg(
+        long = "threads",
+        default_value = "0",
+        help = "CPU threads for Monte Carlo sampling; 0 takes every available core"
+    )]
+    pub threads: usize,
+
+    #[arg(
+        long = "stop-count",
+        value_name = "K",
+        help = "Stop the fault-tree Monte Carlo run at the K-th occurrence of the top event and estimate ell*/(tau_K + 1), with the interval of the relative error around it; --num-trials caps the run"
+    )]
+    pub stop_count: Option<u64>,
+
+    #[arg(
+        long = "rel-error",
+        value_name = "EPSILON",
+        help = "Relative error of the count rule [default: 0.1]; without --stop-count, K is the smallest count that meets EPSILON with failure probability --fail-prob"
+    )]
+    pub rel_error: Option<f64>,
+
+    #[arg(
+        long = "fail-prob",
+        value_name = "DELTA",
+        help = "Failure probability of the count rule [default: 0.05]; sets K to the smallest count k(EPSILON, DELTA) when --stop-count is absent"
+    )]
+    pub fail_prob: Option<f64>,
+
     #[arg(long = "output", value_name = "output-file")]
     pub output_file: Option<PathBuf>,
 
@@ -249,6 +285,20 @@ pub enum Vrt {
     None,
     Importance,
     Stratified,
+}
+
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sampler {
+    Auto,
+    Threshold32,
+    Sliced64,
+}
+
+impl Args {
+    /// Whether the run stops at a fixed count of occurrences.
+    pub fn uses_count_rule(&self) -> bool {
+        self.stop_count.is_some() || self.rel_error.is_some() || self.fail_prob.is_some()
+    }
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]

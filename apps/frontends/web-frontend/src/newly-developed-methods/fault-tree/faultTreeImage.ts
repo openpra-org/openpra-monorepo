@@ -163,10 +163,17 @@ function styledCopy(tree: HTMLElement, families: Set<string>): HTMLElement {
   }
 }
 
+function drawnBox(child: HTMLElement, origin: DOMRect, scaleX: number, scaleY: number): { left: number; top: number; right: number; bottom: number } {
+  if (!(scaleX > 0 && scaleY > 0)) return { left: child.offsetLeft, top: child.offsetTop, right: child.offsetLeft + child.offsetWidth, bottom: child.offsetTop + child.offsetHeight };
+  const rect = child.getBoundingClientRect();
+  return { left: (rect.left - origin.left) / scaleX, top: (rect.top - origin.top) / scaleY, right: (rect.right - origin.left) / scaleX, bottom: (rect.bottom - origin.top) / scaleY };
+}
+
 function contentArea(tree: HTMLElement, margin: number): FaultTreeImageArea {
-  const boxes = Array.from(tree.children).flatMap((child) => child instanceof HTMLElement
-    ? [{ left: child.offsetLeft, top: child.offsetTop, right: child.offsetLeft + child.offsetWidth, bottom: child.offsetTop + child.offsetHeight }]
-    : []);
+  const origin = tree.getBoundingClientRect();
+  const scaleX = tree.offsetWidth > 0 ? origin.width / tree.offsetWidth : 0;
+  const scaleY = tree.offsetHeight > 0 ? origin.height / tree.offsetHeight : 0;
+  const boxes = Array.from(tree.children).flatMap((child) => child instanceof HTMLElement ? [drawnBox(child, origin, scaleX, scaleY)] : []);
   const drawings = Array.from(tree.children).flatMap((child) => {
     if (!(child instanceof SVGGraphicsElement)) return [];
     const box = child.getBBox();

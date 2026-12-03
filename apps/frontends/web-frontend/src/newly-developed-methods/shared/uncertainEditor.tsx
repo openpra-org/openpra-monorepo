@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import {
   vectorMean,
   type BaseLaw,
@@ -534,12 +534,24 @@ function vectorWithValues(law: VectorLaw, values: number[]): VectorLaw | undefin
   }
 }
 
+function fixedProblem(values: readonly number[]): string {
+  if (values.some((value) => value < 0 || value > 1)) return "Each fraction must be between 0 and 1";
+  const sum = values.reduce((total, value) => total + value, 0);
+  return `Fractions add to ${String(Number(sum.toPrecision(12)))}, not 1`;
+}
+
 function VectorLawEditor({ law, labels, disabled, onChange }: { law: VectorLaw; labels: readonly string[]; disabled: boolean; onChange: (law: VectorLaw) => void }): JSX.Element {
   const id = useId();
-  const values = vectorValues(law);
+  const saved = JSON.stringify(law);
+  const [draft, setDraft] = useState<{ saved: string; values: number[] } | null>(null);
+  const pending = draft !== null && draft.saved === saved ? draft.values : null;
+  const values = pending ?? vectorValues(law);
   const commit = (next: number[]): void => {
     const candidate = vectorWithValues(law, next);
-    if (candidate !== undefined) onChange(candidate);
+    if (candidate !== undefined) {
+      setDraft(null);
+      onChange(candidate);
+    } else if (law.family === "FIXED") setDraft({ saved, values: next });
   };
   const commitWeights = (weights: number[]): void => {
     if (law.family !== "WEIGHTED_DIRICHLET") return;
@@ -563,6 +575,7 @@ function VectorLawEditor({ law, labels, disabled, onChange }: { law: VectorLaw; 
       {law.family === "WEIGHTED_DIRICHLET" && law.weights.map((weight, index) => (
         <NumberField key={`weight-${index}`} label={`${labels[index] ?? `Component ${index + 1}`} weight`} value={weight} disabled={disabled} onCommit={(next) => { if (next !== undefined) commitWeights(law.weights.map((entry, at) => (at === index ? next : entry))); }} />
       ))}
+      {pending !== null && <span className="uncertain-editor__error" role="alert">{fixedProblem(pending)}</span>}
     </div>
   );
 }

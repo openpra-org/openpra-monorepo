@@ -160,7 +160,7 @@ jobs:
           while true; do
             memory=$(free -m | awk 'NR == 2 { used = $3; available = $7 } NR == 3 { swap = $3 } END { print used, available, swap }')
             load=$(cut -d ' ' -f 1 /proc/loadavg)
-            processes=$(ps -eo rss=,args= | awk '{ if (index($0, "processChild") > 0) { if ($1 > worker) worker = $1 } else if (index($0, "node") > 0) { if ($1 > other) other = $1 } } END { print int(worker / 1024), int(other / 1024) }')
+            processes=$(ps -eo rss=,args= | awk 'index($2, "node") > 0 { if (index($0, "processChild") > 0) { workers += $1; if ($1 > worker) worker = $1 } else if ($1 > other) other = $1 } END { print int(worker / 1024), int(workers / 1024), int(other / 1024) }')
             echo "$(date -u +%H:%M:%S) $memory $load $processes"
             sleep 1
           done
@@ -173,17 +173,17 @@ jobs:
         env:
           CI: "true"
           MONGO_URI: mongodb://localhost:27017/test
-        run: npx -y pnpm@10.19.0 nx run ${{ matrix.project }}:test --excludeTaskDependencies -- --testTimeout=60000 --logHeapUsage
+        run: npx -y pnpm@10.19.0 nx run ${{ matrix.project }}:test --excludeTaskDependencies -- --testTimeout=60000 --logHeapUsage --workerIdleMemoryLimit=2800MiB --codeCoverage=false
 
       - name: Report memory and CPU
         if: always()
         run: |
           if [ -f "$RUNNER_TEMP/usage.log" ]; then
             kill "$(cat "$RUNNER_TEMP/sample-usage.pid")" || true
-            echo "::group::Every second: time, used MB, available MB, swap MB, load, largest jest worker MB, largest other node process MB"
+            echo "::group::Every second: time, used MB, available MB, swap MB, load, largest jest worker MB, all jest workers MB, largest other node process MB"
             cat "$RUNNER_TEMP/usage.log"
             echo "::endgroup::"
-            awk 'NR == 1 { least = $3 } { if ($2 > used) used = $2; if ($3 < least) least = $3; if ($4 > swap) swap = $4; if ($5 > load) load = $5; if ($6 > worker) worker = $6; if ($7 > other) other = $7 } END { print "| Job | Most memory used | Least memory available | Most swap used | Highest load | Largest jest worker | Largest other node process |"; print "| --- | --- | --- | --- | --- | --- | --- |"; printf "| %s | %d MB | %d MB | %d MB | %s | %d MB | %d MB |\n", job, used, least, swap, load, worker, other }' job="${{ matrix.project }}" "$RUNNER_TEMP/usage.log" | tee -a "$GITHUB_STEP_SUMMARY"
+            awk 'NR == 1 { least = $3 } { if ($2 > used) used = $2; if ($3 < least) least = $3; if ($4 > swap) swap = $4; if ($5 > load) load = $5; if ($6 > worker) worker = $6; if ($8 > other) other = $8; if ($2 - $7 > outside) outside = $2 - $7 } END { print "| Job | Most memory used | Least memory available | Most swap used | Highest load | Largest jest worker | Largest other node process | Most used outside jest workers |"; print "| --- | --- | --- | --- | --- | --- | --- | --- |"; printf "| %s | %d MB | %d MB | %d MB | %s | %d MB | %d MB | %d MB |\n", job, used, least, swap, load, worker, other, outside }' job="${{ matrix.project }}" "$RUNNER_TEMP/usage.log" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
   apps:

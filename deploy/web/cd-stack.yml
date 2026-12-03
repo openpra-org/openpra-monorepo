@@ -111,6 +111,12 @@ services:
       PRAETOR_JOB_STALE_MS: "${PRAETOR_JOB_STALE_MS:-300000}"
     networks:
       - app_net
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/q/health').then((response) => process.exit(response.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 2s
+      retries: 5
+      start_period: 300s
     deploy:
       <<: *shared-replicated
       replicas: 1

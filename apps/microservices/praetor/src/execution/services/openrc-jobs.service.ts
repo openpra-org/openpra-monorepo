@@ -91,6 +91,15 @@ class OpenRcJobsService implements OnApplicationBootstrap, OnApplicationShutdown
     await channelModel?.close().catch(() => undefined);
   }
 
+  async isHealthy(): Promise<boolean> {
+    try {
+      await this.ensureChannel();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async ensureChannel(): Promise<Channel> {
     if (this.channel !== null) return this.channel;
     if (this.connecting !== null) return this.connecting;

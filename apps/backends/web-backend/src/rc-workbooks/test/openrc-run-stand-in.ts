@@ -6,6 +6,7 @@ import { parseNativeResponse, type NativeJson, type NativeResponse, type NativeS
 interface StandInJob {
   request: object;
   status: PraetorJobStatus;
+  ran: boolean;
   response?: NativeResponse;
 }
 
@@ -67,10 +68,10 @@ class StandInPraetor {
       operation: "execute",
       status: job.status,
       submittedAt: STAND_IN_TIME,
-      startedAt: job.status === "QUEUED" ? null : STAND_IN_TIME,
+      startedAt: job.ran ? STAND_IN_TIME : null,
       completedAt: job.response === undefined ? null : STAND_IN_TIME,
-      worker: job.status === "QUEUED" ? null : "stand-in",
-      attempts: job.status === "QUEUED" ? 0 : 1,
+      worker: job.ran ? "stand-in" : null,
+      attempts: job.ran ? 1 : 0,
       queuedJobs: [...this.jobs.values()].filter((entry) => entry.status === "QUEUED").length,
       workers: this.workers,
       error: null,
@@ -80,7 +81,7 @@ class StandInPraetor {
   async submit(request: object, options: { jobId?: string } = {}): Promise<PraetorJobState> {
     if (this.down) throw new BadGatewayException("PRAETOR could not be reached at http://praetor.test/q: fetch failed");
     const jobId = options.jobId ?? `stand-in-${this.jobs.size + 1}`;
-    const job: StandInJob = { request, status: "QUEUED" };
+    const job: StandInJob = { request, status: "QUEUED", ran: false };
     this.jobs.set(jobId, job);
     this.submitted.push({ jobId, request });
     return this.stateOf(jobId, job);
@@ -89,7 +90,10 @@ class StandInPraetor {
   async state(jobId: string): Promise<PraetorJobState> {
     const job = this.jobOf(jobId);
     if (!this.held && job.status === "RUNNING") this.finish(job);
-    else if (!this.held && job.status === "QUEUED") job.status = "RUNNING";
+    else if (!this.held && job.status === "QUEUED") {
+      job.status = "RUNNING";
+      job.ran = true;
+    }
     return this.stateOf(jobId, job);
   }
 

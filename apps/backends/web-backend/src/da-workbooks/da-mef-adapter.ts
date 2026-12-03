@@ -34,6 +34,10 @@ export class DaMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.daWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.daWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown; revision: number } | null> {
     const doc = await this.daWorkbookModel.findOne({ workbookId }).exec();
     if (!doc) return null;

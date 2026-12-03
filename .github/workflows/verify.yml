@@ -7,17 +7,10 @@ permissions:
   contents: read
 
 jobs:
-  apps:
+  build:
     runs-on: ubuntu-24.04
     env:
       NX_NO_CLOUD: "true"
-    services:
-      mongo:
-        image: mongo:6
-        ports:
-          - 27017:27017
-        options: >-
-          --health-cmd "mongosh --eval 'db.adminCommand(\"ping\")'" --health-interval 10s --health-timeout 5s --health-retries 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -83,6 +76,16 @@ jobs:
       - name: Build every project
         run: npx -y pnpm@10.19.0 nx run-many -t build
 
+      - name: Keep the native addons for the test jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-addons
+          path: |
+            apps/solvers/praxis-node/*.node
+            apps/solvers/openrc-node/*.node
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Test native addons
         env:
           CI: "true"
@@ -93,6 +96,57 @@ jobs:
           npm --prefix apps/solvers/praxis-node run test:linux
           npx -y pnpm@10.19.0 nx run engine-scram:test
 
+      - name: Test PRAETOR
+        env:
+          CI: "true"
+        run: npx -y pnpm@10.19.0 nx run praetor:test
+
+      - name: Lint
+        run: npx -y pnpm@10.19.0 nx run-many -t lint --projects=backends-web-backend,frontends-web-frontend,interfaces-mef-types,interfaces-shared-types
+
+      - name: Type-check
+        run: npx -y pnpm@10.19.0 nx run-many -t typecheck --projects=backends-web-backend,frontends-web-frontend,praetor,interfaces-mef-types,interfaces-shared-types,site
+
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - backends-web-backend
+          - frontends-web-frontend
+          - interfaces-shared-types
+    env:
+      NX_NO_CLOUD: "true"
+    services:
+      mongo:
+        image: mongo:6
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval 'db.adminCommand(\"ping\")'" --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20.17.0"
+
+      - name: Ensure pnpm available
+        run: npx -y pnpm@10.19.0 --version
+
+      - name: Install dependencies
+        run: npx -y pnpm@10.19.0 install --ignore-scripts --frozen-lockfile
+
+      - name: Get the native addons
+        uses: actions/download-artifact@v4
+        with:
+          name: native-addons
+          path: apps/solvers
+
       - name: Wait for MongoDB
         run: |
           for i in $(seq 1 60); do
@@ -100,21 +154,48 @@ jobs:
             sleep 2
           done
 
-      - name: Test services and applications
+      - name: Start the memory and CPU sampler
+        run: |
+          cat > "$RUNNER_TEMP/sample-usage.sh" <<'SAMPLER'
+          while true; do
+            memory=$(free -m | awk 'NR == 2 { used = $3; available = $7 } NR == 3 { swap = $3 } END { print used, available, swap }')
+            load=$(cut -d ' ' -f 1 /proc/loadavg)
+            processes=$(ps -eo rss=,args= | awk 'index($2, "node") > 0 { if (index($0, "processChild") > 0) { workers += $1; if ($1 > worker) worker = $1 } else if ($1 > other) other = $1 } END { print int(worker / 1024), int(workers / 1024), int(other / 1024) }')
+            echo "$(date -u +%H:%M:%S) $memory $load $processes"
+            sleep 1
+          done
+          SAMPLER
+          nohup bash "$RUNNER_TEMP/sample-usage.sh" > "$RUNNER_TEMP/usage.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/sample-usage.pid"
+          echo "$(nproc) CPUs, $(free -m | awk 'NR == 2 { print $2 }') MB memory, $(free -m | awk 'NR == 3 { print $2 }') MB swap"
+
+      - name: Test ${{ matrix.project }}
         env:
           CI: "true"
           MONGO_URI: mongodb://localhost:27017/test
+        run: npx -y pnpm@10.19.0 nx run ${{ matrix.project }}:test --excludeTaskDependencies -- --testTimeout=60000 --logHeapUsage --workerIdleMemoryLimit=2800MiB --codeCoverage=false
+
+      - name: Report memory and CPU
+        if: always()
         run: |
-          export PATH="$HOME/.local/bin:$PATH"
-          export LD_LIBRARY_PATH="/usr/local/lib:/usr/local/lib64:$HOME/.local/lib/scram:${LD_LIBRARY_PATH:-}"
-          npx -y pnpm@10.19.0 nx run-many -t test --projects=backends-web-backend,frontends-web-frontend,interfaces-shared-types -- --testTimeout=60000
-          npx -y pnpm@10.19.0 nx run praetor:test
+          if [ -f "$RUNNER_TEMP/usage.log" ]; then
+            kill "$(cat "$RUNNER_TEMP/sample-usage.pid")" || true
+            echo "::group::Every second: time, used MB, available MB, swap MB, load, largest jest worker MB, all jest workers MB, largest other node process MB"
+            cat "$RUNNER_TEMP/usage.log"
+            echo "::endgroup::"
+            awk 'NR == 1 { least = $3 } { if ($2 > used) used = $2; if ($3 < least) least = $3; if ($4 > swap) swap = $4; if ($5 > load) load = $5; if ($6 > worker) worker = $6; if ($8 > other) other = $8; if ($2 - $7 > outside) outside = $2 - $7 } END { print "| Job | Most memory used | Least memory available | Most swap used | Highest load | Largest jest worker | Largest other node process | Most used outside jest workers |"; print "| --- | --- | --- | --- | --- | --- | --- | --- |"; printf "| %s | %d MB | %d MB | %d MB | %s | %d MB | %d MB | %d MB |\n", job, used, least, swap, load, worker, other, outside }' job="${{ matrix.project }}" "$RUNNER_TEMP/usage.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
-      - name: Lint
-        run: npx -y pnpm@10.19.0 nx run-many -t lint --projects=backends-web-backend,frontends-web-frontend,interfaces-mef-types,interfaces-shared-types
-
-      - name: Type-check
-        run: npx -y pnpm@10.19.0 nx run-many -t typecheck --projects=backends-web-backend,frontends-web-frontend,praetor,interfaces-mef-types,interfaces-shared-types,site
+  apps:
+    if: always()
+    needs: [build, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the build and every test job
+        run: |
+          echo "build: ${{ needs.build.result }}, test: ${{ needs.test.result }}"
+          test "${{ needs.build.result }}" = "success"
+          test "${{ needs.test.result }}" = "success"
 
   rust:
     runs-on: ubuntu-latest

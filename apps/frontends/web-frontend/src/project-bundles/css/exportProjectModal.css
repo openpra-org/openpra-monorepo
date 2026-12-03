@@ -1,0 +1,27 @@
+.bundle-export {
+  display: flex;
+  flex-direction: column;
+}
+
+.bundle-export__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+
+.bundle-export__row + .bundle-export__row {
+  border-top: 1px solid var(--color-border);
+}
+
+.bundle-export__label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.bundle-export .field__error {
+  margin-top: 8px;
+}

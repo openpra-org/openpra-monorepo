@@ -27,6 +27,7 @@ import { WorkbooksPanel } from "../workbooks/workbooksPanel";
 import { LoadExampleModal } from "../workbooks/exampleWorkbookModal";
 import { getProjectExampleInfo, generateProjectExamples, type ProjectExampleInfo, type ProjectExampleOption } from "../workbooks/workbookApi";
 import { CreationNoticeSchema, creationNoticeText, type CreationNotice } from "./projectCreation";
+import { ExportProjectModal } from "../project-bundles/exportProjectModal";
 import "./css/projectWorkspace.css";
 
 const WORKBOOK_PAGES = new Map<string, string>([
@@ -73,6 +74,7 @@ function ProjectWorkspacePage(): JSX.Element {
   const [shareOpen, setShareOpen] = useState(false);
   const [sharingOpen, setSharingOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [mutating, setMutating] = useState(false);
   const [exampleInfo, setExampleInfo] = useState<ProjectExampleInfo | null>(null);
   const [generateOpen, setGenerateOpen] = useState(false);
@@ -218,6 +220,7 @@ function ProjectWorkspacePage(): JSX.Element {
             onTogglePin={togglePin}
             onRename={() => { setRenameOpen(true); }}
             onDuplicate={handleDuplicate}
+            onExport={project.myRole === "owner" ? () => { setExportOpen(true); } : undefined}
             onShare={() => { setShareOpen(true); }}
             onOpenSharing={project.myRole === "owner" ? () => { setSharingOpen(true); } : undefined}
             onToggleArchive={toggleArchive}
@@ -236,6 +239,7 @@ function ProjectWorkspacePage(): JSX.Element {
               onTogglePin={togglePin}
               onRename={() => { setRenameOpen(true); }}
               onDuplicate={handleDuplicate}
+              onExport={project.myRole === "owner" ? () => { setExportOpen(true); } : undefined}
               onShare={() => { setShareOpen(true); }}
               onOpenSharing={project.myRole === "owner" ? () => { setSharingOpen(true); } : undefined}
               onToggleArchive={toggleArchive}
@@ -350,6 +354,17 @@ function ProjectWorkspacePage(): JSX.Element {
           onCancel={() => { if (!mutating) setDeleteOpen(false); }}
           onConfirm={handleDelete}
           pending={mutating}
+        />
+      )}
+
+      {exportOpen && project !== null && (
+        <ExportProjectModal
+          project={project}
+          onClose={() => { setExportOpen(false); }}
+          onExported={() => {
+            flashSuccess(`Exported "${project.name}"`);
+            setExportOpen(false);
+          }}
         />
       )}
     </div>

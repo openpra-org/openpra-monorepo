@@ -28,6 +28,10 @@ export class RcMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.rcWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.rcWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown; revision: number } | null> {
     const doc = await this.rcWorkbookModel.findOne({ workbookId }).exec();
     if (!doc) return null;

@@ -6,6 +6,20 @@ export interface WorkbookExampleVariant {
   workbookName: string;
 }
 
+export interface WorkbookSaveOptions {
+  keepModifiedDates: boolean;
+}
+
+interface ModifiedDates {
+  modified: string;
+  metadata: { lastModifiedDate: string };
+}
+
+export function withModifiedDates<T extends ModifiedDates>(next: T, source: T, options: WorkbookSaveOptions | undefined): T {
+  if (options?.keepModifiedDates !== true) return next;
+  return { ...next, modified: source.modified, metadata: { ...next.metadata, lastModifiedDate: source.metadata.lastModifiedDate } };
+}
+
 export interface WorkbookElementAdapter {
   readonly elementCode: string;
   createBlank(workbookId: string, projectId: string, name: string, ownerUsername: string): Promise<void>;
@@ -15,7 +29,8 @@ export interface WorkbookElementAdapter {
     mef: unknown;
     revision?: number;
   } | null>;
-  save(workbookId: string, mef: unknown, expectedRevision?: number): Promise<unknown>;
+  save(workbookId: string, mef: unknown, expectedRevision?: number, options?: WorkbookSaveOptions): Promise<unknown>;
+  remove?(workbookId: string): Promise<void>;
   validateForReview?(mef: object): string[];
   linkedWorkbookIds?(workbookId: string): Promise<Record<string, string>>;
   exampleVariants?(): WorkbookExampleVariant[];

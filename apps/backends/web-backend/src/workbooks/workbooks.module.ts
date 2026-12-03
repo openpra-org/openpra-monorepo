@@ -15,6 +15,7 @@ import { WorkbookWorkflowService } from "./workbook-workflow.service";
 import { WorkbookLinkedRevisionsService } from "./workbook-linked-revisions.service";
 import { WorkbookCommentsService } from "./workbook-comments.service";
 import { WorkbookElementRegistry } from "./workbook-element-registry";
+import { WorkbookDocumentRegistry } from "./workbook-document-registry";
 import { WorkbookModelAccessService } from "./workbook-model-access.service";
 import { WorkbookSharingController } from "./workbook-sharing.controller";
 import { WorkbookSharingService } from "./workbook-sharing.service";
@@ -72,6 +73,7 @@ import { UncertaintyService } from "../newly-developed-methods/shared/uncertaint
     WorkbookLinkedRevisionsService,
     WorkbookCommentsService,
     WorkbookElementRegistry,
+    WorkbookDocumentRegistry,
     WorkbookModelAccessService,
     WorkbookSharingService,
     WorkbookLiveService,
@@ -87,6 +89,7 @@ import { UncertaintyService } from "../newly-developed-methods/shared/uncertaint
     MongooseModule,
     WorkbookRolesService,
     WorkbookElementRegistry,
+    WorkbookDocumentRegistry,
     WorkbookModelAccessService,
   ],
 })

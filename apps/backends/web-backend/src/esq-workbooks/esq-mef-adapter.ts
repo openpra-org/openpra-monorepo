@@ -34,6 +34,10 @@ export class EsqMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.esqWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.esqWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{
     projectId: string;
     ownerUsername: string;

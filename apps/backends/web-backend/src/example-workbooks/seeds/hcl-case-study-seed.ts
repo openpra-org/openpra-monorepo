@@ -48,6 +48,7 @@ import { DEFAULT_ANNUALIZATION_CONVENTION } from "interfaces-mef-types/modeling"
 import { EndState, FrequencyUnit, type UncertainFrequency } from "interfaces-mef-types/core/events";
 import type { UncertainExpression } from "interfaces-mef-types/core/uncertainty";
 import { ImportanceLevel, ScreeningStatus } from "interfaces-mef-types/core/shared-patterns";
+import { withEndStateCatalog } from "interfaces-mef-types/es/es-end-states";
 
 const NOW = "2026-08-24T12:00:00.000Z";
 const LOOP_FREQUENCY = 0.837;
@@ -1020,7 +1021,7 @@ const eventSequenceFamilies: EventSequenceFamily[] = [
 
 const esBase = createBlankEs("HCL example — ES", OWNER);
 
-const ES_ANALYSIS_HCL: EventSequenceAnalysis = {
+const ES_ANALYSIS_HCL: EventSequenceAnalysis = withEndStateCatalog({
   ...esBase,
   uuid: HCL_CASE_ES_UUID,
   name: "HCL example — Event Trees",
@@ -1076,7 +1077,7 @@ const ES_ANALYSIS_HCL: EventSequenceAnalysis = {
     intermediateEndStatesAndTransfers: "LOOP transfers into SBO; SBO can transfer into FLEX, while the BN/HCL evidence context is preserved.",
     praTaskInterfaces: "Receives the LOOP frequency from IE, fault trees from SY, and HCL quantification from ESQ.",
   },
-};
+});
 
 const BN_IDS = {
   model: id(300, 1),

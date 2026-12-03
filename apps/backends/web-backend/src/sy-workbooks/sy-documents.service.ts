@@ -6,6 +6,7 @@ import { randomUUID } from "crypto";
 import type { Readable } from "stream";
 import { ProjectsService } from "../projects/projects.service";
 import { WorkbookRolesService, type WorkbookRoleName } from "../workbooks/workbook-roles.service";
+import { WorkbookDocumentRegistry, type WorkbookBundleFile, type WorkbookDocumentStore } from "../workbooks/workbook-document-registry";
 import { SyWorkbook, type SyWorkbookDocument } from "./sy-workbook.schema";
 import { SyWorkbookFile, type SyWorkbookDocumentDocument } from "./sy-workbook-document.schema";
 
@@ -74,7 +75,9 @@ export function byteRange(header: string | undefined, size: number): SyByteRange
 }
 
 @Injectable()
-export class SyDocumentsService implements OnModuleInit {
+export class SyDocumentsService implements OnModuleInit, WorkbookDocumentStore {
+  readonly elementCode = "SY";
+  readonly maxBytes = MAX_BYTES;
   private readonly logger = new Logger(SyDocumentsService.name);
   private client!: Client;
   private bucket!: string;
@@ -84,6 +87,7 @@ export class SyDocumentsService implements OnModuleInit {
     @InjectModel(SyWorkbookFile.name) private readonly syDocModel: Model<SyWorkbookDocumentDocument>,
     private readonly projectsService: ProjectsService,
     private readonly rolesService: WorkbookRolesService,
+    private readonly documentRegistry: WorkbookDocumentRegistry,
   ) {}
 
   onModuleInit(): void {
@@ -103,6 +107,7 @@ export class SyDocumentsService implements OnModuleInit {
 
     this.client = new Client({ endPoint: endpoint, port, useSSL, accessKey, secretKey });
     this.bucket = bucket;
+    this.documentRegistry.register(this);
     void this.ensureBucket();
   }
 
@@ -199,6 +204,23 @@ export class SyDocumentsService implements OnModuleInit {
       ? await this.client.getObject(this.bucket, doc.minioKey)
       : await this.client.getPartialObject(this.bucket, doc.minioKey, range.start, range.end - range.start + 1);
     return { stream, mimeType: doc.mimeType, size: doc.size, range };
+  }
+
+  async bundleFiles(workbookId: string): Promise<WorkbookBundleFile[]> {
+    const docs = await this.syDocModel.find({ workbookId }).sort({ createdAt: 1 }).exec();
+    return docs.map((d) => ({ documentId: d.documentId, filename: d.filename, mimeType: d.mimeType, size: d.size, details: {} }));
+  }
+
+  async readBundleFile(workbookId: string, documentId: string): Promise<Readable> {
+    const doc = await this.syDocModel.findOne({ workbookId, documentId }).exec();
+    if (!doc) throw new NotFoundException("Document not found");
+    return this.client.getObject(this.bucket, doc.minioKey);
+  }
+
+  async addBundleFile(workbookId: string, file: WorkbookBundleFile, content: Buffer, uploadedBy: string): Promise<void> {
+    const minioKey = `${workbookId}/${file.documentId}-${file.filename}`;
+    await this.client.putObject(this.bucket, minioKey, content, content.length, { "Content-Type": file.mimeType });
+    await this.syDocModel.create({ documentId: file.documentId, workbookId, filename: file.filename, mimeType: file.mimeType, size: content.length, minioKey, uploadedBy });
   }
 
   async removeAllForWorkbook(workbookId: string): Promise<void> {

@@ -14,6 +14,7 @@ import { JwtAuthGuard } from "../../auth/jwt-auth.guard";
 import { ProjectsService } from "../../projects/projects.service";
 import { WorkbookRolesService } from "../../workbooks/workbook-roles.service";
 import { WorkbookElementRegistry } from "../../workbooks/workbook-element-registry";
+import { WorkbookDocumentRegistry } from "../../workbooks/workbook-document-registry";
 import { WorkbookSignoff, WorkbookSignoffSchema } from "../../workbooks/workbook-signoff.schema";
 import { ExampleWorkbooksService } from "../../example-workbooks/example-workbooks.service";
 import { RcWorkbook, RcWorkbookSchema, type RcWorkbookDocument } from "../rc-workbook.schema";
@@ -52,7 +53,7 @@ export async function createSourceTermTestApp(extra: { features?: ModelDefinitio
       ...(extra.features ?? []),
     ])],
     controllers: [RcCaseRecordsController, RcSourceTermController, RcWorkbooksController, RcDocumentsController, RcSiteReceptorsController, RcEarlyResponseController, RcWeatherController, RcTransportController, RcDoseInputsController, ...(extra.controllers ?? [])],
-    providers: [...(extra.providers ?? []), RcLinkedSourcesService, RcPublishedExampleService, RcCaseRecordsService, RcSourceTermService, RcDocumentsService, RcWorkbooksService, RcMefAdapter, WorkbookElementRegistry, RcSiteReceptorsService, RcEarlyResponseService, RcWeatherService, RcTransportService, RcDoseInputsService,
+    providers: [...(extra.providers ?? []), RcLinkedSourcesService, RcPublishedExampleService, RcCaseRecordsService, RcSourceTermService, RcDocumentsService, RcWorkbooksService, RcMefAdapter, WorkbookElementRegistry, WorkbookDocumentRegistry, RcSiteReceptorsService, RcEarlyResponseService, RcWeatherService, RcTransportService, RcDoseInputsService,
       { provide: ExampleWorkbooksService, useValue: {
         getRcBundle: async () => ({ rc: { mef: createBlankRc("Example", "preparer") } }),
         getMsExamples: (): { id: string; label: string }[] => [],

@@ -5,7 +5,7 @@ import { reviewBlockingOtherHazardsPraDiagnostics, synchronizeOtherHazardsPraDer
 import { OtherHazardsPRASchema } from "interfaces-mef-types/zod/other-hazards/other-hazards-pra";
 import { stripNulls } from "../pos-workbooks/mef-normalize";
 import { OTHER_HAZARDS_PRA_EXAMPLES, exampleWorkbookName } from "../example-workbooks/seeds";
-import { WorkbookElementRegistry, type WorkbookElementAdapter, type WorkbookExampleVariant } from "../workbooks/workbook-element-registry";
+import { WorkbookElementRegistry, withModifiedDates, type WorkbookElementAdapter, type WorkbookExampleVariant, type WorkbookSaveOptions } from "../workbooks/workbook-element-registry";
 import { createBlankOtherHazardsPra } from "./blank-other-hazards-pra";
 import { OtherHazardsPraWorkbook, type OtherHazardsPraWorkbookDocument } from "./other-hazards-pra-workbook.schema";
 import { OtherHazardsPraWorkbooksService } from "./other-hazards-pra-workbooks.service";
@@ -26,17 +26,21 @@ export class OtherHazardsPraMefAdapter implements WorkbookElementAdapter, OnModu
     await this.workbookModel.create({ workbookId, projectId, ownerUsername, mef: createBlankOtherHazardsPra(name, ownerUsername) });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.workbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown } | null> {
     const doc = await this.workbookModel.findOne({ workbookId }).exec();
     return doc ? { projectId: doc.projectId, ownerUsername: doc.ownerUsername, mef: doc.mef } : null;
   }
 
-  async save(workbookId: string, mef: unknown): Promise<unknown> {
+  async save(workbookId: string, mef: unknown, _expectedRevision?: number, options?: WorkbookSaveOptions): Promise<unknown> {
     const doc = await this.workbookModel.findOne({ workbookId }).exec();
     if (!doc) throw new BadRequestException("Other Hazards PRA workbook not found");
     const parsed = OtherHazardsPRASchema.safeParse(stripNulls(mef));
     if (!parsed.success) throw new BadRequestException(`Invalid Other Hazards PRA workbook payload: ${parsed.error.message}`);
-    doc.mef = synchronizeOtherHazardsPraDerivedRegisters(parsed.data);
+    doc.mef = withModifiedDates(synchronizeOtherHazardsPraDerivedRegisters(parsed.data), parsed.data, options);
     await doc.save();
     return doc.mef;
   }

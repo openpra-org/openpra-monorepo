@@ -6,6 +6,8 @@ import { TopBar } from "../welcome/topBar";
 import { EmptyState } from "../welcome/emptyState";
 import { NewProjectModal } from "../welcome/newProjectModal";
 import { PinIcon, UsersIcon } from "../welcome/icons";
+import { ExportProjectModal } from "../project-bundles/exportProjectModal";
+import { importProjectBundle } from "../project-bundles/projectBundleApi";
 import {
   deleteProject,
   duplicateProject,
@@ -58,6 +60,8 @@ function ProjectsPage(): JSX.Element {
   const [renameTarget, setRenameTarget] = useState<Project | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   const [shareTarget, setShareTarget] = useState<Project | null>(null);
+  const [exportTarget, setExportTarget] = useState<Project | null>(null);
+  const [importing, setImporting] = useState(false);
   const [mutating, setMutating] = useState(false);
   const { addToast } = useToast();
   const navigate = useNavigate();
@@ -147,6 +151,18 @@ function ProjectsPage(): JSX.Element {
     }
   }
 
+  function handleImport(file: File): void {
+    setImporting(true);
+    importProjectBundle(file)
+      .then((project) => {
+        setProjects((prev) => [project, ...prev]);
+        flashSuccess(`Imported "${project.name}"`);
+        navigate(`/projects/${project.id}`);
+      })
+      .catch((err: Error) => { flashError(err.message.length > 0 ? err.message : "Could not import the project"); })
+      .finally(() => { setImporting(false); });
+  }
+
   function handleRenameSubmit(name: string): void {
     if (renameTarget === null) return;
     setMutating(true);
@@ -195,6 +211,7 @@ function ProjectsPage(): JSX.Element {
     onTogglePin: () => void;
     onRename: () => void;
     onDuplicate: () => void;
+    onExport: () => void;
     onShare: () => void;
     onToggleArchive: () => void;
     onDelete: () => void;
@@ -204,6 +221,7 @@ function ProjectsPage(): JSX.Element {
       onTogglePin: () => { void handleTogglePin(project); },
       onRename: () => { setRenameTarget(project); },
       onDuplicate: () => { void handleDuplicate(project); },
+      onExport: () => { setExportTarget(project); },
       onShare: () => { setShareTarget(project); },
       onToggleArchive: () => { void handleToggleArchive(project); },
       onDelete: () => { setDeleteTarget(project); },
@@ -248,6 +266,8 @@ function ProjectsPage(): JSX.Element {
           hasFilters={hasFilters}
           onClearFilters={clearFilters}
           onNewProject={() => { setNewProjectOpen(true); }}
+          onImportProject={handleImport}
+          importing={importing}
           isEmpty={isEmpty}
         />
 
@@ -342,6 +362,17 @@ function ProjectsPage(): JSX.Element {
           onChanged={handleShareChanged}
           onError={flashError}
           onSuccess={flashSuccess}
+        />
+      )}
+
+      {exportTarget !== null && (
+        <ExportProjectModal
+          project={exportTarget}
+          onClose={() => { setExportTarget(null); }}
+          onExported={() => {
+            flashSuccess(`Exported "${exportTarget.name}"`);
+            setExportTarget(null);
+          }}
         />
       )}
     </div>

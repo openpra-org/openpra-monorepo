@@ -12,6 +12,7 @@ interface ProjectHeaderProps {
   onTogglePin: () => void;
   onRename: () => void;
   onDuplicate: () => void;
+  onExport?: () => void;
   onShare: () => void;
   onOpenSharing?: () => void;
   onToggleArchive: () => void;
@@ -54,6 +55,7 @@ function ProjectHeader(props: ProjectHeaderProps): JSX.Element {
             onTogglePin={props.onTogglePin}
             onRename={props.onRename}
             onDuplicate={props.onDuplicate}
+            onExport={props.onExport}
             onShare={props.onShare}
             onToggleArchive={props.onToggleArchive}
             onDelete={props.onDelete}

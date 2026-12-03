@@ -28,6 +28,10 @@ export class PosMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.posWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.posWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown } | null> {
     const doc = await this.posWorkbookModel.findOne({ workbookId }).exec();
     if (!doc) return null;

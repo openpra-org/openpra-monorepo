@@ -4,6 +4,7 @@ import {
   ArchiveIcon,
   ArrowRightIcon,
   CopyIcon,
+  DownloadIcon,
   EditIcon,
   MoreIcon,
   PinIcon,
@@ -18,13 +19,14 @@ interface KebabMenuProps {
   onTogglePin: () => void;
   onRename: () => void;
   onDuplicate: () => void;
+  onExport?: () => void;
   onShare: () => void;
   onToggleArchive: () => void;
   onDelete: () => void;
 }
 
 function KebabMenu(props: KebabMenuProps): JSX.Element {
-  const { project, onOpen, onTogglePin, onRename, onDuplicate, onShare, onToggleArchive, onDelete } = props;
+  const { project, onOpen, onTogglePin, onRename, onDuplicate, onExport, onShare, onToggleArchive, onDelete } = props;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
 
@@ -72,6 +74,11 @@ function KebabMenu(props: KebabMenuProps): JSX.Element {
           <button type="button" className="kebab__opt" role="menuitem" onClick={pick(onDuplicate)}>
             <CopyIcon /> Duplicate
           </button>
+          {onExport !== undefined && (
+            <button type="button" className="kebab__opt" role="menuitem" onClick={pick(onExport)}>
+              <DownloadIcon /> Export
+            </button>
+          )}
           <button type="button" className="kebab__opt" role="menuitem" onClick={pick(onShare)}>
             <UsersIcon /> Members…
           </button>

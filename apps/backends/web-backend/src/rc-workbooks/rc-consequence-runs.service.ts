@@ -509,7 +509,7 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
       for (const state of states) {
         queuedJobs = state.queuedJobs ?? queuedJobs;
         workers = state.workers ?? workers;
-        if (!started && state.status !== "QUEUED") {
+        if (!started && state.startedAt !== null) {
           started = true;
           await this.runs.updateOne({ id: run.id, status: "QUEUED" }, { $set: { status: "RUNNING", startedAt: new Date() } }).exec();
         }

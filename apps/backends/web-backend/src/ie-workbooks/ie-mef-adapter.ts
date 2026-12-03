@@ -28,6 +28,10 @@ export class IeMefAdapter implements WorkbookElementAdapter, OnModuleInit {
     await this.ieWorkbookModel.create({ workbookId, projectId, ownerUsername, mef });
   }
 
+  async remove(workbookId: string): Promise<void> {
+    await this.ieWorkbookModel.deleteOne({ workbookId }).exec();
+  }
+
   async load(workbookId: string): Promise<{ projectId: string; ownerUsername: string; mef: unknown } | null> {
     const doc = await this.ieWorkbookModel.findOne({ workbookId }).exec();
     if (!doc) return null;

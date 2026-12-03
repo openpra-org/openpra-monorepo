@@ -17,7 +17,7 @@ export default {
       },
     ],
   },
-  moduleFileExtensions: ["ts", "js"],
+  moduleFileExtensions: ["ts", "js", "json"],
   testMatch: ["<rootDir>/src/**/test/*.spec.ts"],
   transformIgnorePatterns: ["node_modules/(?!.*(?:otplib|@otplib|@scure|@noble))"],
   moduleNameMapper: {

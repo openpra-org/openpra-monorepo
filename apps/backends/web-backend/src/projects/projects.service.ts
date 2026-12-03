@@ -4,6 +4,7 @@ import { Model, isValidObjectId } from "mongoose";
 import {
   type CreateProjectRequest,
   type OwnedProjectsResponse,
+  type PageLayout,
   type Project as ProjectDto,
   type ProjectAccessRole,
   type ProjectShareRole,
@@ -375,6 +376,34 @@ export class ProjectsService {
       state: "active",
       pageLayout: original.pageLayout ?? "modern",
     });
+    return toDto(created, acting.username, await this.buildMaps([created], acting.username));
+  }
+
+  async createImportedProject(id: string, payload: { name: string; mode: RiskMode; pageLayout: PageLayout }, acting: ActingUser): Promise<ProjectDto> {
+    const owner = await this.userModel.findOne({ username: acting.username }).lean();
+    if (!owner) throw new NotFoundException("Acting user not found");
+    const created = await this.projectModel.create({
+      _id: id,
+      name: payload.name,
+      mode: payload.mode,
+      ownerUsername: owner.username,
+      ownerFullName: owner.fullName,
+      sharedTeams: [],
+      sharedUsers: [],
+      pinned: false,
+      state: "active",
+      pageLayout: payload.pageLayout,
+    });
+    try {
+      await this.analytics?.recordProjectCreated({
+        userId: String(owner._id),
+        username: owner.username,
+        projectId: id,
+        projectType: payload.mode,
+      });
+    } catch (error) {
+      console.error("Could not record project analytics", error);
+    }
     return toDto(created, acting.username, await this.buildMaps([created], acting.username));
   }
 

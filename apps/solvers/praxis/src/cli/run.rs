@@ -279,6 +279,28 @@ pub fn run(cli: Args) -> Result<(), Box<dyn std::error::Error>> {
         })?
     };
 
+    let parsed_input = match (cli.hcl_request.as_deref(), cli.hcl_circuit) {
+        (Some(request_path), Some(target)) => {
+            let fault_tree = match parsed_input {
+                ParsedInput::FaultTree(fault_tree) => fault_tree,
+                ParsedInput::EventTreeModel(_) => {
+                    return Err("HCL circuits currently require a fault-tree input".into());
+                }
+            };
+            match crate::cli::hcl::hcl_circuit_from_request(
+                &cli,
+                fault_tree,
+                request_path,
+                target,
+                verbose,
+            )? {
+                Some(circuit) => ParsedInput::FaultTree(circuit),
+                None => return Ok(()),
+            }
+        }
+        _ => parsed_input,
+    };
+
     if let Some(output_path) = cli.export_model_pbf.as_deref() {
         let fault_tree = match &parsed_input {
             ParsedInput::FaultTree(fault_tree) => fault_tree,
@@ -344,7 +366,7 @@ pub fn run(cli: Args) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    if let Some(request_path) = cli.hcl_request.as_deref() {
+    if let (Some(request_path), None) = (cli.hcl_request.as_deref(), cli.hcl_circuit) {
         let fault_tree = match parsed_input {
             ParsedInput::FaultTree(fault_tree) => fault_tree,
             ParsedInput::EventTreeModel(_) => {

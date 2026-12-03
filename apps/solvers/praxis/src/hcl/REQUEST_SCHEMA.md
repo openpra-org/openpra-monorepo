@@ -134,3 +134,36 @@ The original [CLI](../cli/hcl.rs), [request parser](request.rs),
 [settings/result types](model.rs) and [probability API](api.rs) match main commit
 `96b949e96ccbb2fa6eef7a27170dfc9cb9f54182`. Supported fields, default values and
 error behavior remain unchanged.
+
+## Circuit mode
+
+`--hcl-circuit <top|joint|evidence>` writes the same request and fault tree as
+one circuit over independent basic events and runs the selected `--algorithm`
+on it (Monte Carlo by default) in place of the HCL quantification:
+
+```text
+praxis-cli fault-tree.xml --hcl-request hcl-request.json --hcl-circuit top --algorithm monte-carlo --rel-error 0.05
+praxis-cli fault-tree.xml --hcl-request hcl-request.json --hcl-circuit joint --export-hcl-circuit joint.xml
+```
+
+Each row of a CPT with `K` states becomes a chain of `K - 1` inputs
+`BN__{node}__r{row}__u{j}`, each true with probability
+`theta_j / (theta_j + ... + theta_{K-1})`. The row selects state `s` when inputs
+`0..s-1` are false and input `s` is true; the last state needs no input of its
+own. The indicator gate `BN__{node}__is__{state}` is the OR over the rows of the
+parent indicators AND that condition, and a bound event becomes the gate
+`EV__{event}`, the OR of the indicators of its true states. The circuit keeps
+only the elements that its top reaches.
+
+| Target | Circuit top | Probability |
+| --- | --- | --- |
+| `top` | the FT top event | `P(top)`; the base evidence is not applied |
+| `joint` | `JOINT`, the top AND `EVIDENCE` | `P(top, evidence)` |
+| `evidence` | `EVIDENCE`, the AND of the evidence indicators | `P(evidence)` |
+
+Then `P(top | evidence) = P(joint) / P(evidence)` and
+`P(evidence | top) = P(joint) / P(top)`. `--export-hcl-circuit <PATH>` writes the
+circuit as OpenPSA MEF XML and exits; each basic event keeps only its point
+probability. The request `settings` do not apply to a circuit. A bound event
+must not belong to a CCF group, every network node needs at least two states,
+and a generated name that meets an existing element name is an error.

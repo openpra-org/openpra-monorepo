@@ -6,7 +6,7 @@ use rand_chacha::ChaCha8Rng;
 
 use tensorbayes::{CompileHeuristic, CompiledJunctionTree, StateIndex};
 
-use crate::algorithms::build::{build_bdd_with_order, BuildOptions};
+use crate::algorithms::build::{build_bdd, build_bdd_with_order, BuildOptions};
 use crate::analysis::sequence_dependency_cut_sets::{
     DependencyCutSetScore, DependencyCutSetSettings,
 };
@@ -14,9 +14,10 @@ use crate::core::event::BasicEvent;
 use crate::core::fault_tree::FaultTree;
 use crate::core::gate::{Formula, Gate};
 use crate::hcl::{
-    analyze_hcl, quantify_hcl_batch, CanonicalBayesianNetwork, CanonicalBayesianVariable,
-    HclAnalysisSettings, HclBindingSpec, HclCorrelation, HclEventBinding, HclEventBindings,
-    HclEvidenceSpec, HclModel, HclQuantifier, HclSampler, HclUncertaintySettings, HclZeroContexts,
+    analyze_hcl, build_hcl_circuit, quantify_hcl_batch, CanonicalBayesianNetwork,
+    CanonicalBayesianVariable, HclAnalysisSettings, HclBindingSpec, HclCircuitTarget,
+    HclCorrelation, HclEventBinding, HclEventBindings, HclEvidenceSpec, HclModel, HclQuantifier,
+    HclSampler, HclUncertaintySettings, HclZeroContexts,
 };
 
 struct Node {
@@ -238,6 +239,92 @@ fn enumerate_where(case: &Case, occurred: &[usize], with_top: bool) -> Option<f6
 }
 
 fn model(case: &Case) -> HclModel {
+    let (tree, network, bindings, evidence) = parts(case);
+    HclModel::new(tree, network.into_graph().unwrap())
+        .unwrap()
+        .with_bindings(bindings)
+        .with_base_evidence(evidence)
+}
+
+/// P(evidence) by enumeration of the network states alone.
+fn evidence_probability(case: &Case) -> f64 {
+    let mut states = vec![0usize; case.nodes.len()];
+    let mut total = 0.0;
+    loop {
+        if case
+            .evidence
+            .iter()
+            .all(|&(node, state)| states[node] == state)
+        {
+            let mut weight = 1.0;
+            for (index, node) in case.nodes.iter().enumerate() {
+                let row = node.parents.iter().fold(0, |row, &parent| {
+                    row * case.nodes[parent].cardinality + states[parent]
+                });
+                weight *= node.table[row * node.cardinality + states[index]];
+            }
+            total += weight;
+        }
+        let mut position = 0;
+        loop {
+            if position == states.len() {
+                return total;
+            }
+            states[position] += 1;
+            if states[position] < case.nodes[position].cardinality {
+                break;
+            }
+            states[position] = 0;
+            position += 1;
+        }
+    }
+}
+
+#[test]
+fn random_circuits_match_full_enumeration() {
+    let mut rng = ChaCha8Rng::seed_from_u64(20261203);
+    for checked in 0..400 {
+        let mut case = random_case(&mut rng, true);
+        let (tree, network, bindings, evidence) = parts(&case);
+        let value = |target| {
+            let circuit = build_hcl_circuit(&tree, &network, &bindings, &evidence, target).unwrap();
+            let build = build_bdd(&circuit.fault_tree, BuildOptions::default()).unwrap();
+            build.bdd.probability(build.root)
+        };
+        let given = std::mem::take(&mut case.evidence);
+        let top = enumerate(&case).unwrap();
+        case.evidence = given;
+        let circuit_top = value(HclCircuitTarget::Top);
+        assert!(
+            (circuit_top - top).abs() <= 1e-12,
+            "case {checked}: top circuit {circuit_top} differs from the enumerated {top}"
+        );
+        if evidence.is_empty() {
+            continue;
+        }
+        let p_evidence = evidence_probability(&case);
+        let circuit_evidence = value(HclCircuitTarget::Evidence);
+        assert!(
+            (circuit_evidence - p_evidence).abs() <= 1e-12,
+            "case {checked}: evidence circuit {circuit_evidence} differs from {p_evidence}"
+        );
+        let joint = enumerate(&case).map_or(0.0, |conditional| conditional * p_evidence);
+        let circuit_joint = value(HclCircuitTarget::Joint);
+        assert!(
+            (circuit_joint - joint).abs() <= 1e-12,
+            "case {checked}: joint circuit {circuit_joint} differs from {joint}"
+        );
+    }
+}
+
+fn parts(
+    case: &Case,
+) -> (
+    FaultTree,
+    CanonicalBayesianNetwork,
+    Vec<HclBindingSpec>,
+    Vec<HclEvidenceSpec>,
+) {
     let event_count = case.event_probabilities.len();
     let name = |item: usize| {
         if item < event_count {
@@ -279,34 +366,29 @@ fn model(case: &Case) -> HclModel {
                 probabilities: node.table.clone(),
             })
             .collect(),
-    }
-    .into_graph()
-    .unwrap();
-    HclModel::new(tree, network)
-        .unwrap()
-        .with_bindings(
-            case.links
+    };
+    let bindings = case
+        .links
+        .iter()
+        .map(|link| HclBindingSpec {
+            event: name(link.event),
+            node: format!("N{}", link.node),
+            true_states: link
+                .true_states
                 .iter()
-                .map(|link| HclBindingSpec {
-                    event: name(link.event),
-                    node: format!("N{}", link.node),
-                    true_states: link
-                        .true_states
-                        .iter()
-                        .map(|&value| state(link.node, value))
-                        .collect(),
-                })
+                .map(|&value| state(link.node, value))
                 .collect(),
-        )
-        .with_base_evidence(
-            case.evidence
-                .iter()
-                .map(|&(node, value)| HclEvidenceSpec {
-                    node: format!("N{node}"),
-                    state: state(node, value),
-                })
-                .collect(),
-        )
+        })
+        .collect();
+    let evidence = case
+        .evidence
+        .iter()
+        .map(|&(node, value)| HclEvidenceSpec {
+            node: format!("N{node}"),
+            state: state(node, value),
+        })
+        .collect();
+    (tree, network, bindings, evidence)
 }
 
 fn sampled(seed: u64) -> HclUncertaintySettings {

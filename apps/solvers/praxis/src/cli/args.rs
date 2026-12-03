@@ -256,6 +256,23 @@ pub struct Args {
     )]
     pub hcl_request: Option<PathBuf>,
 
+    #[arg(
+        long = "hcl-circuit",
+        value_enum,
+        value_name = "TARGET",
+        requires = "hcl_request",
+        help = "Write the HCL request and the fault tree as one circuit over independent basic events, then run the chosen algorithm on it: top (the top event, without the base evidence), joint (the top event AND the base evidence) or evidence (the base evidence alone); P(top | evidence) = joint / evidence"
+    )]
+    pub hcl_circuit: Option<HclCircuit>,
+
+    #[arg(
+        long = "export-hcl-circuit",
+        value_name = "PATH",
+        requires = "hcl_circuit",
+        help = "Write the HCL circuit as OpenPSA MEF XML and exit"
+    )]
+    pub export_hcl_circuit: Option<PathBuf>,
+
     #[arg(long = "saphire-project", value_name = "PROJECT")]
     pub saphire_project: Option<String>,
 
@@ -278,6 +295,14 @@ impl Args {
     pub fn reorder_budget(&self) -> Duration {
         Duration::from_secs(self.reorder_budget_seconds.unwrap_or(60))
     }
+}
+
+/// The event that an HCL circuit computes.
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HclCircuit {
+    Top,
+    Joint,
+    Evidence,
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]

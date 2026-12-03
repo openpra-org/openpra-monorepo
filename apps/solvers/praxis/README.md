@@ -69,7 +69,10 @@ cargo run -- fault-tree.xml --hcl-request hcl-request.json
 ```
 
 The command emits a JSON result. Canonical BN JSON, embedded XDSL, and XDSL file
-sources are supported by request schema version 1. See
+sources are supported by request schema version 1. With `--hcl-circuit
+<top|joint|evidence>`, PRAXIS writes the same request as one circuit over
+independent basic events and runs any `--algorithm` on it, Monte Carlo by
+default. See
 [`src/hcl/REQUEST_SCHEMA.md`](src/hcl/REQUEST_SCHEMA.md) for the complete input
 contract, including a runnable correlated-AND example. This HCL CLI quantifies
 one FT top event; HCL ET runs, evidence batches, uncertainty and point hazard

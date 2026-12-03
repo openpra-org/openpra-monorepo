@@ -11,6 +11,11 @@ mod binding;
 mod cause_trace;
 pub use cause_trace::CauseShift;
 pub(crate) use cause_trace::CauseTracer;
+mod circuit;
+pub use circuit::{
+    build_hcl_circuit, HclCircuit, HclCircuitStats, HclCircuitTarget, HCL_CIRCUIT_EVIDENCE,
+    HCL_CIRCUIT_JOINT,
+};
 mod context;
 mod hazard;
 mod hazard_sweep;

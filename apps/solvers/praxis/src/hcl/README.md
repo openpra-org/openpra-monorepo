@@ -349,6 +349,9 @@ observed limits and the distinction between reconstructed and published case stu
 - `HclModel`, `HclSettings`, `HclResult`, and `quantify_hcl`
 - `CanonicalBayesianNetwork` and `parse_xdsl`
 - `HclRequest` and `HclNetworkInput`
+- `build_hcl_circuit`, `HclCircuit`, `HclCircuitTarget` and `HclCircuitStats`,
+  with `HclRequest::into_circuit_with_base`, and `write_fault_tree_model` in
+  `io::serializer`
 
 Bindings and evidence use fault-tree event, BN node, and BN state names at the
 public boundary. They are resolved to dense TensorBayes IDs only after the
@@ -366,6 +369,12 @@ praxis-cli fault-tree.xml --hcl-request hcl-request.json
 The result is JSON on stdout. `--output result.json` writes it to a file, and
 `--print` also prints it when an output file is selected. Without
 `--hcl-request`, all existing CLI behavior is unchanged.
+
+With `--hcl-circuit <top|joint|evidence>`, the command writes the request and
+the fault tree as one circuit over independent basic events and runs the
+selected `--algorithm` on that circuit, Monte Carlo by default;
+`--export-hcl-circuit <PATH>` writes the circuit as OpenPSA MEF XML and exits.
+See [circuit mode](REQUEST_SCHEMA.md#circuit-mode).
 
 See [the request schema and runnable example](REQUEST_SCHEMA.md) for the
 versioned request, FT input, canonical BN layout, evidence and result fields.

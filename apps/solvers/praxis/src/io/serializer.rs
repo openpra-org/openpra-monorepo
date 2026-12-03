@@ -1,5 +1,6 @@
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::Writer;
+use std::collections::HashSet;
 use std::io::Write;
 
 use crate::analysis::fault_tree::AnalysisResult;
@@ -8,7 +9,7 @@ use crate::core::event::BasicEvent;
 use crate::core::fault_tree::FaultTree;
 use crate::core::gate::{Formula, Gate};
 use crate::mc::core::{MonteCarloResult, MonteCarloRunConfig};
-use crate::Result;
+use crate::{PraxisError, Result};
 
 pub fn write_element<W: Write>(writer: &mut Writer<W>, event: &BasicEvent) -> Result<()> {
     let mut elem = BytesStart::new("define-basic-event");
@@ -294,6 +295,115 @@ pub fn write_merged_events<W: Write>(
     }
 
     writer.write_event(Event::End(BytesEnd::new("merged-events")))?;
+    Ok(())
+}
+
+/// Writes a fault tree as OpenPSA MEF XML that `parse_any_mef` reads back.
+///
+/// The writer keeps only the gates, basic events and house events that the
+/// top event reaches, the gates in depth-first order from the top. Each
+/// operand carries its own tag (`gate`, `basic-event` or `house-event`). A
+/// basic event is written as its point probability, so an expression or a
+/// distribution is not kept. Parameters and the mission time are not written,
+/// and a fault tree with CCF groups is an error.
+pub fn write_fault_tree_model<W: Write>(
+    writer: &mut Writer<W>,
+    fault_tree: &FaultTree,
+) -> Result<()> {
+    let tree_id = fault_tree.element().id();
+    if !fault_tree.ccf_groups().is_empty() {
+        return Err(PraxisError::Logic(format!(
+            "fault tree '{tree_id}' has CCF groups, which the MEF model writer does not write"
+        )));
+    }
+    let top = fault_tree.top_event();
+    if fault_tree.get_gate(top).is_none() {
+        return Err(PraxisError::Logic(format!(
+            "top event '{top}' of fault tree '{tree_id}' is not a gate"
+        )));
+    }
+    let mut gates = Vec::new();
+    let mut basic_events = Vec::new();
+    let mut house_events = Vec::new();
+    let mut seen = HashSet::new();
+    let mut stack = vec![top];
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(gate) = fault_tree.get_gate(id) {
+            stack.extend(gate.operands().iter().rev().map(String::as_str));
+            gates.push(gate);
+        } else if let Some(event) = fault_tree.get_basic_event(id) {
+            basic_events.push(event);
+        } else if let Some(house) = fault_tree.get_house_event(id) {
+            house_events.push(house);
+        } else {
+            return Err(PraxisError::Logic(format!(
+                "element '{id}' is not defined in fault tree '{tree_id}'"
+            )));
+        }
+    }
+
+    writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("utf-8"), None)))?;
+    writer.write_event(Event::Start(BytesStart::new("opsa-mef")))?;
+    let mut tree = BytesStart::new("define-fault-tree");
+    tree.push_attribute(("name", tree_id));
+    writer.write_event(Event::Start(tree))?;
+    for gate in gates {
+        let mut define = BytesStart::new("define-gate");
+        define.push_attribute(("name", gate.element().id()));
+        writer.write_event(Event::Start(define))?;
+        let tag = match gate.formula() {
+            Formula::And => "and",
+            Formula::Or => "or",
+            Formula::Not => "not",
+            Formula::Xor => "xor",
+            Formula::Nand => "nand",
+            Formula::Nor => "nor",
+            Formula::Iff => "iff",
+            Formula::AtLeast { .. } => "atleast",
+        };
+        let mut formula = BytesStart::new(tag);
+        if let Formula::AtLeast { min } = gate.formula() {
+            formula.push_attribute(("min", min.to_string().as_str()));
+        }
+        writer.write_event(Event::Start(formula))?;
+        for operand in gate.operands() {
+            let kind = if fault_tree.get_gate(operand).is_some() {
+                "gate"
+            } else if fault_tree.get_basic_event(operand).is_some() {
+                "basic-event"
+            } else {
+                "house-event"
+            };
+            let mut reference = BytesStart::new(kind);
+            reference.push_attribute(("name", operand.as_str()));
+            writer.write_event(Event::Empty(reference))?;
+        }
+        writer.write_event(Event::End(BytesEnd::new(tag)))?;
+        writer.write_event(Event::End(BytesEnd::new("define-gate")))?;
+    }
+    for event in basic_events {
+        let mut define = BytesStart::new("define-basic-event");
+        define.push_attribute(("name", event.element().id()));
+        writer.write_event(Event::Start(define))?;
+        let mut value = BytesStart::new("float");
+        value.push_attribute(("value", format!("{:?}", event.probability()).as_str()));
+        writer.write_event(Event::Empty(value))?;
+        writer.write_event(Event::End(BytesEnd::new("define-basic-event")))?;
+    }
+    for house in house_events {
+        let mut define = BytesStart::new("define-house-event");
+        define.push_attribute(("name", house.element().id()));
+        writer.write_event(Event::Start(define))?;
+        let mut value = BytesStart::new("constant");
+        value.push_attribute(("value", if house.state() { "true" } else { "false" }));
+        writer.write_event(Event::Empty(value))?;
+        writer.write_event(Event::End(BytesEnd::new("define-house-event")))?;
+    }
+    writer.write_event(Event::End(BytesEnd::new("define-fault-tree")))?;
+    writer.write_event(Event::End(BytesEnd::new("opsa-mef")))?;
     Ok(())
 }
 

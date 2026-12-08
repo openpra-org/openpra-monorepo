@@ -139,7 +139,8 @@ error behavior remain unchanged.
 
 `--hcl-circuit <top|joint|evidence>` writes the same request and fault tree as
 one circuit over independent basic events and runs the selected `--algorithm`
-on it (Monte Carlo by default) in place of the HCL quantification:
+on it (Monte Carlo by default) in place of the HCL quantification;
+`--hcl-circuit inference` is described in [one-run inference](#one-run-inference):
 
 ```text
 praxis-cli fault-tree.xml --hcl-request hcl-request.json --hcl-circuit top --algorithm monte-carlo --rel-error 0.05
@@ -167,3 +168,107 @@ circuit as OpenPSA MEF XML and exits; each basic event keeps only its point
 probability. The request `settings` do not apply to a circuit. A bound event
 must not belong to a CCF group, every network node needs at least two states,
 and a generated name that meets an existing element name is an error.
+
+## One-run inference
+
+`--hcl-circuit inference` writes the request and the fault tree as one circuit
+whose root `INFERENCE` is the OR of the top event, the base evidence (gate
+`EVIDENCE`, when it is not empty) and the indicator gate of every state of every
+network node. The root only keeps these events in the circuit; its value is not
+used. One CPU Monte Carlo run of the circuit then counts, for the base evidence
+`E` (always true when the request has none):
+
+| Count | Event |
+| --- | --- |
+| `evidence_count` | `E`, when the request has base evidence |
+| `top_count` | the top event AND `E` |
+| `state_count` of state `s` of node `V` | `V = s` AND `E` |
+| `joint_count` of state `s` of node `V` | the top event AND `V = s` AND `E` |
+
+Each count follows the count rule of `--rel-error`, `--fail-prob` and
+`--stop-count` on its own: the sample of its `k`-th occurrence gives its
+estimate. The run ends when every count has come to `k`, or at the cap of
+`--num-trials`. The JSON result gives, for every state,
+
+```text
+prior     P(V = s | E)       = [V = s AND E] / [E]
+forward   P(top | V = s, E)  = [top AND V = s AND E] / [V = s AND E]
+backward  P(V = s | top, E)  = [top AND V = s AND E] / [top AND E]
+```
+
+and `probability`, `P(top | E)`. A value whose counts all came to `k` has the
+basis `count_rule`: with `a = 1/(1 - eps)` and `b = 1/(1 + eps)`, a ratio `r` of
+two estimates has the interval `[r b/a, r a/b]`, which holds with confidence at
+least `1 - 2 (1 - c*)` (`ratio_confidence`), and a value of one count has
+`[b r, a r]` with confidence `c*` (`count_confidence`). When the cap ends the
+run first, a value whose numerator stayed below `k` has the basis `fixed_n`: it
+is the ratio of the hits of the whole run, with the exact Clopper-Pearson
+interval at `1 - delta`. A count whose event cannot occur, such as a state that
+excludes the top event, never comes to `k`, so the run of such a model ends at
+the cap. The samples of a word depend only on its place in the run and the
+seed, so the result is the same for every `--threads`.
+
+```text
+praxis-cli fault-tree.xml --hcl-request hcl-request.json --hcl-circuit inference --rel-error 0.01 --fail-prob 0.05 --num-trials 4000000000 --output inference.json
+praxis-cli fault-tree.xml --hcl-request hcl-request.json --hcl-circuit inference --export-hcl-circuit inference.xml
+```
+
+The inference runs with `--algorithm monte-carlo` on the CPU backend only, with
+the `sliced64` sampler unless `--sampler threshold32` is given, and without
+`--early-stop`, `--optimize` or explicit run parameters. `--vrt ce-is` is the
+only variance reduction it takes.
+
+### Rare top events: `--vrt ce-is`
+
+With `--vrt ce-is`, one CE-IS run (the run of `--vrt ce-is` on a fault tree, with
+the same `--is-*` options and `--sampler sparse` or `sliced64`) gives the top event
+and its joints in place of `top_count` and `joint_count`:
+
+- CE-IS takes the top event AND `E` as its target in place of the root
+  `INFERENCE`. In Stages 2 and 3 it also sums, for every state `V = s`, the
+  weights of the hits where `V = s` is true (the joint of the state).
+- Stage 2 or 3 stops only when the target and every joint meet its stop rule
+  (at least 100 hits and a relative standard error of at most `width / (2 z)`,
+  with `width` from `--is-target-width` and `z` from `--is-confidence`), or at
+  its cap. `joints_met` gives the joints that met it. A joint that cannot occur
+  with the top event never meets it, so such a model runs Stage 2 to its cap.
+- The count rule counts `E` and each `V = s AND E` as above, in its own stream
+  of samples, with the `sliced64` sampler.
+
+```text
+prior     P(V = s | E)       = [V = s AND E] / [E]
+forward   P(top | V = s, E)  = IS(top AND V = s AND E) / [V = s AND E]
+backward  P(V = s | top, E)  = sum(w [V = s]) / sum(w), over the hits of top AND E
+```
+
+`probability` is `IS(top AND E) / [E]`, or the CE-IS estimate alone when the
+request has no base evidence. The values of CE-IS have the basis
+`importance_sampling`:
+
+- The backward value is the share `R` of the joint in the weights of the hits.
+  With `W = sum(w)` and `S = sum(w^2)` over the hits and `S_s = sum(w^2)` over
+  the hits of the joint, the delta method gives
+  `Var(R) = ((1 - R)^2 S_s + R^2 (S - S_s)) / W^2`. Its normal interval at the
+  CE-IS confidence `c_IS` (`--is-confidence`) is cut to `[0, 1]`.
+- A CE-IS estimate over a count divides the limits crosswise:
+  `[L_IS / U_count, U_IS / L_count]`, with the normal interval of CE-IS at
+  `c_IS` and the interval of the count (`[b r, a r]` at `c*`, or the
+  Clopper-Pearson interval at `1 - delta` when the cap stopped the count). By
+  the union bound it holds with confidence at least
+  `1 - (1 - c_IS) - (1 - c_count)`. When `L_count` is 0, it has no upper limit.
+
+A joint that no weighted hit holds, such as a state that excludes the top
+event, has the basis `no_hits`: the value 0, the lower limit 0 and no upper
+limit, for the forward and the backward value. The JSON result adds
+`importance` (the CE-IS run: sampler, width and confidence, final stage, the
+target, joints met, samples, seconds, effective sample size, inputs and stages)
+and, for every state, `joint_weighted` (hits, estimate, relative standard
+error, interval and whether it met the stop rule). `--is-report` is refused,
+because the JSON result holds the CE-IS run. The joint sums of a block are
+added in the order of its samples, so the result is the same for every
+`--threads`. The checks against exact HCL values are in
+[CE-IS verification](../../docs/CEIS_VERIFICATION.md).
+
+```text
+praxis-cli fault-tree.xml --hcl-request hcl-request.json --hcl-circuit inference --vrt ce-is --rel-error 0.01 --fail-prob 0.05 --num-trials 4000000000 --output inference.json
+```

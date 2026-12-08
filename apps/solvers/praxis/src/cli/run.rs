@@ -178,6 +178,17 @@ pub fn run(cli: Args) -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(2);
     }
 
+    if cli.vrt == Vrt::CeIs
+        && (cli.iterations.is_some() || cli.batches.is_some() || cli.bitpacks_per_batch.is_some())
+    {
+        eprintln!(
+            "error: '--vrt ce-is' sets the samples of its stages itself; use '--is-stage-samples' in place of '--iterations/--batches/--bitpacks-per-batch'"
+        );
+        eprintln!();
+        eprintln!("For more information, try '--help'.");
+        std::process::exit(2);
+    }
+
     if cli.vrt == Vrt::Stratified
         && (cli.iterations.is_some() || cli.batches.is_some() || cli.bitpacks_per_batch.is_some())
     {
@@ -278,6 +289,18 @@ pub fn run(cli: Args) -> Result<(), Box<dyn std::error::Error>> {
             )
         })?
     };
+
+    if let (Some(request_path), Some(crate::cli::args::HclCircuit::Inference)) =
+        (cli.hcl_request.as_deref(), cli.hcl_circuit)
+    {
+        let fault_tree = match parsed_input {
+            ParsedInput::FaultTree(fault_tree) => fault_tree,
+            ParsedInput::EventTreeModel(_) => {
+                return Err("HCL circuits currently require a fault-tree input".into());
+            }
+        };
+        return crate::cli::hcl::run_hcl_inference_request(&cli, fault_tree, request_path, verbose);
+    }
 
     let parsed_input = match (cli.hcl_request.as_deref(), cli.hcl_circuit) {
         (Some(request_path), Some(target)) => {
@@ -400,6 +423,10 @@ pub fn run(cli: Args) -> Result<(), Box<dyn std::error::Error>> {
                     event_tree::run_end_state_from_parsed(&cli, &event_tree_model, verbose)?;
                 }
                 Algorithm::MonteCarlo => {
+                    if cli.vrt == Vrt::CeIs {
+                        eprintln!("error: '--vrt ce-is' is supported for fault-tree inputs only");
+                        std::process::exit(2);
+                    }
                     event_tree::run_monte_carlo_from_parsed(&cli, &event_tree_model, verbose)?;
                 }
                 Algorithm::Bdd | Algorithm::Zbdd => {

@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::fault_tree::FaultTree;
 use crate::hcl::{
-    build_hcl_circuit, CanonicalBayesianNetwork, CanonicalBayesianVariable, HclBindingSpec,
-    HclCircuit, HclCircuitTarget, HclEvidenceSpec, HclModel, HclSettings,
+    build_hcl_circuit, build_hcl_inference_circuit, CanonicalBayesianNetwork,
+    CanonicalBayesianVariable, HclBindingSpec, HclCircuit, HclCircuitTarget, HclEvidenceSpec,
+    HclInferenceCircuit, HclModel, HclSettings,
 };
 use crate::{PraxisError, Result};
 
@@ -98,6 +99,18 @@ impl HclRequest {
             &self.base_evidence,
             target,
         )
+    }
+
+    /// Writes the request and the fault tree as one inference circuit; see
+    /// [`build_hcl_inference_circuit`]. The settings of the request do not apply to a circuit.
+    pub fn into_inference_circuit_with_base(
+        self,
+        fault_tree: &FaultTree,
+        base_directory: Option<&Path>,
+    ) -> Result<HclInferenceCircuit> {
+        self.validate_version()?;
+        let network = self.network.into_canonical(base_directory)?;
+        build_hcl_inference_circuit(fault_tree, &network, &self.bindings, &self.base_evidence)
     }
 
     fn validate_version(&self) -> Result<()> {

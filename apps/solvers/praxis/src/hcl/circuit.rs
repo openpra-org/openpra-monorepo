@@ -17,7 +17,9 @@
 //! - `BN__{node}__is__{state}__r{row}`: one row term of an indicator;
 //! - `EV__{event}`: a bound basic event;
 //! - `EVIDENCE`: the AND of the base evidence;
-//! - `JOINT`: the top event AND `EVIDENCE`.
+//! - `JOINT`: the top event AND `EVIDENCE`;
+//! - `INFERENCE`: the root of an inference circuit, the OR of the top event, `EVIDENCE` and
+//!   the indicator of every state of every network node.
 //!
 //! Node and state names keep ASCII letters, digits, `_` and `-`; any other
 //! character becomes `_`. A generated name that meets another name is an
@@ -35,6 +37,9 @@ use crate::{PraxisError, Result};
 pub const HCL_CIRCUIT_EVIDENCE: &str = "EVIDENCE";
 /// Name of the gate that holds the top event AND the base evidence.
 pub const HCL_CIRCUIT_JOINT: &str = "JOINT";
+/// Name of the root of an inference circuit. Its value is not used: it only keeps the top
+/// event, the base evidence and every state indicator in the circuit.
+pub const HCL_CIRCUIT_INFERENCE_ROOT: &str = "INFERENCE";
 
 /// The event that the circuit computes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,6 +76,48 @@ pub struct HclCircuit {
     pub stats: HclCircuitStats,
 }
 
+/// The gate of an inference circuit that is true when a network node is in a state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HclStateIndicator {
+    pub node: String,
+    pub state: String,
+    /// `BN__{node}__is__{state}`; for state 1 of a binary node, the NOT of state 0.
+    pub gate: String,
+}
+
+/// A hybrid model written as one circuit whose root reaches the top event, the base evidence
+/// and the indicator of every state of every network node, so that one Monte Carlo run can
+/// count all of them; see [`build_hcl_inference_circuit`].
+#[derive(Clone, Debug)]
+pub struct HclInferenceCircuit {
+    /// The circuit; its top event is the OR root `INFERENCE`, whose value is not used.
+    pub circuit: HclCircuit,
+    /// The top event of the fault tree in the circuit: a gate, a bound event `EV__...` or a
+    /// basic event.
+    pub top: String,
+    /// Gate `EVIDENCE`, when the base evidence is not empty.
+    pub evidence: Option<String>,
+    /// The base evidence of the request.
+    pub base_evidence: Vec<HclEvidenceSpec>,
+    /// Every state of every network node, in the order of the nodes and of their states.
+    pub states: Vec<HclStateIndicator>,
+}
+
+/// The element at which the construction cuts the circuit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CircuitRoot {
+    Target(HclCircuitTarget),
+    Inference,
+}
+
+/// The circuit and the names that an inference reads from it.
+struct Assembled {
+    circuit: HclCircuit,
+    top: String,
+    evidence: Option<String>,
+    states: Vec<HclStateIndicator>,
+}
+
 /// Writes a fault tree, its Bayesian network, the bindings and the base
 /// evidence as one circuit over independent basic events.
 ///
@@ -86,6 +133,53 @@ pub fn build_hcl_circuit(
     base_evidence: &[HclEvidenceSpec],
     target: HclCircuitTarget,
 ) -> Result<HclCircuit> {
+    assemble(
+        fault_tree,
+        network,
+        bindings,
+        base_evidence,
+        CircuitRoot::Target(target),
+    )
+    .map(|assembled| assembled.circuit)
+}
+
+/// Writes a fault tree, its Bayesian network, the bindings and the base evidence as one
+/// circuit whose root `INFERENCE` is the OR of the top event, the base evidence (gate
+/// `EVIDENCE`, when it is not empty) and the indicator of every state of every network node.
+///
+/// The root only keeps these events in the circuit, so that one Monte Carlo run of the circuit
+/// can count each of them and their conjunctions: with the base evidence `E`,
+/// `P(top | V = s, E) = P(top AND V = s AND E) / P(V = s AND E)` and
+/// `P(V = s | top, E) = P(top AND V = s AND E) / P(top AND E)`.
+pub fn build_hcl_inference_circuit(
+    fault_tree: &FaultTree,
+    network: &CanonicalBayesianNetwork,
+    bindings: &[HclBindingSpec],
+    base_evidence: &[HclEvidenceSpec],
+) -> Result<HclInferenceCircuit> {
+    let assembled = assemble(
+        fault_tree,
+        network,
+        bindings,
+        base_evidence,
+        CircuitRoot::Inference,
+    )?;
+    Ok(HclInferenceCircuit {
+        circuit: assembled.circuit,
+        top: assembled.top,
+        evidence: assembled.evidence,
+        base_evidence: base_evidence.to_vec(),
+        states: assembled.states,
+    })
+}
+
+fn assemble(
+    fault_tree: &FaultTree,
+    network: &CanonicalBayesianNetwork,
+    bindings: &[HclBindingSpec],
+    base_evidence: &[HclEvidenceSpec],
+    root: CircuitRoot,
+) -> Result<Assembled> {
     let index = NetworkIndex::new(network)?;
     network.clone().into_graph()?;
     let mut names: HashSet<String> = fault_tree
@@ -162,30 +256,53 @@ pub fn build_hcl_circuit(
         .get(original_top)
         .cloned()
         .unwrap_or_else(|| original_top.to_string());
-    let target_name = match target {
-        HclCircuitTarget::Top => top,
-        HclCircuitTarget::Joint | HclCircuitTarget::Evidence => {
+    let mut evidence_gate = None;
+    let mut states = Vec::new();
+    let target_name = match root {
+        CircuitRoot::Target(HclCircuitTarget::Top) => top.clone(),
+        CircuitRoot::Target(target) => {
             if evidence.is_empty() {
                 return Err(circuit_error(
                     "the joint and evidence circuits need base evidence".to_string(),
                 ));
             }
-            builder.reserve(HCL_CIRCUIT_EVIDENCE)?;
-            let mut gate = Gate::new(HCL_CIRCUIT_EVIDENCE.to_string(), Formula::And)?;
-            for (node, state) in evidence {
-                gate.add_operand(builder.indicator(node, state)?);
-            }
-            builder.gates.push(gate);
+            builder.evidence_gate(&evidence)?;
             if target == HclCircuitTarget::Joint {
                 builder.reserve(HCL_CIRCUIT_JOINT)?;
                 let mut gate = Gate::new(HCL_CIRCUIT_JOINT.to_string(), Formula::And)?;
-                gate.add_operand(top);
+                gate.add_operand(top.clone());
                 gate.add_operand(HCL_CIRCUIT_EVIDENCE.to_string());
                 builder.gates.push(gate);
                 HCL_CIRCUIT_JOINT.to_string()
             } else {
                 HCL_CIRCUIT_EVIDENCE.to_string()
             }
+        }
+        CircuitRoot::Inference => {
+            let mut operands = vec![top.clone()];
+            if !evidence.is_empty() {
+                builder.evidence_gate(&evidence)?;
+                operands.push(HCL_CIRCUIT_EVIDENCE.to_string());
+                evidence_gate = Some(HCL_CIRCUIT_EVIDENCE.to_string());
+            }
+            for (node, variable) in index.variables.iter().enumerate() {
+                for (state, state_name) in variable.states.iter().enumerate() {
+                    let gate = builder.indicator(node, state)?;
+                    states.push(HclStateIndicator {
+                        node: variable.name.clone(),
+                        state: state_name.clone(),
+                        gate: gate.clone(),
+                    });
+                    operands.push(gate);
+                }
+            }
+            builder.reserve(HCL_CIRCUIT_INFERENCE_ROOT)?;
+            let mut gate = Gate::new(HCL_CIRCUIT_INFERENCE_ROOT.to_string(), Formula::Or)?;
+            for operand in operands {
+                gate.add_operand(operand);
+            }
+            builder.gates.push(gate);
+            HCL_CIRCUIT_INFERENCE_ROOT.to_string()
         }
     };
 
@@ -278,9 +395,14 @@ pub fn build_hcl_circuit(
     stats.network_nodes = nodes_used.len();
     stats.gates = circuit.gates().len();
     stats.basic_events = circuit.basic_events().len();
-    Ok(HclCircuit {
-        fault_tree: circuit,
-        stats,
+    Ok(Assembled {
+        circuit: HclCircuit {
+            fault_tree: circuit,
+            stats,
+        },
+        top,
+        evidence: evidence_gate,
+        states,
     })
 }
 
@@ -452,6 +574,17 @@ impl<'a> Builder<'a> {
             gate.add_operand(operand);
         }
         self.network_gates.insert(name);
+        self.gates.push(gate);
+        Ok(())
+    }
+
+    /// Gate `EVIDENCE`: the AND of the indicators of the base evidence.
+    fn evidence_gate(&mut self, evidence: &[(usize, usize)]) -> Result<()> {
+        self.reserve(HCL_CIRCUIT_EVIDENCE)?;
+        let mut gate = Gate::new(HCL_CIRCUIT_EVIDENCE.to_string(), Formula::And)?;
+        for &(node, state) in evidence {
+            gate.add_operand(self.indicator(node, state)?);
+        }
         self.gates.push(gate);
         Ok(())
     }
@@ -953,5 +1086,109 @@ mod tests {
     fn names_keep_only_safe_characters() {
         assert_eq!(name_token("PGA.bin 1"), "PGA_bin_1");
         assert_eq!(name_token("a-b_C9"), "a-b_C9");
+    }
+
+    #[test]
+    fn inference_circuit_keeps_every_state_under_one_root() {
+        let (tree, network, bindings) = seismic();
+        let given = [evidence("PGA", "PGA_1")];
+        let inference = build_hcl_inference_circuit(&tree, &network, &bindings, &given).unwrap();
+        let fault_tree = &inference.circuit.fault_tree;
+        assert_eq!(fault_tree.top_event(), HCL_CIRCUIT_INFERENCE_ROOT);
+        assert_eq!(inference.top, "TOP");
+        assert_eq!(inference.evidence.as_deref(), Some(HCL_CIRCUIT_EVIDENCE));
+        assert_eq!(inference.base_evidence, given);
+        let names: Vec<_> = inference
+            .states
+            .iter()
+            .map(|s| (s.node.as_str(), s.state.as_str(), s.gate.as_str()))
+            .collect();
+        assert_eq!(names.len(), 9);
+        assert_eq!(names[0], ("PGA", "None", "BN__PGA__is__None"));
+        assert_eq!(names[4], ("DG", "True", "BN__DG__is__True"));
+        assert_eq!(names[8], ("W", "W3", "BN__W__is__W3"));
+        let root = fault_tree.get_gate(HCL_CIRCUIT_INFERENCE_ROOT).unwrap();
+        assert_eq!(root.operands().len(), 2 + 9);
+        for state in &inference.states {
+            assert!(fault_tree.get_gate(&state.gate).is_some(), "{}", state.gate);
+        }
+        // The inference circuit holds the top circuit: the same value with the same root.
+        let top =
+            build_hcl_circuit(&tree, &network, &bindings, &[], HclCircuitTarget::Top).unwrap();
+        let mut as_top = FaultTree::new("AS_TOP", "TOP").unwrap();
+        for (id, gate) in fault_tree.gates() {
+            if id != HCL_CIRCUIT_INFERENCE_ROOT {
+                as_top.add_gate(gate.clone()).unwrap();
+            }
+        }
+        for event in fault_tree.basic_events().values() {
+            as_top.add_basic_event(event.clone()).unwrap();
+        }
+        assert!((exact(&as_top) - exact(&top.fault_tree)).abs() < 1e-15);
+
+        let plain = build_hcl_inference_circuit(&tree, &network, &bindings, &[]).unwrap();
+        assert!(plain.evidence.is_none());
+        assert!(plain
+            .circuit
+            .fault_tree
+            .get_gate(HCL_CIRCUIT_EVIDENCE)
+            .is_none());
+    }
+
+    #[test]
+    fn one_run_inference_matches_hcl_on_the_seismic_model() {
+        use crate::hcl::{run_hcl_inference, HclInferenceBasis, HclInferenceSettings};
+        use crate::mc::count_rule::CountRule;
+        use crate::mc::cpu_engine::InputSampler;
+
+        let (tree, network, bindings) = seismic();
+        let inference = build_hcl_inference_circuit(&tree, &network, &bindings, &[]).unwrap();
+        let settings = |threads| HclInferenceSettings {
+            rule: CountRule::from_requirement(0.1, 0.05).unwrap(),
+            delta: 0.05,
+            seed: 11,
+            cap: 20_000_000,
+            threads,
+            sampler: InputSampler::Sliced64,
+            watch: false,
+        };
+        let result = run_hcl_inference(&inference, &settings(1)).unwrap();
+        let again = run_hcl_inference(&inference, &settings(4)).unwrap();
+        assert_eq!(result.states, again.states);
+        assert_eq!(result.probability, again.probability);
+        assert_eq!(result.stopped_by, "every count at k");
+
+        let top = hcl(&tree, &network, &bindings, &[]);
+        let close = |value: Option<f64>, exact: f64| {
+            let value = value.unwrap();
+            (value - exact).abs() <= 0.3 * exact
+        };
+        assert!(close(result.probability.value, top));
+        let names: Vec<String> = network.variables.iter().map(|v| v.name.clone()).collect();
+        let marginals = query_bayesian_network(network.clone(), &[], &names).unwrap();
+        for state in &result.states {
+            assert_eq!(state.forward.basis, HclInferenceBasis::CountRule);
+            let prior = marginals
+                .iter()
+                .find(|m| m.node == state.node)
+                .unwrap()
+                .values
+                .iter()
+                .find(|v| v.state == state.state)
+                .unwrap()
+                .probability;
+            let forward = hcl(
+                &tree,
+                &network,
+                &bindings,
+                &[evidence(&state.node, &state.state)],
+            );
+            assert!(close(state.prior.value, prior), "{state:?}");
+            assert!(close(state.forward.value, forward), "{state:?}");
+            assert!(
+                close(state.backward.value, forward * prior / top),
+                "{state:?}"
+            );
+        }
     }
 }

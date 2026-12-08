@@ -1,5 +1,6 @@
 pub mod bernoulli;
 pub mod bitpack;
+pub mod ceis;
 pub mod core;
 pub mod count_rule;
 pub mod counter;

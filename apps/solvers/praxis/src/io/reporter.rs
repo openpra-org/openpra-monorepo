@@ -612,9 +612,9 @@ fn write_sil_section<W: Write>(writer: &mut Writer<W>, sil: &Sil) -> Result<()> 
     Ok(())
 }
 
-/// Writes the input sampler with its resolution bound and the count rule of a run, when
-/// the run config holds them.
-pub(crate) fn write_sampler_and_count_rule<W: Write>(
+/// Writes the input sampler with its resolution bound, the count rule and the importance
+/// sampling of a run, when the run config holds them.
+pub(crate) fn write_sampler_and_estimator<W: Write>(
     writer: &mut Writer<W>,
     cfg: &MonteCarloRunConfig,
 ) -> Result<()> {
@@ -650,6 +650,55 @@ pub(crate) fn write_sampler_and_count_rule<W: Write>(
         elem.push_attribute(("hits", rule.hits.to_string().as_str()));
         elem.push_attribute(("samples", rule.samples.to_string().as_str()));
         writer.write_event(Event::Empty(elem))?;
+    }
+    if let Some(is) = &cfg.importance_sampling {
+        let mut elem = BytesStart::new("importance-sampling");
+        let mut attr = |name: &str, value: String| elem.push_attribute((name, value.as_str()));
+        attr("method", is.method.clone());
+        attr("sampler", is.sampler.clone());
+        attr("inputs", is.inputs.to_string());
+        attr("confidence", is.confidence.to_string());
+        attr("target-width", is.settings.target_width.to_string());
+        attr("min-stop-samples", is.settings.min_stop_samples.to_string());
+        if let Some(z) = is.settings.screen_z {
+            attr("screen-z", z.to_string());
+        }
+        attr("width", is.width.to_string());
+        attr("target-met", is.target_met.to_string());
+        attr("rel-se", is.rel_se.to_string());
+        attr("ess", is.ess.to_string());
+        attr("final-stage", is.final_stage.to_string());
+        attr("samples", is.samples.to_string());
+        attr("seconds", is.seconds.to_string());
+        if let Some(eligible) = is.eligible_inputs {
+            attr("eligible-inputs", eligible.to_string());
+        }
+        if let Some(active) = is.active_inputs {
+            attr("active-inputs", active.to_string());
+        }
+        attr("chosen-inputs", is.chosen_inputs.len().to_string());
+        attr("base-tilt", is.base_tilt.to_string());
+        attr("inputs-moved", is.inputs_moved.to_string());
+        attr("max-inflation", is.max_inflation.to_string());
+        if let Some(inflation) = is.refit_max_inflation {
+            attr("refit-max-inflation", inflation.to_string());
+        }
+        writer.write_event(Event::Start(elem))?;
+        for stage in &is.stages {
+            let mut elem = BytesStart::new("stage");
+            let mut attr = |name: &str, value: String| elem.push_attribute((name, value.as_str()));
+            attr("number", stage.stage.to_string());
+            attr("components", stage.components.to_string());
+            attr("samples", stage.samples.to_string());
+            attr("hits", stage.hits.to_string());
+            attr("estimate", stage.estimate.to_string());
+            attr("rel-se", stage.rel_se.to_string());
+            attr("ess", stage.ess.to_string());
+            attr("width", stage.width.to_string());
+            attr("seconds", stage.seconds.to_string());
+            writer.write_event(Event::Empty(elem))?;
+        }
+        writer.write_event(Event::End(BytesEnd::new("importance-sampling")))?;
     }
     Ok(())
 }
@@ -699,7 +748,7 @@ fn write_monte_carlo_section<W: Write>(
             writer.write_event(Event::Empty(elem))?;
         }
 
-        write_sampler_and_count_rule(writer, cfg)?;
+        write_sampler_and_estimator(writer, cfg)?;
 
         if cfg.early_stop.is_some() {
             writer.write_event(Event::Start(BytesStart::new("convergence")))?;

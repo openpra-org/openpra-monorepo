@@ -6,7 +6,7 @@
 //! holds one word for each node of the circuit, so the memory of a run does not grow with
 //! the number of samples.
 //!
-//! Two rules turn random bits into an input:
+//! Three rules turn random bits into an input:
 //!
 //! - `Threshold32` compares one 32-bit word with `floor(p 2^32)` for each lane, which
 //!   realizes `floor(p 2^32)/2^32`. It is the rule of the GPU kernels.
@@ -16,8 +16,19 @@
 //!   when every lane is decided. It realizes `q/2^64`, within `2^-64` above `p`, and reads
 //!   `sum_{k=0}^{63} [1 - (1 - 2^-k)^64]` (about 7.34) fair words on average for any `p`
 //!   (Pierre, Giamarchi and Schulz 1987), where `Threshold32` reads 32.
+//! - `Sparse` targets the same `q/2^64` and draws only the lanes of the rarer value `r` of
+//!   the input, so its work follows the number of such lanes. In the stages of
+//!   [`run_mixture_stage`], a span of `L` lanes (one to 16 words) takes `K ~ Poisson(L lambda)`
+//!   points, `lambda = -ln(1 - r)`, at uniform lanes, and a lane holds the rarer value when one
+//!   or more points fall on it. By the splitting property of the Poisson distribution, the
+//!   counts of the lanes are independent `Poisson(lambda)`, so each lane holds the rarer value
+//!   with the probability `1 - exp(-lambda) = r`, independently. `K` comes from the
+//!   inversion of the upper tail of its distribution with a uniform of 64 bits, so the
+//!   realized probability departs from `r` only by the rounding of `lambda`, of the Poisson
+//!   terms and of the uniform; the grid of the uniform moves it by less than `2^-70` when
+//!   `P(K > 0) < 2^-11`. Outside these stages, `Sparse` draws a word as `Sliced64` does.
 
-use crate::algorithms::pdag::{Pdag, PdagNode};
+use crate::algorithms::pdag::{NodeIndex, Pdag, PdagNode};
 use crate::mc::bernoulli::threshold_from_probability;
 use crate::mc::counter::blueprint_counter_with_increment;
 use crate::mc::gpu_soa::GpuSoaPlan;
@@ -30,10 +41,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const TWO_POW_64_F64: f64 = 18_446_744_073_709_551_616.0;
 
 /// The rule that turns random bits into the value of an input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum InputSampler {
     Threshold32,
     Sliced64,
+    /// `Sparse` for the inputs whose rarer value is below [`SPARSE_MAX_RARE`], and `Sliced64`
+    /// for the others.
+    Sparse,
 }
 
 impl InputSampler {
@@ -41,7 +56,7 @@ impl InputSampler {
     pub fn bits(self) -> u32 {
         match self {
             Self::Threshold32 => 32,
-            Self::Sliced64 => 64,
+            Self::Sliced64 | Self::Sparse => 64,
         }
     }
 
@@ -49,9 +64,15 @@ impl InputSampler {
         match self {
             Self::Threshold32 => "threshold32",
             Self::Sliced64 => "sliced64",
+            Self::Sparse => "sparse",
         }
     }
 }
+
+/// Under [`InputSampler::Sparse`], the inputs whose rarer value has a probability below this
+/// bound take the `Sparse` rule. The work of `Sparse` grows with that probability, and the work
+/// of `Sliced64` does not.
+pub const SPARSE_MAX_RARE: f64 = 1.0 / 16.0;
 
 /// How one input is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +83,9 @@ pub enum InputRule {
     Threshold32(u32),
     /// The input occurs in a lane whose 64-bit uniform integer is below `q`.
     Sliced64(u64),
+    /// The input occurs with the probability `q/2^64`, as under `Sliced64(q)`, and a mixture
+    /// stage draws only the lanes of its rarer value (see the module notes).
+    Sparse(u64),
 }
 
 impl InputRule {
@@ -78,6 +102,14 @@ impl InputRule {
                 }
             }
             InputSampler::Sliced64 => sliced_rule(p),
+            InputSampler::Sparse => match sliced_rule(p) {
+                Self::Sliced64(q)
+                    if (q.min(q.wrapping_neg()) as f64) < SPARSE_MAX_RARE * TWO_POW_64_F64 =>
+                {
+                    Self::Sparse(q)
+                }
+                rule => rule,
+            },
         }
     }
 
@@ -87,7 +119,7 @@ impl InputRule {
             Self::Never => 0.0,
             Self::Always => 1.0,
             Self::Threshold32(t) => f64::from(t) / 4_294_967_296.0,
-            Self::Sliced64(q) => (q as f64) / TWO_POW_64_F64,
+            Self::Sliced64(q) | Self::Sparse(q) => (q as f64) / TWO_POW_64_F64,
         }
     }
 }
@@ -192,11 +224,170 @@ pub(crate) fn sample_word_sliced64(
     below
 }
 
+/// One word of an input under its rule. A word alone has no span, so `Sparse(q)` draws the word
+/// as `Sliced64(q)` does, with the same probability.
+#[inline]
+fn draw_input_word(rule: InputRule, ord: u32, t: u32, b: u32, p: u32, key: Philox4x32Key) -> u64 {
+    match rule {
+        InputRule::Never => 0u64,
+        InputRule::Always => !0u64,
+        InputRule::Threshold32(thr) => sample_word_threshold32(ord, p, b, t, key, thr),
+        InputRule::Sliced64(q) | InputRule::Sparse(q) => sample_word_sliced64(ord, p, b, t, key, q),
+    }
+}
+
+/// The words of the longest span of a `Sparse` input, a power of 2 up to 16.
+const SPAN_WORDS: usize = 16;
+
+/// A cap on the points of a span; the cap ends the inversion of `K` only for the uniform 0.
+const MAX_SPAN_POINTS: u32 = 1 << 16;
+
+const TWO_POW_M53: f64 = 1.0 / 9_007_199_254_740_992.0;
+const TWO_POW_M64: f64 = 1.0 / TWO_POW_64_F64;
+
+/// The Poisson law of the points of a span: the mean `mu`, `P(K = 0) = exp(-mu)` and
+/// `P(K > 0) = -expm1(-mu)`.
+#[derive(Debug, Clone, Copy)]
+struct PoissonTail {
+    mu: f64,
+    p0: f64,
+    tail0: f64,
+}
+
+/// An input that a mixture stage draws by its rarer value: its node, its order, whether the
+/// rarer value is 1, and the Poisson law of the points of a span of `2^j` words, `j = 0..=4`.
+#[derive(Debug, Clone, Copy)]
+struct SparseInput {
+    node: usize,
+    ord: u32,
+    rare_one: bool,
+    spans: [PoissonTail; 5],
+}
+
+impl SparseInput {
+    fn new(node: usize, ord: u32, q: u64) -> Self {
+        // q/2^64 <= 1/2: the rarer value is 1, with the probability q/2^64; else it is 0, with
+        // the probability (2^64 - q)/2^64.
+        let rare_one = q <= 1u64 << 63;
+        let rare = if rare_one { q } else { q.wrapping_neg() };
+        let lambda = -(-(rare as f64 / TWO_POW_64_F64)).ln_1p();
+        let spans = std::array::from_fn(|j| {
+            let mu = lambda * (64u64 << j) as f64;
+            PoissonTail {
+                mu,
+                p0: (-mu).exp(),
+                tail0: -(-mu).exp_m1(),
+            }
+        });
+        Self {
+            node,
+            ord,
+            rare_one,
+            spans,
+        }
+    }
+}
+
+/// The random bits of one span of one input: Philox blocks at the counters
+/// `[ord, 2^31 + i, pos, t]`, `i = 0, 1, ...`, for the span that starts at word `pos` of block `t`.
+/// No `Sliced64` or `Threshold32` word of a stage uses such a counter, since its second word is
+/// `b + 1 = 1`.
+struct SpanBits {
+    ctr: [u32; 4],
+    key: Philox4x32Key,
+    buf: u128,
+    left: u32,
+}
+
+impl SpanBits {
+    fn new(key: Philox4x32Key, ord: u32, pos: u32, t: u32) -> Self {
+        Self {
+            ctr: [ord, 1 << 31, pos, t],
+            key,
+            buf: 0,
+            left: 0,
+        }
+    }
+
+    /// The next `bits` random bits, `bits <= 64`, from a new block when fewer remain.
+    #[inline]
+    fn take(&mut self, bits: u32) -> u64 {
+        if self.left < bits {
+            let r = philox4x32_10(self.ctr, self.key);
+            self.ctr[1] += 1;
+            self.buf = u128::from(r[0])
+                | (u128::from(r[1]) << 32)
+                | (u128::from(r[2]) << 64)
+                | (u128::from(r[3]) << 96);
+            self.left = 128;
+        }
+        let x = (self.buf as u64) & (u64::MAX >> (64 - bits));
+        self.buf >>= bits;
+        self.left -= bits;
+        x
+    }
+}
+
+/// `K ~ Poisson(mu)` by the inversion of the upper tail: `K` counts the `k >= 0` with
+/// `V < P(K > k)`. `V` is uniform on a grid of `2^-64` below `2^-11` and of `2^-53` above, so
+/// that `P(K > 0)` keeps its resolution when `mu` is small.
+#[inline]
+fn poisson_points(law: &PoissonTail, u: u64) -> u32 {
+    let v = if u >> 53 == 0 {
+        u as f64 * TWO_POW_M64
+    } else {
+        (u >> 11) as f64 * TWO_POW_M53
+    };
+    let mut s = law.tail0;
+    let mut pk = law.p0;
+    let mut k = 0u32;
+    while v < s && k < MAX_SPAN_POINTS {
+        k += 1;
+        pk *= law.mu / f64::from(k);
+        s -= pk;
+    }
+    k
+}
+
+/// Draws the lanes of the rarer value of `input` over a span of `2^j` words into `span[..2^j]`
+/// and returns `true`, or returns `false`, with `span` untouched, when no lane holds it.
+#[inline]
+fn fill_span(input: &SparseInput, j: usize, bits: &mut SpanBits, span: &mut [u64]) -> bool {
+    let k = poisson_points(&input.spans[j], bits.take(64));
+    if k == 0 {
+        return false;
+    }
+    span[..1 << j].fill(0);
+    let lane_bits = 6 + j as u32;
+    for _ in 0..k {
+        let lane = bits.take(lane_bits) as usize;
+        span[lane >> 6] |= 1u64 << (lane & 63);
+    }
+    true
+}
+
 #[derive(Debug, Clone, Copy)]
 struct EventSlot {
     node: usize,
     ord: u32,
     rule: InputRule,
+}
+
+/// A node of the plan, read as its complement when `negated`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignedNode {
+    pub index: usize,
+    pub negated: bool,
+}
+
+impl SignedNode {
+    /// The node of a signed PDAG index: a negative index is the complement of its node.
+    pub fn from_signed(node: NodeIndex) -> Self {
+        Self {
+            index: node.unsigned_abs() as usize,
+            negated: node < 0,
+        }
+    }
 }
 
 /// The circuit of a plan in evaluation order, with the rule of each input.
@@ -207,6 +398,8 @@ pub struct CpuCircuit {
     events: Vec<EventSlot>,
     constants: Vec<(usize, bool)>,
     gates: Vec<(usize, GateDescriptor)>,
+    /// Whether each node is an input, a constant or a gate of the plan.
+    evaluated: Vec<bool>,
 }
 
 impl CpuCircuit {
@@ -223,7 +416,7 @@ impl CpuCircuit {
                 rules.len()
             )));
         }
-        let events = soa
+        let events: Vec<EventSlot> = soa
             .event_nodes
             .iter()
             .enumerate()
@@ -234,8 +427,8 @@ impl CpuCircuit {
             })
             .collect();
 
-        let mut constants = Vec::new();
-        let mut gates = Vec::new();
+        let mut constants: Vec<(usize, bool)> = Vec::new();
+        let mut gates: Vec<(usize, GateDescriptor)> = Vec::new();
         for layer in &soa.layers {
             for &node in &layer.constants {
                 let node = node.abs();
@@ -260,17 +453,42 @@ impl CpuCircuit {
             }
         }
 
+        let num_nodes = soa.layout.num_nodes as usize;
+        let mut evaluated = vec![false; num_nodes];
+        let nodes = events
+            .iter()
+            .map(|ev| ev.node)
+            .chain(constants.iter().map(|&(node, _)| node))
+            .chain(gates.iter().map(|(node, _)| *node));
+        for node in nodes {
+            match evaluated.get_mut(node) {
+                Some(slot) => *slot = true,
+                None => {
+                    return Err(PraxisError::Logic(format!(
+                        "Node {node} lies outside the {num_nodes} nodes of the layout"
+                    )))
+                }
+            }
+        }
+
         Ok(Self {
-            num_nodes: soa.layout.num_nodes as usize,
+            num_nodes,
             root: plan.root,
             events,
             constants,
             gates,
+            evaluated,
         })
     }
 
     pub fn num_nodes(&self) -> usize {
         self.num_nodes
+    }
+
+    /// Whether the circuit gives node `index` a value: an input, a constant or a gate that the
+    /// root reaches.
+    pub fn evaluates(&self, index: usize) -> bool {
+        self.evaluated.get(index).copied().unwrap_or(false)
     }
 
     pub fn root_index(&self) -> usize {
@@ -289,17 +507,27 @@ impl CpuCircuit {
         words
     }
 
+    /// The number of inputs.
+    pub fn num_inputs(&self) -> usize {
+        self.events.len()
+    }
+
+    /// The node of each input, in the order of the inputs.
+    pub fn input_nodes(&self) -> Vec<usize> {
+        self.events.iter().map(|ev| ev.node).collect()
+    }
+
     /// Draws the inputs of one word and evaluates every gate in order.
     #[inline]
     fn eval_word(&self, t: u32, b: u32, p: u32, key: Philox4x32Key, words: &mut [u64]) {
         for ev in &self.events {
-            words[ev.node] = match ev.rule {
-                InputRule::Never => 0u64,
-                InputRule::Always => !0u64,
-                InputRule::Threshold32(thr) => sample_word_threshold32(ev.ord, p, b, t, key, thr),
-                InputRule::Sliced64(q) => sample_word_sliced64(ev.ord, p, b, t, key, q),
-            };
+            words[ev.node] = draw_input_word(ev.rule, ev.ord, t, b, p, key);
         }
+        self.eval_gates(words);
+    }
+
+    #[inline]
+    fn eval_gates(&self, words: &mut [u64]) {
         for (out_node, desc) in &self.gates {
             let w = eval_gate_word(desc, words);
             words[*out_node] = w;
@@ -632,6 +860,649 @@ where
     })
 }
 
+/// The result of a run with several counts, each of which stops at its own `k`-th occurrence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountsOutcome {
+    /// For each count, the sample, counted from 1, at which its `k`-th occurrence came, if it
+    /// came.
+    pub tau_k: Vec<Option<u64>>,
+    /// For each count, the occurrences over all the samples of the run.
+    pub hits: Vec<u64>,
+    /// Samples drawn: up to the end of the round in which the last count came to `k`, or up to
+    /// the cap of the run.
+    pub samples: u64,
+}
+
+/// Samples one stream for several counts. Count `j` occurs in a sample when every node of
+/// `counts[j]` is true, and the sample of its `k`-th occurrence gives its `tau_k`, as in
+/// [`run_until_count`]. The run ends at the end of the round in which every count has its
+/// `k`-th occurrence, or when the counted samples of `space` are used up; the hits go on
+/// until the run ends. After each round `after_round` receives the hits, the number of counts
+/// that came to `k` and the samples so far.
+///
+/// The chunks give their hits in the order of the samples. The chunk that holds a `k`-th
+/// occurrence is evaluated again, word by word, to find its lane: the samples of a word are a
+/// function of its coordinates and the key, so the run gives the same result for every number
+/// of threads.
+pub fn run_until_counts<F>(
+    circuit: &CpuCircuit,
+    space: &WordSpace,
+    key: Philox4x32Key,
+    settings: &EngineSettings,
+    counts: &[Vec<SignedNode>],
+    k: u64,
+    mut after_round: F,
+) -> Result<CountsOutcome>
+where
+    F: FnMut(&[u64], usize, u64),
+{
+    if k == 0 {
+        return Err(PraxisError::Settings(
+            "The stopping count must be at least 1".to_string(),
+        ));
+    }
+    if counts.is_empty() {
+        return Err(PraxisError::Settings(
+            "A run with several counts needs at least one count".to_string(),
+        ));
+    }
+    for (j, nodes) in counts.iter().enumerate() {
+        if nodes.is_empty() {
+            return Err(PraxisError::Settings(format!("Count {j} names no node")));
+        }
+        if let Some(node) = nodes.iter().find(|node| !circuit.evaluates(node.index)) {
+            return Err(PraxisError::Logic(format!(
+                "Count {j} reads node {} that the plan does not evaluate",
+                node.index
+            )));
+        }
+    }
+
+    let total_words = space.counted_words();
+    let chunk = settings.chunk_words.max(1);
+    let mut hits = vec![0u64; counts.len()];
+    let mut tau_k: Vec<Option<u64>> = vec![None; counts.len()];
+    let mut reached = 0usize;
+    let mut samples = 0u64;
+    let mut start = 0u64;
+
+    while start < total_words && reached < counts.len() {
+        let end = start
+            .saturating_add(settings.round_words.max(1))
+            .min(total_words);
+        let parts = map_chunks(settings, start, end, |a, b| {
+            let mut words = circuit.fresh_words();
+            let mut found = vec![0u64; counts.len()];
+            for w in a..b {
+                let (t, bb, p) = space.coords(w);
+                circuit.eval_word(t, bb, p, key, &mut words);
+                let mask = space.lane_mask(w);
+                for (dst, nodes) in found.iter_mut().zip(counts) {
+                    *dst += u64::from((count_word(&words, nodes) & mask).count_ones());
+                }
+            }
+            found
+        })?;
+
+        for (c, found) in parts.iter().enumerate() {
+            let a = start + (c as u64) * chunk;
+            let b = (a + chunk).min(end);
+            for (j, &n) in found.iter().enumerate() {
+                if tau_k[j].is_none() && hits[j] + n >= k {
+                    let need = k - hits[j];
+                    tau_k[j] = Some(locate_occurrence(
+                        circuit, space, key, &counts[j], a, b, need,
+                    )?);
+                    reached += 1;
+                }
+                hits[j] += n;
+            }
+        }
+        samples += space.samples_in(start, end);
+        start = end;
+        after_round(&hits, reached, samples);
+    }
+
+    Ok(CountsOutcome {
+        tau_k,
+        hits,
+        samples,
+    })
+}
+
+/// The lanes of a word in which every node of a count is true.
+#[inline]
+fn count_word(words: &[u64], nodes: &[SignedNode]) -> u64 {
+    nodes.iter().fold(!0u64, |acc, node| {
+        let w = words[node.index];
+        acc & if node.negated { !w } else { w }
+    })
+}
+
+/// The sample, counted from 1, of the `need`-th occurrence of a count within the words
+/// `[a, b)`, found by evaluating these words again in order.
+fn locate_occurrence(
+    circuit: &CpuCircuit,
+    space: &WordSpace,
+    key: Philox4x32Key,
+    nodes: &[SignedNode],
+    a: u64,
+    b: u64,
+    need: u64,
+) -> Result<u64> {
+    let mut words = circuit.fresh_words();
+    let mut before = 0u64;
+    for w in a..b {
+        let (t, bb, p) = space.coords(w);
+        circuit.eval_word(t, bb, p, key, &mut words);
+        let word = count_word(&words, nodes) & space.lane_mask(w);
+        let found = u64::from(word.count_ones());
+        if before + found >= need {
+            let mut rest = word;
+            for _ in 1..(need - before) {
+                rest &= rest - 1;
+            }
+            return Ok(w * 64 + u64::from(rest.trailing_zeros()) + 1);
+        }
+        before += found;
+    }
+    Err(PraxisError::Logic(
+        "A chunk evaluated again did not give the occurrence that it gave before".to_string(),
+    ))
+}
+
+/// The sampling plan of one stage of importance sampling: a deterministic mixture of product
+/// proposals over the inputs. A block of `sum(words)` consecutive words gives `words[c]` words to
+/// component `c`, in the order of the components, so that every block holds the fraction
+/// `alpha_c = words[c] / sum(words)` of samples from component `c`, and a stage that ends at the
+/// end of a block keeps these fractions exactly.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MixturePlan {
+    /// The rule of every input, in the order of the inputs, for each component.
+    pub rules: Vec<Vec<InputRule>>,
+    /// The words of a block that each component draws.
+    pub words: Vec<u64>,
+    /// For each input, the value of the lanes that the sums visit: 0 when `true`, 1 when
+    /// `false`. The choice sets the work, not the sums: the value that is rarer under the
+    /// mixture keeps the visits few.
+    pub visit_zero: Vec<bool>,
+    /// The log-likelihood ratios of the components; `None` gives every hit the weight 1.
+    pub weights: Option<LogWeights>,
+    /// Whether the stage sums `w`, `w^2` and 1 for each input over the hits in which the input
+    /// is true.
+    pub input_sums: bool,
+    /// The event of a hit: every node of the list is true. An empty list takes the root of the
+    /// circuit.
+    pub target: Vec<SignedNode>,
+    /// Events inside the target: a hit counts for joint `j` when every node of `joints[j]` is
+    /// true as well. The stage sums `w`, `w^2` and 1 over the hits of each joint.
+    pub joints: Vec<Vec<SignedNode>>,
+}
+
+/// The log-likelihood ratio `L_j(x) = log f(x)/q_j(x)` of each component `j` of a mixture as
+/// `L_j(x) = constants[j] + sum_k terms[k * J + j] [x_{inputs[k]} = v]`, where `J` is the number
+/// of components and `v` the visited value of input `inputs[k]`. A hit has the weight
+/// `w = f / sum_j alpha_j q_j = 1 / sum_j exp(log_alpha[j] - L_j)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogWeights {
+    pub inputs: Vec<usize>,
+    pub constants: Vec<f64>,
+    pub terms: Vec<f64>,
+    pub log_alpha: Vec<f64>,
+}
+
+/// The totals of a stage over its samples so far.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StageTotals {
+    pub samples: u64,
+    pub hits: u64,
+    pub sum_w: f64,
+    pub sum_w2: f64,
+}
+
+impl StageTotals {
+    fn add(&mut self, other: &StageTotals) {
+        self.samples += other.samples;
+        self.hits += other.hits;
+        self.sum_w += other.sum_w;
+        self.sum_w2 += other.sum_w2;
+    }
+}
+
+/// The sums of a stage: the totals, for each input the sums of `w`, `w^2` and 1 over the hits
+/// in which the input is true, and the totals of each joint of the plan. The input sums are
+/// zero when the plan asks for none; the totals of a joint count every sample of the stage.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StageSums {
+    pub totals: StageTotals,
+    pub sum_w_x: Vec<f64>,
+    pub sum_w2_x: Vec<f64>,
+    pub hits_x: Vec<u64>,
+    pub joints: Vec<StageTotals>,
+}
+
+impl StageSums {
+    /// Sums with no samples for `inputs` inputs and no joints.
+    pub fn empty(inputs: usize) -> Self {
+        Self {
+            totals: StageTotals::default(),
+            sum_w_x: vec![0.0; inputs],
+            sum_w2_x: vec![0.0; inputs],
+            hits_x: vec![0; inputs],
+            joints: Vec::new(),
+        }
+    }
+
+    /// Adds the sums of another stage over the same inputs. The joints are added when both
+    /// sums have the same number of joints; otherwise the sum keeps no joints.
+    pub fn add(&mut self, other: &StageSums) {
+        self.totals.add(&other.totals);
+        for (dst, src) in self.sum_w_x.iter_mut().zip(&other.sum_w_x) {
+            *dst += src;
+        }
+        for (dst, src) in self.sum_w2_x.iter_mut().zip(&other.sum_w2_x) {
+            *dst += src;
+        }
+        for (dst, src) in self.hits_x.iter_mut().zip(&other.hits_x) {
+            *dst += src;
+        }
+        if self.joints.len() == other.joints.len() {
+            for (dst, src) in self.joints.iter_mut().zip(&other.joints) {
+                dst.add(src);
+            }
+        } else {
+            self.joints.clear();
+        }
+    }
+}
+
+/// The inputs of one mixture component: `(node, order, rule)` of those drawn word by word, and
+/// those drawn by span under the `Sparse` rule.
+struct ComponentDraws {
+    dense: Vec<(usize, u32, InputRule)>,
+    sparse: Vec<SparseInput>,
+}
+
+/// The sums of one chunk of words, over the visited lanes of each input, and over the hits of
+/// each joint; the joints count no samples here.
+struct ChunkSums {
+    totals: StageTotals,
+    visited_w: Vec<f64>,
+    visited_w2: Vec<f64>,
+    visited_hits: Vec<u64>,
+    joints: Vec<StageTotals>,
+}
+
+/// The largest number of blocks in a stage: the counter of a word holds `(t + 1) << 6` in 32
+/// bits, with `t` the block counted from 1.
+pub const MAX_STAGE_BLOCKS: u64 = (1 << 26) - 2;
+
+/// Chunk partial sums of one round take at most this many bytes.
+const ROUND_SUM_BYTES: u64 = 256 << 20;
+
+/// Samples one stage of importance sampling in blocks of words, at most `max_blocks` blocks.
+/// Word `w` of the stage has the counter coordinates `t = w / B + 1`, `b = 0` and `p = w mod B`
+/// for the block size `B`, so a stage with its own `key` draws its own stream. After each block
+/// `stop_after_block` receives the totals so far, and the stage ends at that block when it
+/// returns `true`.
+///
+/// The words of a round are drawn on all threads in chunks that never cross a block. The chunks
+/// are added in the order of the samples, and the chunks past the block at which the stage ends
+/// are dropped, so the sums depend on the key and the plan only: every number of threads gives
+/// the same sums, bit for bit. An input under the `Sparse` rule draws its rarer value by span:
+/// the words of a chunk and a component, from the first, in spans of the largest power of 2 up
+/// to 16 words that fits, each span with its own stream.
+pub fn run_mixture_stage<F>(
+    circuit: &CpuCircuit,
+    plan: &MixturePlan,
+    key: Philox4x32Key,
+    threads: usize,
+    max_blocks: u64,
+    mut stop_after_block: F,
+) -> Result<StageSums>
+where
+    F: FnMut(&StageTotals) -> bool,
+{
+    run_mixture_stage_with_joints(circuit, plan, key, threads, max_blocks, |totals, _| {
+        stop_after_block(totals)
+    })
+}
+
+/// [`run_mixture_stage`] whose stop also reads the totals of the joints of the plan: after
+/// each block `stop_after_block` receives the totals of the target and of each joint so far,
+/// every joint with the samples of the stage.
+pub fn run_mixture_stage_with_joints<F>(
+    circuit: &CpuCircuit,
+    plan: &MixturePlan,
+    key: Philox4x32Key,
+    threads: usize,
+    max_blocks: u64,
+    mut stop_after_block: F,
+) -> Result<StageSums>
+where
+    F: FnMut(&StageTotals, &[StageTotals]) -> bool,
+{
+    let n_inputs = circuit.num_inputs();
+    let components = plan.rules.len();
+    if components == 0 || plan.words.len() != components {
+        return Err(PraxisError::Settings(format!(
+            "A mixture needs one or more components with one word count each, got {} rule sets and {} word counts",
+            components,
+            plan.words.len()
+        )));
+    }
+    if let Some(rules) = plan.rules.iter().find(|rules| rules.len() != n_inputs) {
+        return Err(PraxisError::Logic(format!(
+            "A mixture component has {} input rules for {n_inputs} inputs",
+            rules.len()
+        )));
+    }
+    if plan.visit_zero.len() != n_inputs {
+        return Err(PraxisError::Logic(format!(
+            "The mixture visits {} inputs of {n_inputs}",
+            plan.visit_zero.len()
+        )));
+    }
+    if let Some(weights) = &plan.weights {
+        if weights.constants.len() != components
+            || weights.log_alpha.len() != components
+            || weights.terms.len() != weights.inputs.len() * components
+        {
+            return Err(PraxisError::Logic(
+                "The log weights do not match the components of the mixture".to_string(),
+            ));
+        }
+        if let Some(&m) = weights.inputs.iter().find(|&&m| m >= n_inputs) {
+            return Err(PraxisError::Logic(format!(
+                "The log weights name input {m} of {n_inputs}"
+            )));
+        }
+    }
+    let block: u64 = plan.words.iter().sum();
+    if block == 0 || block > u64::from(u32::MAX) {
+        return Err(PraxisError::Settings(format!(
+            "A block of the mixture must hold 1 to {} words, got {block}",
+            u32::MAX
+        )));
+    }
+    if max_blocks > MAX_STAGE_BLOCKS {
+        return Err(PraxisError::Settings(format!(
+            "A stage holds at most {MAX_STAGE_BLOCKS} blocks, got {max_blocks}"
+        )));
+    }
+    let events = std::iter::once(&plan.target).chain(&plan.joints);
+    for (j, nodes) in events.enumerate() {
+        if let Some(node) = nodes.iter().find(|node| !circuit.evaluates(node.index)) {
+            let event = if j == 0 {
+                "The target".to_string()
+            } else {
+                format!("Joint {}", j - 1)
+            };
+            return Err(PraxisError::Logic(format!(
+                "{event} reads node {} that the plan does not evaluate",
+                node.index
+            )));
+        }
+    }
+    let n_joints = plan.joints.len();
+
+    let component_of: Vec<u16> = plan
+        .words
+        .iter()
+        .enumerate()
+        .flat_map(|(c, &w)| std::iter::repeat_n(c as u16, w as usize))
+        .collect();
+    // The end of each component in a block, and its inputs: those drawn word by word, and those
+    // drawn by span under the `Sparse` rule.
+    let component_end: Vec<u64> = plan
+        .words
+        .iter()
+        .scan(0u64, |end, &w| {
+            *end += w;
+            Some(*end)
+        })
+        .collect();
+    let draws: Vec<ComponentDraws> = plan
+        .rules
+        .iter()
+        .map(|rules| {
+            let mut dense = Vec::new();
+            let mut sparse = Vec::new();
+            for ev in &circuit.events {
+                match rules[ev.ord as usize] {
+                    InputRule::Sparse(q) => sparse.push(SparseInput::new(ev.node, ev.ord, q)),
+                    rule => dense.push((ev.node, ev.ord, rule)),
+                }
+            }
+            ComponentDraws { dense, sparse }
+        })
+        .collect();
+    let max_sparse = draws.iter().map(|d| d.sparse.len()).max().unwrap_or(0);
+    let chunk = gcd(block, 256);
+    let sum_bytes = if plan.input_sums {
+        24 * n_inputs as u64 + 64
+    } else {
+        64
+    } + 32 * n_joints as u64;
+    let by_memory = (ROUND_SUM_BYTES / sum_bytes).min(128);
+    let chunks_per_round = by_memory.max(threads.max(1) as u64);
+    let blocks_per_round = (chunks_per_round * chunk / block).max(1);
+    let settings = EngineSettings {
+        threads,
+        round_words: blocks_per_round * block,
+        chunk_words: chunk,
+    };
+    let nodes = circuit.input_nodes();
+    let sized = if plan.input_sums { n_inputs } else { 0 };
+
+    let work = |a: u64, b: u64| -> ChunkSums {
+        let mut words = circuit.fresh_words();
+        let mut sums = ChunkSums {
+            totals: StageTotals::default(),
+            visited_w: vec![0.0; sized],
+            visited_w2: vec![0.0; sized],
+            visited_hits: vec![0; sized],
+            joints: vec![StageTotals::default(); n_joints],
+        };
+        let mut log_ratios = vec![0.0f64; 64 * components];
+        let mut w = [0.0f64; 64];
+        let mut spans = vec![0u64; max_sparse * SPAN_WORDS];
+        let mut filled: Vec<usize> = Vec::with_capacity(max_sparse);
+        let mut start = a;
+        while start < b {
+            // A span of 2^j words of one component inside the chunk. The `Sparse` inputs draw
+            // their rarer value over the whole span; an input with no such lane keeps its other
+            // value in every word of the span.
+            let pos0 = start % block;
+            let t = (start / block + 1) as u32;
+            let c = usize::from(component_of[pos0 as usize]);
+            let draw = &draws[c];
+            let room = (b - start)
+                .min(component_end[c] - pos0)
+                .min(SPAN_WORDS as u64);
+            let j = room.ilog2() as usize;
+            let len = 1u64 << j;
+            filled.clear();
+            for (i, input) in draw.sparse.iter().enumerate() {
+                let mut bits = SpanBits::new(key, input.ord, pos0 as u32, t);
+                let span = &mut spans[i * SPAN_WORDS..(i + 1) * SPAN_WORDS];
+                if fill_span(input, j, &mut bits, span) {
+                    filled.push(i);
+                } else {
+                    words[input.node] = if input.rare_one { 0 } else { !0 };
+                }
+            }
+            start += len;
+            for k in 0..len {
+                let pos = pos0 + k;
+                for &(node, ord, rule) in &draw.dense {
+                    words[node] = draw_input_word(rule, ord, t, 0, pos as u32, key);
+                }
+                for &i in &filled {
+                    let input = &draw.sparse[i];
+                    let x = spans[i * SPAN_WORDS + k as usize];
+                    words[input.node] = if input.rare_one { x } else { !x };
+                }
+                circuit.eval_gates(&mut words);
+                sums.totals.samples += 64;
+                let hits = if plan.target.is_empty() {
+                    circuit.root_word(&words)
+                } else {
+                    count_word(&words, &plan.target)
+                };
+                if hits == 0 {
+                    continue;
+                }
+                match &plan.weights {
+                    None => {
+                        for_each_lane(hits, |lane| w[lane] = 1.0);
+                    }
+                    Some(lw) => {
+                        for_each_lane(hits, |lane| {
+                            log_ratios[lane * components..(lane + 1) * components]
+                                .copy_from_slice(&lw.constants);
+                        });
+                        for (k, &m) in lw.inputs.iter().enumerate() {
+                            let x = words[nodes[m]];
+                            let value = if plan.visit_zero[m] { !x } else { x };
+                            let visited = value & hits;
+                            if visited == 0 {
+                                continue;
+                            }
+                            let row = &lw.terms[k * components..(k + 1) * components];
+                            for_each_lane(visited, |lane| {
+                                let dst =
+                                    &mut log_ratios[lane * components..(lane + 1) * components];
+                                for (d, r) in dst.iter_mut().zip(row) {
+                                    *d += r;
+                                }
+                            });
+                        }
+                        for_each_lane(hits, |lane| {
+                            w[lane] = mixture_weight(
+                                &log_ratios[lane * components..(lane + 1) * components],
+                                &lw.log_alpha,
+                            );
+                        });
+                    }
+                }
+                for_each_lane(hits, |lane| {
+                    sums.totals.hits += 1;
+                    sums.totals.sum_w += w[lane];
+                    sums.totals.sum_w2 += w[lane] * w[lane];
+                });
+                for (joint, nodes) in sums.joints.iter_mut().zip(&plan.joints) {
+                    for_each_lane(count_word(&words, nodes) & hits, |lane| {
+                        joint.hits += 1;
+                        joint.sum_w += w[lane];
+                        joint.sum_w2 += w[lane] * w[lane];
+                    });
+                }
+                if plan.input_sums {
+                    for (m, &node) in nodes.iter().enumerate() {
+                        let x = words[node];
+                        let value = if plan.visit_zero[m] { !x } else { x };
+                        let visited = value & hits;
+                        for_each_lane(visited, |lane| {
+                            sums.visited_w[m] += w[lane];
+                            sums.visited_w2[m] += w[lane] * w[lane];
+                            sums.visited_hits[m] += 1;
+                        });
+                    }
+                }
+            }
+        }
+        sums
+    };
+
+    let total_words = max_blocks * block;
+    let mut totals = StageTotals::default();
+    let mut visited_w = vec![0.0f64; sized];
+    let mut visited_w2 = vec![0.0f64; sized];
+    let mut visited_hits = vec![0u64; sized];
+    let mut joints = vec![StageTotals::default(); n_joints];
+    let mut start = 0u64;
+    'rounds: while start < total_words {
+        let end = start.saturating_add(settings.round_words).min(total_words);
+        let parts = map_chunks(&settings, start, end, work)?;
+        for (c, part) in parts.into_iter().enumerate() {
+            let chunk_end = (start + (c as u64 + 1) * chunk).min(end);
+            totals.add(&part.totals);
+            for (dst, src) in visited_w.iter_mut().zip(&part.visited_w) {
+                *dst += src;
+            }
+            for (dst, src) in visited_w2.iter_mut().zip(&part.visited_w2) {
+                *dst += src;
+            }
+            for (dst, src) in visited_hits.iter_mut().zip(&part.visited_hits) {
+                *dst += src;
+            }
+            for (dst, src) in joints.iter_mut().zip(&part.joints) {
+                dst.add(src);
+                dst.samples = totals.samples;
+            }
+            if chunk_end.is_multiple_of(block) && stop_after_block(&totals, &joints) {
+                break 'rounds;
+            }
+        }
+        start = end;
+    }
+
+    let mut sums = StageSums::empty(n_inputs);
+    sums.totals = totals;
+    sums.joints = joints;
+    if plan.input_sums {
+        for m in 0..n_inputs {
+            if plan.visit_zero[m] {
+                sums.sum_w_x[m] = (totals.sum_w - visited_w[m]).max(0.0);
+                sums.sum_w2_x[m] = (totals.sum_w2 - visited_w2[m]).max(0.0);
+                sums.hits_x[m] = totals.hits - visited_hits[m];
+            } else {
+                sums.sum_w_x[m] = visited_w[m];
+                sums.sum_w2_x[m] = visited_w2[m];
+                sums.hits_x[m] = visited_hits[m];
+            }
+        }
+    }
+    Ok(sums)
+}
+
+/// Calls `f` with each lane that is set in `bits`, from the lowest.
+#[inline]
+fn for_each_lane<F: FnMut(usize)>(mut bits: u64, mut f: F) {
+    while bits != 0 {
+        f(bits.trailing_zeros() as usize);
+        bits &= bits - 1;
+    }
+}
+
+/// The weight `1 / sum_j exp(log_alpha[j] - L_j)` of a hit from its log-likelihood ratios.
+#[inline]
+fn mixture_weight(log_ratios: &[f64], log_alpha: &[f64]) -> f64 {
+    if log_ratios.len() == 1 {
+        return (log_ratios[0] - log_alpha[0]).exp();
+    }
+    let mut z_max = f64::NEG_INFINITY;
+    for (l, a) in log_ratios.iter().zip(log_alpha) {
+        z_max = z_max.max(a - l);
+    }
+    let s: f64 = log_ratios
+        .iter()
+        .zip(log_alpha)
+        .map(|(l, a)| (a - l - z_max).exp())
+        .sum();
+    (-(z_max + s.ln())).exp()
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
 /// The bound of the resolution: realized probabilities within `2^-omega` of the input
 /// probabilities change the probability of the event by at most the relative amount
 /// `(1 + 2^-omega/p_min)^n - 1`, where `n` counts the inputs with `0 < p < 1` and `p_min` is
@@ -747,6 +1618,128 @@ mod tests {
         let freq = both as f64 / n;
         let sd = (0.09 * 0.91 / n).sqrt();
         assert!((freq - 0.09).abs() < 5.0 * sd, "freq={freq}");
+    }
+
+    fn sliced_q(p: f64) -> u64 {
+        match sliced_rule(p) {
+            InputRule::Sliced64(q) => q,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn sparse_rule_takes_the_inputs_whose_rarer_value_is_below_one_sixteenth() {
+        let rule = |p: f64| InputRule::from_probability(p, InputSampler::Sparse);
+        assert_eq!(rule(1.0e-3), InputRule::Sparse(sliced_q(1.0e-3)));
+        assert_eq!(rule(0.99), InputRule::Sparse(sliced_q(0.99)));
+        assert_eq!(rule(0.25), InputRule::Sliced64(sliced_q(0.25)));
+        assert_eq!(rule(0.0625), InputRule::Sliced64(sliced_q(0.0625)));
+        assert_eq!(rule(0.0), InputRule::Never);
+        assert_eq!(rule(1.0), InputRule::Always);
+        assert_eq!(
+            rule(1.0e-3).realized_probability(),
+            InputRule::Sliced64(sliced_q(1.0e-3)).realized_probability()
+        );
+        assert!(SparseInput::new(0, 0, sliced_q(1.0e-3)).rare_one);
+        assert!(!SparseInput::new(0, 0, sliced_q(0.99)).rare_one);
+    }
+
+    #[test]
+    fn poisson_points_follow_the_poisson_law() {
+        // The mean, the share of K = 0 and the variance of K against the law, for the spans of
+        // one and 16 words of a rare and a frequent rarer value.
+        let key: Philox4x32Key = [0x0bad_cafe, 0x5eed];
+        for &r in &[1.0e-6, 1.0e-3, 0.01, 0.06] {
+            let input = SparseInput::new(0, 0, sliced_q(r));
+            for j in [0usize, 4] {
+                let law = input.spans[j];
+                let n = 200_000u32;
+                let mut bits = SpanBits::new(key, 9, j as u32, 1);
+                let (mut sum, mut sum2, mut zeros) = (0.0f64, 0.0f64, 0u32);
+                for _ in 0..n {
+                    let k = f64::from(poisson_points(&law, bits.take(64)));
+                    sum += k;
+                    sum2 += k * k;
+                    zeros += u32::from(k == 0.0);
+                }
+                let nf = f64::from(n);
+                let (mu, mean) = (law.mu, sum / nf);
+                let tag = format!("r={r} j={j} mu={mu}");
+                assert!(
+                    (mean - mu).abs() < 5.0 * (mu / nf).sqrt(),
+                    "{tag} mean={mean}"
+                );
+                let f0 = f64::from(zeros) / nf;
+                let sd0 = (law.p0 * (1.0 - law.p0) / nf).sqrt();
+                assert!(
+                    (f0 - law.p0).abs() <= 5.0 * sd0 + 1.0e-12,
+                    "{tag} P(K=0)={f0}"
+                );
+                let var = sum2 / nf - mean * mean;
+                let sd_var = ((mu + 2.0 * mu * mu) / nf).sqrt();
+                assert!((var - mu).abs() < 5.0 * sd_var, "{tag} var={var}");
+            }
+        }
+        // The uniform 0 lies below P(K > 0), and the top uniform above it for a small mean.
+        let law = SparseInput::new(0, 0, sliced_q(0.01)).spans[0];
+        assert!(poisson_points(&law, 0) >= 1);
+        assert_eq!(poisson_points(&law, u64::MAX), 0);
+    }
+
+    #[test]
+    fn sparse_spans_give_independent_lanes_with_the_rarer_probability() {
+        let key: Philox4x32Key = [3, 5];
+        for &(p, spans) in &[
+            (1.0e-3, 20_000u32),
+            (0.02, 2_000),
+            (0.06, 1_000),
+            (0.98, 2_000),
+        ] {
+            let input = SparseInput::new(0, 0, sliced_q(p));
+            let r = if input.rare_one { p } else { 1.0 - p };
+            for j in 0..5usize {
+                let words = 1usize << j;
+                let mut span = [0u64; SPAN_WORDS];
+                let (mut ones, mut pairs, mut cross) = (0u64, 0u64, 0u64);
+                for s in 0..spans {
+                    let mut bits = SpanBits::new(key, 2, s, j as u32 + 1);
+                    if !fill_span(&input, j, &mut bits, &mut span) {
+                        continue;
+                    }
+                    for w in 0..words {
+                        let x = span[w];
+                        ones += u64::from(x.count_ones());
+                        pairs += u64::from((x & (x >> 1)).count_ones());
+                        if w + 1 < words {
+                            cross += (x >> 63) & span[w + 1] & 1;
+                        }
+                    }
+                }
+                let tag = format!("p={p} j={j}");
+                // The lanes, the neighbours in a word, and the last lane of a word with the first
+                // of the next: r and r^2. Neighbour pairs share lanes, so their bound is 6 sd.
+                let lanes = f64::from(spans) * (64 * words) as f64;
+                let freq = ones as f64 / lanes;
+                let sd = (r * (1.0 - r) / lanes).sqrt();
+                assert!((freq - r).abs() < 5.0 * sd, "{tag} freq={freq}");
+                let n2 = f64::from(spans) * (63 * words) as f64;
+                let f2 = pairs as f64 / n2;
+                let sd2 = (r * r * (1.0 - r * r) / n2).sqrt();
+                assert!(
+                    (f2 - r * r).abs() < 6.0 * sd2 + 1.0 / n2,
+                    "{tag} pairs={f2}"
+                );
+                if words > 1 {
+                    let nx = f64::from(spans) * (words - 1) as f64;
+                    let fx = cross as f64 / nx;
+                    let sdx = (r * r * (1.0 - r * r) / nx).sqrt();
+                    assert!(
+                        (fx - r * r).abs() < 6.0 * sdx + 2.0 / nx,
+                        "{tag} cross={fx}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

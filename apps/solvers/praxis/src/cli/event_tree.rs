@@ -1132,6 +1132,7 @@ fn run_monte_carlo_impl(
             policy: cli.early_stop.then_some("wald-linear+log10".to_string()),
             sampler: None,
             count_rule: None,
+            importance_sampling: None,
         };
 
         computed_event_tree_monte_carlo.push(EventTreeMonteCarloReport {

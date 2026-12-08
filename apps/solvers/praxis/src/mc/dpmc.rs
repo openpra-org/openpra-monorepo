@@ -1,11 +1,12 @@
-use crate::algorithms::pdag::{Pdag, PdagNode};
+use crate::algorithms::pdag::{Connective, NodeIndex, Pdag, PdagNode};
 use crate::core::fault_tree::FaultTree;
 use crate::mc::bernoulli::threshold_from_probability;
+use crate::mc::ceis::{run_ceis_for_events, CeisEvents, CeisOutcome, CeisSettings};
 use crate::mc::core::{ConvergenceSettings, MonteCarloResult, VrtMode, VrtSettings};
 use crate::mc::count_rule::CountRule;
 use crate::mc::cpu_engine::{
-    resolution_report, run_tallies, run_until_count, CpuCircuit, EngineSettings, InputRule,
-    InputSampler, ResolutionReport, WordSpace,
+    resolution_report, run_tallies, run_until_count, run_until_counts, CpuCircuit, EngineSettings,
+    InputRule, InputSampler, ResolutionReport, SignedNode, WordSpace,
 };
 use crate::mc::gpu_soa::GpuSoaPlan;
 use crate::mc::importance_sampling::{
@@ -75,6 +76,44 @@ pub struct CountRunOutcome {
     /// `[b estimate, a estimate]`, if the `k`-th occurrence came.
     pub interval: Option<(f64, f64)>,
     pub peak_rss_mib: Option<f64>,
+}
+
+/// One count of a run with several counts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CountItem {
+    /// Occurrences over all the samples of the run.
+    pub hits: u64,
+    /// The sample at which the `k`-th occurrence came; `None` when the run ended first.
+    pub tau_k: Option<u64>,
+    /// `ell*/(tau_k + 1)`, if the `k`-th occurrence came.
+    pub estimate: Option<f64>,
+    /// `[b estimate, a estimate]`, if the `k`-th occurrence came.
+    pub interval: Option<(f64, f64)>,
+}
+
+/// The outcome of a run in which each of several counts stops at its own `k`-th occurrence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CountsRunOutcome {
+    pub rule: CountRule,
+    /// The confidence `c*(k)` with which the interval of one count holds its probability.
+    pub confidence: f64,
+    /// Whether the shifted estimator keeps `c*(k)` for every probability.
+    pub guarantee_holds: bool,
+    /// The trials of the run, which cap its samples.
+    pub cap: u64,
+    /// Samples drawn: up to the end of the round in which the last count came to `k`, or up to
+    /// the cap.
+    pub samples: u64,
+    /// The counts in the order of the request.
+    pub counts: Vec<CountItem>,
+    pub peak_rss_mib: Option<f64>,
+}
+
+impl CountsRunOutcome {
+    /// Whether every count came to `k` before the cap.
+    pub fn every_count_at_k(&self) -> bool {
+        self.counts.iter().all(|count| count.tau_k.is_some())
+    }
 }
 
 struct BuiltDpmc {
@@ -319,6 +358,245 @@ impl<'a> DpMonteCarloAnalysis<'a> {
             interval,
             peak_rss_mib: host_mem.peak_rss_mib(),
         })
+    }
+
+    /// Samples one stream on the CPU for several counts, with the trials of the run as the cap.
+    /// Count `j` occurs in a sample when every element named in `counts[j]` is true; an element
+    /// is a gate, a basic event or a house event of the fault tree that the top event reaches.
+    /// Each count follows the count rule on its own: the sample of its `k`-th occurrence gives
+    /// the estimate `ell*/(tau_k + 1)` and the interval `[b estimate, a estimate]`. The run
+    /// ends when every count has come to `k`, or at the cap; a count that the cap stopped
+    /// delivers its hits only.
+    pub fn run_cpu_count_rule_many(
+        &self,
+        rule: CountRule,
+        counts: &[Vec<String>],
+        watch: bool,
+    ) -> Result<CountsRunOutcome> {
+        let (params, cap) = match self.run {
+            DpRunConfig::NumTrials(num_trials) => {
+                let chosen = choose_run_params_for_num_trials(num_trials, self.seed)?;
+                (chosen.params, num_trials as u64)
+            }
+            DpRunConfig::Params(params) => (params, params.total_trials_covered() as u64),
+        };
+        let built = self.build_dpmc(params)?;
+        let nodes = counts
+            .iter()
+            .map(|names| {
+                names
+                    .iter()
+                    .map(|name| spliced_node(&built.pdag, name).map(SignedNode::from_signed))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let circuit = self.cpu_circuit(&built)?;
+        let space = WordSpace::new(&params, cap)?;
+        let settings = self.engine_settings();
+
+        let progress = if watch {
+            let pb = ProgressBar::new(cap.max(1));
+            pb.set_style(
+                ProgressStyle::with_template(
+                    "mc [count rule, several counts] [{bar:40.cyan/blue}] {pos}/{len} samples {msg}",
+                )
+                .unwrap()
+                .progress_chars("##-"),
+            );
+            pb.enable_steady_tick(std::time::Duration::from_millis(120));
+            Some(pb)
+        } else {
+            None
+        };
+        let t0 = watch.then(Instant::now);
+        let mut host_mem = HostMemoryTracker::new_current_process();
+        let total = nodes.len();
+
+        let outcome = run_until_counts(
+            &circuit,
+            &space,
+            built.key,
+            &settings,
+            &nodes,
+            rule.k(),
+            |_hits, reached, samples| {
+                let mem = host_mem.sample();
+                if let Some(pb) = progress.as_ref() {
+                    let thr = t0
+                        .as_ref()
+                        .map(|t| crate::mc::core::format_bits_per_sec(samples, t.elapsed()))
+                        .unwrap_or_else(|| "0.00 Mbit/s".to_string());
+                    let mem_msg = mem
+                        .map(|m| format!("  rss={:.0}MiB/{:.1}%", m.rss_mib(), m.percent_used()))
+                        .unwrap_or_default();
+                    pb.set_position(samples);
+                    pb.set_message(format!("counts at k {reached}/{total}  thr={thr}{mem_msg}"));
+                }
+            },
+        )?;
+        if let Some(pb) = progress {
+            pb.finish_and_clear();
+        }
+        let _ = host_mem.sample();
+
+        let counts = outcome
+            .tau_k
+            .iter()
+            .zip(&outcome.hits)
+            .map(|(&tau_k, &hits)| {
+                let estimate = tau_k.map(|tau| rule.estimate(tau));
+                CountItem {
+                    hits,
+                    tau_k,
+                    estimate,
+                    interval: estimate.map(|e| rule.interval(e)),
+                }
+            })
+            .collect();
+        Ok(CountsRunOutcome {
+            rule,
+            confidence: rule.confidence()?,
+            guarantee_holds: rule.shift_guarantee_holds(),
+            cap,
+            samples: outcome.samples,
+            counts,
+            peak_rss_mib: host_mem.peak_rss_mib(),
+        })
+    }
+
+    /// The circuit of the analysis with the `Sliced64` rule, and the names of its inputs in the
+    /// order of the plan.
+    fn ceis_circuit(&self) -> Result<(BuiltDpmc, CpuCircuit, Vec<String>)> {
+        let built =
+            self.build_dpmc(RunParams::new(1, 1, 1, RunParams::DEFAULT_OMEGA, self.seed))?;
+        let rules: Vec<InputRule> = built
+            .event_probabilities
+            .iter()
+            .map(|&p| InputRule::from_probability(p, InputSampler::Sliced64))
+            .collect();
+        let circuit = CpuCircuit::new(&built.pdag, &built.plan, &built.soa, &rules)?;
+        let names = built
+            .soa
+            .event_nodes
+            .iter()
+            .map(|&node| match built.pdag.get_node(node.abs()) {
+                Some(PdagNode::BasicEvent { id, .. }) => Ok(id.clone()),
+                other => Err(crate::error::PraxisError::Logic(format!(
+                    "Expected basic event node {node} in DPMC plan, got {other:?}"
+                ))),
+            })
+            .collect::<Result<Vec<String>>>()?;
+        Ok((built, circuit, names))
+    }
+
+    /// Runs cross-entropy importance sampling ([`crate::mc::ceis`]) on the CPU with the rule of
+    /// the settings (`Sparse` by default, or `Sliced64`), the seed and the threads of the
+    /// analysis. The settings fix the samples of every stage, so the trials of the analysis play
+    /// no part.
+    pub fn run_cpu_ceis(&self, settings: &CeisSettings, watch: bool) -> Result<CeisOutcome> {
+        let (built, circuit, names) = self.ceis_circuit()?;
+        self.run_ceis_on(
+            &built,
+            &circuit,
+            &names,
+            settings,
+            &CeisEvents::default(),
+            watch,
+        )
+    }
+
+    /// Runs CE-IS as [`Self::run_cpu_ceis`] for the event that every element of `target` is
+    /// true, and estimates from the final stage each joint `target AND joints[j]`; an element
+    /// is a gate, a basic event or a house event of the fault tree that the top event reaches.
+    /// With `joint_stop`, Stages 2 and 3 stop only when every joint meets the stop rule too.
+    pub fn run_cpu_ceis_events(
+        &self,
+        settings: &CeisSettings,
+        target: &[String],
+        joints: &[Vec<String>],
+        joint_stop: bool,
+        watch: bool,
+    ) -> Result<CeisOutcome> {
+        let (built, circuit, names) = self.ceis_circuit()?;
+        let nodes = |names: &[String]| {
+            names
+                .iter()
+                .map(|name| spliced_node(&built.pdag, name).map(SignedNode::from_signed))
+                .collect::<Result<Vec<_>>>()
+        };
+        if target.is_empty() {
+            return Err(crate::error::PraxisError::Settings(
+                "The target of CE-IS names no element".to_string(),
+            ));
+        }
+        let events = CeisEvents {
+            target: nodes(target)?,
+            joints: joints
+                .iter()
+                .map(|names| nodes(names))
+                .collect::<Result<Vec<_>>>()?,
+            joint_stop,
+        };
+        self.run_ceis_on(&built, &circuit, &names, settings, &events, watch)
+    }
+
+    fn run_ceis_on(
+        &self,
+        built: &BuiltDpmc,
+        circuit: &CpuCircuit,
+        names: &[String],
+        settings: &CeisSettings,
+        events: &CeisEvents,
+        watch: bool,
+    ) -> Result<CeisOutcome> {
+        let threads = self.engine_settings().threads;
+
+        let progress = if watch {
+            let pb = ProgressBar::new_spinner();
+            pb.set_style(ProgressStyle::with_template("mc [CE-IS] {spinner} {msg}").unwrap());
+            pb.enable_steady_tick(std::time::Duration::from_millis(120));
+            Some(pb)
+        } else {
+            None
+        };
+        let mut host_mem = HostMemoryTracker::new_current_process();
+        let mut blocks = 0u64;
+        let z = settings.z();
+        let mut outcome = run_ceis_for_events(
+            circuit,
+            &built.event_probabilities,
+            names,
+            built.key,
+            threads,
+            settings,
+            events,
+            |stage, totals| {
+                blocks += 1;
+                if blocks % 16 == 1 {
+                    let _ = host_mem.sample();
+                }
+                if let Some(pb) = progress.as_ref() {
+                    let n = totals.samples.max(1) as f64;
+                    let m = totals.sum_w / n;
+                    let var = (totals.sum_w2 / n - m * m).max(0.0);
+                    let width = if m > 0.0 {
+                        2.0 * z * (var / n).sqrt() / m
+                    } else {
+                        f64::INFINITY
+                    };
+                    pb.set_message(format!(
+                        "stage {stage}: {} samples, {} hits, estimate {m:.4e}, width {width:.3}",
+                        totals.samples, totals.hits
+                    ));
+                }
+            },
+        )?;
+        if let Some(pb) = progress {
+            pb.finish_and_clear();
+        }
+        let _ = host_mem.sample();
+        outcome.peak_rss_mib = host_mem.peak_rss_mib();
+        Ok(outcome)
     }
 
     pub fn run_cpu_with_watch_convergence_and_vrt(
@@ -1923,6 +2201,39 @@ impl<'a> DpMonteCarloAnalysis<'a> {
     }
 }
 
+/// The signed node that holds element `id` of the fault tree after the NOT and NULL gates are
+/// spliced into negated and plain edges: a spliced gate keeps its operand, so the chain of
+/// such gates leads to the node that the plan evaluates.
+fn spliced_node(pdag: &Pdag, id: &str) -> Result<NodeIndex> {
+    let mut node = pdag.get_index(id).ok_or_else(|| {
+        crate::error::PraxisError::Settings(format!(
+            "The fault tree has no gate, basic event or house event '{id}'"
+        ))
+    })?;
+    for _ in 0..=pdag.num_nodes() {
+        match pdag.get_node(node) {
+            Some(PdagNode::Gate {
+                connective: Connective::Not,
+                operands,
+                ..
+            }) if operands.len() == 1 => {
+                node = if node < 0 { operands[0] } else { -operands[0] };
+            }
+            Some(PdagNode::Gate {
+                connective: Connective::Null,
+                operands,
+                ..
+            }) if operands.len() == 1 => {
+                node = if node < 0 { -operands[0] } else { operands[0] };
+            }
+            _ => return Ok(node),
+        }
+    }
+    Err(crate::error::PraxisError::Logic(format!(
+        "The NOT and NULL gates under '{id}' form a cycle"
+    )))
+}
+
 #[inline]
 fn sample_event_word(
     event_ord: u32,
@@ -2163,6 +2474,86 @@ mod tests {
     }
 
     #[test]
+    fn several_counts_follow_the_single_count_rule_and_are_thread_independent() {
+        let ft = two_and_fault_tree();
+        let rule = CountRule::new(40, 0.3).unwrap();
+        let single = DpMonteCarloAnalysis::new(&ft, Some(5), 50_000)
+            .unwrap()
+            .with_sampler(InputSampler::Sliced64)
+            .with_threads(1)
+            .run_cpu_count_rule(rule, false)
+            .unwrap();
+        let counts = vec![
+            vec!["TOP".to_string()],
+            vec!["G12".to_string()],
+            vec!["G23".to_string(), "E1".to_string()],
+            vec!["E3".to_string()],
+        ];
+        let run = |threads| {
+            DpMonteCarloAnalysis::new(&ft, Some(5), 50_000)
+                .unwrap()
+                .with_sampler(InputSampler::Sliced64)
+                .with_threads(threads)
+                .run_cpu_count_rule_many(rule, &counts, false)
+                .unwrap()
+        };
+        let one = run(1);
+        let many = run(6);
+        assert_eq!(one.counts, many.counts);
+        assert_eq!(one.samples, many.samples);
+        // The top-event count stops at the sample of the single-count rule.
+        assert_eq!(one.counts[0].tau_k, single.tau_k);
+        assert_eq!(one.counts[0].estimate, single.estimate);
+        assert!(one.every_count_at_k());
+        // The hits of each count over the samples of the run agree with a fixed-length run.
+        let fixed = DpMonteCarloAnalysis::new(&ft, Some(5), one.samples as usize)
+            .unwrap()
+            .with_sampler(InputSampler::Sliced64)
+            .run_cpu()
+            .unwrap();
+        assert_eq!(one.counts[0].hits, fixed.successes as u64);
+        // G12 and G23 AND E1 lie inside the top event, so they come to 40 no earlier.
+        for item in &one.counts[1..3] {
+            assert!(item.tau_k.unwrap() >= one.counts[0].tau_k.unwrap());
+            assert!(item.hits <= one.counts[0].hits);
+        }
+    }
+
+    #[test]
+    fn several_counts_read_spliced_not_gates_and_reject_unknown_elements() {
+        let mut ft = FaultTree::new("FTN", "TOP").unwrap();
+        let mut top = Gate::new("TOP".to_string(), Formula::Or).unwrap();
+        top.add_operand("E1".to_string());
+        top.add_operand("NOT_E2".to_string());
+        ft.add_gate(top).unwrap();
+        let mut not = Gate::new("NOT_E2".to_string(), Formula::Not).unwrap();
+        not.add_operand("E2".to_string());
+        ft.add_gate(not).unwrap();
+        for (id, p) in [("E1", 0.01), ("E2", 0.9)] {
+            ft.add_basic_event(BasicEvent::new(id.to_string(), p).unwrap())
+                .unwrap();
+        }
+        let rule = CountRule::new(100, 0.3).unwrap();
+        let analysis = DpMonteCarloAnalysis::new(&ft, Some(9), 60)
+            .unwrap()
+            .with_sampler(InputSampler::Sliced64);
+        let counts = vec![vec!["E2".to_string()], vec!["NOT_E2".to_string()]];
+        let outcome = analysis
+            .run_cpu_count_rule_many(rule, &counts, false)
+            .unwrap();
+        // No count comes to k within the cap of 60 samples; E2 and NOT E2 split them.
+        assert_eq!(outcome.samples, 60);
+        assert!(!outcome.every_count_at_k());
+        assert!(outcome.counts.iter().all(|count| count.estimate.is_none()));
+        assert_eq!(outcome.counts[0].hits + outcome.counts[1].hits, 60);
+        let error = analysis
+            .run_cpu_count_rule_many(rule, &[vec!["MISSING".to_string()]], false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("MISSING"), "{error}");
+    }
+
+    #[test]
     fn dpmc_cpu_respects_explicit_run_params() {
         let ft = tiny_or_fault_tree(0.1, 0.2);
         let params = RunParams::new(2, 1, 2, 64, 999);
@@ -2174,6 +2565,626 @@ mod tests {
         assert_eq!(r.num_trials, params.total_trials_covered());
         assert!(r.probability_estimate >= 0.0 && r.probability_estimate <= 1.0);
         assert!(r.confidence_interval_lower <= r.confidence_interval_upper);
+    }
+
+    /// TOP = (E1 AND E2) OR (E3 AND E4 AND E5), with the exact probability
+    /// 1e-8 + 1e-9 - 1e-17 at the probabilities below.
+    fn rare_fault_tree() -> FaultTree {
+        let mut ft = FaultTree::new("FT3", "TOP").unwrap();
+        let mut top = Gate::new("TOP".to_string(), Formula::Or).unwrap();
+        top.add_operand("G12".to_string());
+        top.add_operand("G345".to_string());
+        ft.add_gate(top).unwrap();
+        let mut g12 = Gate::new("G12".to_string(), Formula::And).unwrap();
+        g12.add_operand("E1".to_string());
+        g12.add_operand("E2".to_string());
+        ft.add_gate(g12).unwrap();
+        let mut g345 = Gate::new("G345".to_string(), Formula::And).unwrap();
+        for id in ["E3", "E4", "E5"] {
+            g345.add_operand(id.to_string());
+        }
+        ft.add_gate(g345).unwrap();
+        for (id, p) in [
+            ("E1", 1e-4),
+            ("E2", 1e-4),
+            ("E3", 1e-3),
+            ("E4", 1e-3),
+            ("E5", 1e-3),
+        ] {
+            ft.add_basic_event(BasicEvent::new(id.to_string(), p).unwrap())
+                .unwrap();
+        }
+        ft
+    }
+
+    #[test]
+    fn mixture_stage_estimates_the_probability_and_the_input_shares_for_any_threads() {
+        use crate::mc::ceis::{mixture_plan, Proposal};
+        use crate::mc::cpu_engine::run_mixture_stage;
+
+        let ft = two_and_fault_tree();
+        let analysis = DpMonteCarloAnalysis::new(&ft, Some(17), 1).unwrap();
+        let (built, circuit, names) = analysis.ceis_circuit().unwrap();
+        let p = &built.event_probabilities;
+        let index = |id: &str| names.iter().position(|n| n == id).unwrap();
+        // E2 at 0.9 in the second proposal: the mixture gives it 0.7, so the sums visit its 0s.
+        let qa = vec![0.5; names.len()];
+        let qb: Vec<f64> = names
+            .iter()
+            .map(|n| if n == "E2" { 0.9 } else { 0.3 })
+            .collect();
+        let a = Proposal::new(p, &qa, InputSampler::Sliced64).unwrap();
+        let b = Proposal::new(p, &qb, InputSampler::Sliced64).unwrap();
+        let block = 256u64;
+        let plan = mixture_plan(&[&a, &b], &[0.5, 0.5], block, true, true).unwrap();
+        assert_eq!(plan.words, vec![128, 128]);
+        let zeros: Vec<bool> = names.iter().map(|n| n == "E2").collect();
+        assert_eq!(plan.visit_zero, zeros);
+
+        let blocks = 64u64;
+        let run = |threads, stop: u64| {
+            run_mixture_stage(&circuit, &plan, built.key, threads, blocks, |t| {
+                t.hits >= stop
+            })
+            .unwrap()
+        };
+        let one = run(1, u64::MAX);
+        assert_eq!(one, run(4, u64::MAX));
+        let t = one.totals;
+        assert_eq!(t.samples, blocks * block * 64);
+
+        // TOP = E2 AND (E1 OR E3): P = 0.28 * 0.28, P(E1 | TOP) = 5/7, P(E3 | TOP) = 5/14.
+        let exact = 0.0784;
+        let n = t.samples as f64;
+        let mean = t.sum_w / n;
+        let se = ((t.sum_w2 / n - mean * mean) / (n - 1.0)).sqrt();
+        assert!(
+            (mean - exact).abs() < 4.0 * se,
+            "estimate {mean}, exact {exact}, se {se}"
+        );
+        let (e1, e2, e3) = (index("E1"), index("E2"), index("E3"));
+        assert_eq!(one.sum_w_x[e2], t.sum_w);
+        assert_eq!(one.hits_x[e2], t.hits);
+        for (m, share) in [(e1, 5.0 / 7.0), (e3, 5.0 / 14.0)] {
+            let got = one.sum_w_x[m] / t.sum_w;
+            assert!((got - share).abs() < 0.01, "input {m}: {got} for {share}");
+            assert!(one.hits_x[m] < t.hits);
+        }
+
+        // A stage that stops ends at a block, and holds the sums of its blocks only.
+        let stopped = run(1, t.hits / 3);
+        assert_eq!(stopped, run(3, t.hits / 3));
+        let k = stopped.totals.samples / (block * 64);
+        assert_eq!(stopped.totals.samples, k * block * 64);
+        assert!(0 < k && k < blocks);
+        let prefix = run_mixture_stage(&circuit, &plan, built.key, 2, k, |_| false).unwrap();
+        assert_eq!(prefix, stopped);
+
+        // Without weights every hit counts 1.
+        let counts = mixture_plan(&[&a, &b], &[0.5, 0.5], block, false, false).unwrap();
+        let c = run_mixture_stage(&circuit, &counts, built.key, 2, 4, |_| false).unwrap();
+        assert_eq!(c.totals.sum_w, c.totals.hits as f64);
+        assert_eq!(c.totals.sum_w2, c.totals.hits as f64);
+        assert!(c.hits_x.iter().all(|&h| h == 0));
+    }
+
+    #[test]
+    fn mixture_stage_sums_a_target_and_its_joints_for_any_threads() {
+        use crate::mc::ceis::{mixture_plan, Proposal};
+        use crate::mc::cpu_engine::{run_mixture_stage, run_mixture_stage_with_joints};
+
+        let ft = two_and_fault_tree();
+        let analysis = DpMonteCarloAnalysis::new(&ft, Some(17), 1).unwrap();
+        let (built, circuit, names) = analysis.ceis_circuit().unwrap();
+        let p = &built.event_probabilities;
+        let node = |id: &str| SignedNode::from_signed(spliced_node(&built.pdag, id).unwrap());
+        let index = |id: &str| names.iter().position(|n| n == id).unwrap();
+        let q = Proposal::new(p, &vec![0.5; names.len()], InputSampler::Sliced64).unwrap();
+        let block = 256u64;
+        let blocks = 32u64;
+        let plan = mixture_plan(&[&q], &[1.0], block, true, true).unwrap();
+        assert!(plan.visit_zero.iter().all(|&zero| !zero));
+        let root = run_mixture_stage(&circuit, &plan, built.key, 2, blocks, |_| false).unwrap();
+        assert!(root.joints.is_empty());
+
+        // The top event named as the target gives the sums of the root. A joint on one input
+        // gives the sums of that input over the hits, bit for bit, for any number of threads.
+        let mut joint_plan = plan.clone();
+        joint_plan.target = vec![node("TOP")];
+        joint_plan.joints = vec![
+            vec![node("E1")],
+            vec![node("E3")],
+            vec![node("E1"), node("E3")],
+        ];
+        let run = |threads| {
+            run_mixture_stage(&circuit, &joint_plan, built.key, threads, blocks, |_| false).unwrap()
+        };
+        let one = run(1);
+        assert_eq!(one, run(4));
+        assert_eq!(one.totals, root.totals);
+        assert_eq!(one.sum_w_x, root.sum_w_x);
+        assert_eq!(one.joints.len(), 3);
+        for (j, id) in [(0, "E1"), (1, "E3")] {
+            let m = index(id);
+            assert_eq!(one.joints[j].hits, one.hits_x[m]);
+            assert_eq!(one.joints[j].sum_w.to_bits(), one.sum_w_x[m].to_bits());
+            assert_eq!(one.joints[j].sum_w2.to_bits(), one.sum_w2_x[m].to_bits());
+            assert_eq!(one.joints[j].samples, one.totals.samples);
+        }
+        assert!(0 < one.joints[2].hits);
+        assert!(one.joints[2].hits <= one.joints[0].hits.min(one.joints[1].hits));
+
+        // A target that is not the root: E2 alone, which every hit holds, with P(E2) = 0.28.
+        let mut inner = plan.clone();
+        inner.target = vec![node("E2")];
+        let e2 = run_mixture_stage(&circuit, &inner, built.key, 2, blocks, |_| false).unwrap();
+        assert_eq!(e2.hits_x[index("E2")], e2.totals.hits);
+        assert!(e2.totals.hits > root.totals.hits);
+        let n = e2.totals.samples as f64;
+        let mean = e2.totals.sum_w / n;
+        let se = ((e2.totals.sum_w2 / n - mean * mean) / (n - 1.0)).sqrt();
+        assert!((mean - 0.28).abs() < 4.0 * se, "estimate {mean}, se {se}");
+
+        // The stop reads the joints, and the stage ends at a block.
+        let stopped = run_mixture_stage_with_joints(
+            &circuit,
+            &joint_plan,
+            built.key,
+            3,
+            blocks,
+            |_, joints| joints[1].hits >= 50,
+        )
+        .unwrap();
+        assert!(stopped.joints[1].hits >= 50);
+        assert!(stopped.totals.samples < one.totals.samples);
+        assert_eq!(stopped.totals.samples % (block * 64), 0);
+
+        // A target that the plan does not evaluate is an error.
+        let mut outside = plan.clone();
+        outside.target = vec![SignedNode {
+            index: circuit.num_nodes() + 1,
+            negated: false,
+        }];
+        assert!(run_mixture_stage(&circuit, &outside, built.key, 1, 1, |_| false).is_err());
+    }
+
+    #[test]
+    fn ceis_estimates_a_rare_probability_and_is_thread_independent() {
+        let ft = rare_fault_tree();
+        let exact = 1e-8 + 1e-9 - 1e-17;
+        let run = |seed, threads, settings: &CeisSettings| {
+            DpMonteCarloAnalysis::new(&ft, Some(seed), 1)
+                .unwrap()
+                .with_threads(threads)
+                .run_cpu_ceis(settings, false)
+                .unwrap()
+        };
+        let counts = |o: &CeisOutcome| -> Vec<(u8, u64, u64, u64)> {
+            o.stages
+                .iter()
+                .map(|s| (s.stage, s.samples, s.hits, s.estimate.to_bits()))
+                .collect()
+        };
+        // Smaller stages than the defaults, a cap on the tilt that lets the refit reach the
+        // conditional probabilities of this small tree, and a target width that no stage
+        // reaches: Stages 2 and 3 draw all their samples, so that the standard error sees the
+        // cut set of three events, which the proposal visits about once in 40,000 samples. The
+        // `Sliced64` rule, which `--sampler sliced64` selects; a test below covers the default
+        // `Sparse` rule.
+        let settings = CeisSettings {
+            sampler: InputSampler::Sliced64,
+            block_samples: 1 << 14,
+            explore_samples: 1 << 21,
+            max_tilt: 1e4,
+            main_samples: 1 << 22,
+            refit_samples: 1 << 22,
+            target_width: 1e-4,
+            ..CeisSettings::default()
+        };
+        for seed in [3u64, 4] {
+            let one = run(seed, 1, &settings);
+            let three = run(seed, 3, &settings);
+            assert_eq!(counts(&one), counts(&three));
+            assert_eq!(one.estimate.to_bits(), three.estimate.to_bits());
+            assert_eq!(one.rel_se.to_bits(), three.rel_se.to_bits());
+            assert_eq!(one.chosen_inputs, three.chosen_inputs);
+
+            assert_eq!(one.inputs, 5);
+            assert_eq!(one.eligible_inputs, Some(5));
+            assert_eq!(one.final_stage, 3);
+            assert!(!one.target_met);
+            assert_eq!(one.stages[2].samples, 1 << 22);
+            assert_eq!(one.stages[3].samples, 1 << 22);
+            assert_eq!(
+                one.samples,
+                one.stages.iter().map(|s| s.samples).sum::<u64>()
+            );
+            let se = one.rel_se * one.estimate;
+            assert!(
+                (one.estimate - exact).abs() < 5.0 * se,
+                "seed {seed}: estimate {}, exact {exact}, se {se}",
+                one.estimate
+            );
+            let (low, high) = one.interval.unwrap();
+            assert!(low < one.estimate && one.estimate < high);
+            for stage in &one.stages {
+                assert_eq!(stage.samples % settings.block_samples, 0);
+                assert_eq!(stage.trace.last().map(|p| p.samples), Some(stage.samples));
+            }
+        }
+
+        // With a target width that Stage 2 reaches, the stage stops at the end of a block, the
+        // same block for any number of threads.
+        let stopping = CeisSettings {
+            target_width: 0.1,
+            ..settings.clone()
+        };
+        let one = run(5, 1, &stopping);
+        let four = run(5, 4, &stopping);
+        assert_eq!(counts(&one), counts(&four));
+        assert_eq!(one.final_stage, 2);
+        assert!(one.target_met);
+        assert!(one.width <= 0.1);
+        assert!(one.stages[2].samples < 1 << 22);
+
+        // A minimum of samples holds that stop: the stage draws the same blocks, and stops at
+        // the first block end at or after the minimum where the rule holds, or at its cap.
+        let held = CeisSettings {
+            min_stop_samples: one.stages[2].samples + 3 * settings.block_samples,
+            ..stopping.clone()
+        };
+        let late = run(5, 2, &held);
+        let point = |p: &crate::mc::ceis::CeisTracePoint| {
+            (p.samples, p.hits, p.estimate.to_bits(), p.rel_se.to_bits())
+        };
+        let early: Vec<_> = one.stages[2].trace.iter().map(point).collect();
+        let trace = &late.stages[2].trace;
+        assert_eq!(
+            trace
+                .iter()
+                .take(early.len())
+                .map(point)
+                .collect::<Vec<_>>(),
+            early
+        );
+        let rule = |p: &crate::mc::ceis::CeisTracePoint| {
+            p.hits >= held.min_hits && p.rel_se <= held.target_width / (2.0 * held.z())
+        };
+        let (last, before) = trace.split_last().unwrap();
+        assert!(last.samples >= held.min_stop_samples);
+        assert!(last.samples == held.main_samples || rule(last));
+        assert!(before
+            .iter()
+            .all(|p| p.samples < held.min_stop_samples || !rule(p)));
+        assert_eq!(late.stages[2].samples, last.samples);
+    }
+
+    #[test]
+    fn ceis_estimates_the_joints_of_its_target_and_can_wait_for_them() {
+        let ft = rare_fault_tree();
+        // TOP = E1 E2 + E3 E4 E5 with P(E1) = P(E2) = 1e-4 and P(E3) = P(E4) = P(E5) = 1e-3.
+        let p_top = 1e-8 + 1e-9 - 1e-17;
+        let p_e1 = 1e-4 * (1e-4 + 1e-9 - 1e-13);
+        let p_e3 = 1e-3 * (1e-8 + 1e-6 - 1e-14);
+        let p_g12 = 1e-8;
+        let analysis = |threads| {
+            DpMonteCarloAnalysis::new(&ft, Some(3), 1)
+                .unwrap()
+                .with_threads(threads)
+        };
+        let names = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let target = names(&["TOP"]);
+        let joints = vec![names(&["E1"]), names(&["E3"]), names(&["G12"])];
+        // The settings of the test above: Stages 2 and 3 draw all their samples.
+        let settings = CeisSettings {
+            sampler: InputSampler::Sliced64,
+            block_samples: 1 << 14,
+            explore_samples: 1 << 21,
+            max_tilt: 1e4,
+            main_samples: 1 << 22,
+            refit_samples: 1 << 22,
+            target_width: 1e-4,
+            ..CeisSettings::default()
+        };
+        let plain = analysis(2).run_cpu_ceis(&settings, false).unwrap();
+        let one = analysis(1)
+            .run_cpu_ceis_events(&settings, &target, &joints, false, false)
+            .unwrap();
+        let three = analysis(3)
+            .run_cpu_ceis_events(&settings, &target, &joints, false, false)
+            .unwrap();
+        assert!(plain.joints.is_empty());
+        assert_eq!(one.joints, three.joints);
+        // The top event named as the target draws the samples of the plain run.
+        assert_eq!(one.estimate.to_bits(), plain.estimate.to_bits());
+        assert_eq!(one.rel_se.to_bits(), plain.rel_se.to_bits());
+        assert_eq!(one.samples, plain.samples);
+        assert_eq!(one.final_stage, 3);
+        assert_eq!(one.joints.len(), 3);
+        for (joint, exact) in one.joints.iter().zip([p_e1, p_e3, p_g12]) {
+            let se = joint.rel_se * joint.estimate;
+            assert!(
+                (joint.estimate - exact).abs() < 5.0 * se,
+                "{joint:?}, exact {exact}"
+            );
+            let share = exact / p_top;
+            let share_se = joint.share_rel_se * joint.share;
+            assert!(
+                (joint.share - share).abs() < 5.0 * share_se,
+                "{joint:?}, exact share {share}"
+            );
+            let (low, high) = joint.share_interval.unwrap();
+            assert!(low <= joint.share && joint.share <= high && high <= 1.0);
+            assert!(joint.hits <= one.stages[3].hits);
+        }
+
+        // With a width that the target meets early, the joint stop holds Stage 2 until every
+        // joint meets it too, on the same blocks. The joint of E3 (a share of 9 %) needs about
+        // 2.4E7 samples.
+        let stopping = CeisSettings {
+            target_width: 0.1,
+            main_samples: 1 << 25,
+            ..settings.clone()
+        };
+        let free = analysis(2)
+            .run_cpu_ceis_events(&stopping, &target, &joints, false, false)
+            .unwrap();
+        let waits = analysis(2)
+            .run_cpu_ceis_events(&stopping, &target, &joints, true, false)
+            .unwrap();
+        assert_eq!(free.final_stage, 2);
+        assert!(free.target_met);
+        assert!(!free.joints.iter().all(|joint| joint.target_met));
+        assert!(waits.stages[2].samples > free.stages[2].samples);
+        assert!(waits.stages[2].samples < stopping.main_samples);
+        assert!(waits.joints.iter().all(|joint| joint.target_met));
+        let prefix = &waits.stages[2].trace[..free.stages[2].trace.len()];
+        assert_eq!(
+            prefix
+                .iter()
+                .map(|p| p.estimate.to_bits())
+                .collect::<Vec<_>>(),
+            free.stages[2]
+                .trace
+                .iter()
+                .map(|p| p.estimate.to_bits())
+                .collect::<Vec<_>>()
+        );
+
+        let error = analysis(1)
+            .run_cpu_ceis_events(&settings, &names(&["MISSING"]), &joints, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("MISSING"), "{error}");
+        assert!(analysis(1)
+            .run_cpu_ceis_events(&settings, &[], &joints, false, false)
+            .is_err());
+    }
+
+    #[test]
+    fn sparse_mixture_stage_estimates_the_probability_and_the_input_shares_for_any_threads() {
+        use crate::mc::ceis::{mixture_plan, rare_value_tilt, Proposal};
+        use crate::mc::cpu_engine::{run_mixture_stage, InputRule};
+
+        let ft = rare_fault_tree();
+        let analysis = DpMonteCarloAnalysis::new(&ft, Some(23), 1).unwrap();
+        let (built, circuit, names) = analysis.ceis_circuit().unwrap();
+        let p = &built.event_probabilities;
+        // The tilt 50 gives E1 and E2 the probability 0.005 and E3 to E5 0.05, below 1/16, so
+        // that every input of the two components takes the `Sparse` rule.
+        let a = Proposal::new(p, &rare_value_tilt(p, 50.0), InputSampler::Sparse).unwrap();
+        let b = Proposal::new(p, p, InputSampler::Sparse).unwrap();
+        for proposal in [&a, &b] {
+            assert!(proposal
+                .rules
+                .iter()
+                .all(|rule| matches!(rule, InputRule::Sparse(_))));
+        }
+        // A block holds 1,843 words of the first component and 205 of the second, so that the
+        // spans take every length from 1 to 16 words.
+        let block = 2048u64;
+        let plan = mixture_plan(&[&a, &b], &[0.9, 0.1], block, true, true).unwrap();
+        assert_eq!(plan.words, vec![1843, 205]);
+        let blocks = 300u64;
+        let run = |threads| {
+            run_mixture_stage(&circuit, &plan, built.key, threads, blocks, |_| false).unwrap()
+        };
+        let one = run(1);
+        assert_eq!(one, run(4));
+        let t = one.totals;
+        assert_eq!(t.samples, blocks * block * 64);
+
+        let exact = 1e-8 + 1e-9 - 1e-17;
+        let n = t.samples as f64;
+        let mean = t.sum_w / n;
+        let se = ((t.sum_w2 / n - mean * mean) / (n - 1.0)).sqrt();
+        assert!(
+            (mean - exact).abs() < 4.0 * se,
+            "estimate {mean}, exact {exact}, se {se}"
+        );
+        // P(E1 and TOP) = P(E1) P(E2 or E3 E4 E5), and P(E3 and TOP) = P(E3) P(E1 E2 or E4 E5).
+        let index = |id: &str| names.iter().position(|n| n == id).unwrap();
+        for (id, joint) in [
+            ("E1", 1e-4 * (1e-4 + 1e-9 - 1e-13)),
+            ("E3", 1e-3 * (1e-6 + 1e-8 - 1e-14)),
+        ] {
+            let share = joint / exact;
+            let got = one.sum_w_x[index(id)] / t.sum_w;
+            assert!((got - share).abs() < 0.02, "{id}: {got} for {share}");
+        }
+    }
+
+    #[test]
+    fn ceis_screen_keeps_an_input_with_fewer_pilot_hits_than_the_choice_needs_active() {
+        // A pilot of 2^19 samples hits the cut set E1 E2 about twice. With seed 3, E1 and E2
+        // have fewer than the 3 hits of the choice, so only E3 to E5 can be chosen; their counts
+        // still pass the screen, so they stay active and keep the base tilt. A screen that asked
+        // for 3 hits kept them at 1e-4 in every stage: no stage then sampled E1 E2, and the run
+        // gave about 1e-9 with a narrow interval. The pilot hits of this seed are those of the
+        // `Sliced64` rule.
+        let ft = rare_fault_tree();
+        let exact = 1e-8 + 1e-9 - 1e-17;
+        let settings = CeisSettings {
+            sampler: InputSampler::Sliced64,
+            block_samples: 1 << 14,
+            pilot_samples: 1 << 19,
+            explore_samples: 1 << 21,
+            main_samples: 1 << 22,
+            refit_samples: 1 << 22,
+            ..CeisSettings::default()
+        };
+        let outcome = DpMonteCarloAnalysis::new(&ft, Some(3), 1)
+            .unwrap()
+            .with_threads(2)
+            .run_cpu_ceis(&settings, false)
+            .unwrap();
+        assert_eq!(outcome.eligible_inputs, Some(3));
+        assert_eq!(outcome.active_inputs, Some(5));
+        let mut chosen = outcome.chosen_inputs.clone();
+        chosen.sort();
+        assert_eq!(chosen, ["E3", "E4", "E5"]);
+        let (low, high) = outcome.interval.unwrap();
+        assert!(
+            low <= exact && exact <= high,
+            "estimate {}, interval ({low}, {high}), exact {exact}",
+            outcome.estimate
+        );
+    }
+
+    #[test]
+    fn ceis_with_the_sparse_sampler_estimates_a_rare_probability_for_any_threads() {
+        let ft = rare_fault_tree();
+        let exact = 1e-8 + 1e-9 - 1e-17;
+        // The settings of the first test of CE-IS with the `Sparse` rule, the default. The pilot
+        // draws every input by span; an input that a proposal lifts above 1/16 takes `Sliced64`
+        // in that proposal. The pilot of 2^22 samples sees the cut set E1 E2 about 17 times, so
+        // that E1 and E2 have the 3 pilot hits that the choice of Stage 1 needs.
+        assert_eq!(CeisSettings::default().sampler, InputSampler::Sparse);
+        let settings = CeisSettings {
+            block_samples: 1 << 14,
+            pilot_samples: 1 << 22,
+            explore_samples: 1 << 21,
+            max_tilt: 1e4,
+            main_samples: 1 << 22,
+            refit_samples: 1 << 22,
+            target_width: 1e-4,
+            ..CeisSettings::default()
+        };
+        let run = |threads| {
+            DpMonteCarloAnalysis::new(&ft, Some(3), 1)
+                .unwrap()
+                .with_threads(threads)
+                .run_cpu_ceis(&settings, false)
+                .unwrap()
+        };
+        let stages = |o: &CeisOutcome| -> Vec<(u64, u64, u64)> {
+            o.stages
+                .iter()
+                .map(|s| (s.samples, s.hits, s.estimate.to_bits()))
+                .collect()
+        };
+        let one = run(1);
+        let three = run(3);
+        assert_eq!(one.sampler, "sparse");
+        assert_eq!(one.eligible_inputs, Some(5));
+        assert_eq!(stages(&one), stages(&three));
+        assert_eq!(one.estimate.to_bits(), three.estimate.to_bits());
+        assert_eq!(one.rel_se.to_bits(), three.rel_se.to_bits());
+        assert_eq!(one.final_stage, 3);
+        let se = one.rel_se * one.estimate;
+        assert!(
+            (one.estimate - exact).abs() < 5.0 * se,
+            "estimate {}, exact {exact}, se {se}",
+            one.estimate
+        );
+    }
+
+    /// `TOP = (E1 AND E2) OR (F1 AND ... AND Fk)`, with E1 and E2 at 1e-3 and the fillers at
+    /// 0.02, so that the top event does not depend on the fillers in practice.
+    fn filler_fault_tree(fillers: usize) -> FaultTree {
+        let mut ft = FaultTree::new("FTF", "TOP").unwrap();
+        let mut top = Gate::new("TOP".to_string(), Formula::Or).unwrap();
+        top.add_operand("G12".to_string());
+        top.add_operand("GF".to_string());
+        ft.add_gate(top).unwrap();
+        let mut g12 = Gate::new("G12".to_string(), Formula::And).unwrap();
+        g12.add_operand("E1".to_string());
+        g12.add_operand("E2".to_string());
+        ft.add_gate(g12).unwrap();
+        let mut gf = Gate::new("GF".to_string(), Formula::And).unwrap();
+        for i in 1..=fillers {
+            gf.add_operand(format!("F{i}"));
+        }
+        ft.add_gate(gf).unwrap();
+        for id in ["E1", "E2"] {
+            ft.add_basic_event(BasicEvent::new(id.to_string(), 1e-3).unwrap())
+                .unwrap();
+        }
+        for i in 1..=fillers {
+            ft.add_basic_event(BasicEvent::new(format!("F{i}"), 0.02).unwrap())
+                .unwrap();
+        }
+        ft
+    }
+
+    #[test]
+    fn ceis_screen_keeps_inputs_that_the_top_event_does_not_depend_on_out_of_the_choice() {
+        let ft = filler_fault_tree(30);
+        let run = |settings: &CeisSettings| {
+            DpMonteCarloAnalysis::new(&ft, Some(7), 1)
+                .unwrap()
+                .with_threads(2)
+                .run_cpu_ceis(settings, false)
+                .unwrap()
+        };
+        // The screen at z_s = 4 is a default; `None` restores the rule of the study.
+        let screened = CeisSettings {
+            block_samples: 1 << 14,
+            pilot_samples: 1 << 20,
+            explore_samples: 1 << 20,
+            main_samples: 1 << 21,
+            refit_stage: false,
+            ..CeisSettings::default()
+        };
+        assert_eq!(screened.screen_z, Some(4.0));
+        let study = CeisSettings {
+            screen_z: None,
+            ..screened.clone()
+        };
+        let a = run(&study);
+        let b = run(&screened);
+
+        // The pilot (0.02 for E1 and E2, 0.4 for the fillers) has about 400 hits. The rule of
+        // the study takes every input with three hits, so the 30 fillers take the tilt 25 as
+        // well, and the weights of Stage 1 degenerate; the screen keeps the fillers out.
+        assert_eq!(a.stages[0].hits, b.stages[0].hits);
+        assert_eq!(a.eligible_inputs, Some(32));
+        assert_eq!(a.chosen_inputs.len(), 32);
+        let mut chosen = b.chosen_inputs.clone();
+        chosen.sort();
+        assert_eq!(chosen, ["E1", "E2"]);
+        assert_eq!(b.eligible_inputs, Some(2));
+        assert_eq!(b.active_inputs, Some(2));
+        assert_eq!(a.active_inputs, None);
+        // The base tilt 10 / sum r counts the fillers without the screen (about 16.6), and only
+        // E1 and E2 with it (5,000, so the cap 50).
+        assert!(a.base_tilt > 15.0 && a.base_tilt < 18.0, "{}", a.base_tilt);
+        assert_eq!(b.base_tilt, 50.0);
+        // Without the screen, a few hits carry the weight of Stage 1; with it, most hits count.
+        let share = |o: &CeisOutcome| o.stages[1].ess / o.stages[1].hits as f64;
+        assert!(
+            share(&a) < 0.05 && share(&b) > 0.5,
+            "Stage 1 ESS per hit {} without the screen and {} with it",
+            share(&a),
+            share(&b)
+        );
+        let exact = 1e-6;
+        let se = b.rel_se * b.estimate;
+        assert!(
+            (b.estimate - exact).abs() < 5.0 * se,
+            "estimate {}, exact {exact}, se {se}",
+            b.estimate
+        );
     }
 
     #[cfg(all(feature = "gpu", feature = "cuda"))]

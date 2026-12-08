@@ -1,4 +1,5 @@
 use statrs::distribution::{Beta, ContinuousCDF, Normal};
+use statrs::function::gamma::ln_gamma;
 
 const P_MIN_DEFAULT: f64 = 1.0e-12;
 
@@ -227,6 +228,177 @@ pub fn clopper_pearson_upper_bound(successes: u64, trials: u64, confidence: f64)
     let beta = (trials - successes) as f64;
     let dist = Beta::new(alpha, beta).ok()?;
     Some(clamp01(dist.inverse_cdf(confidence)))
+}
+
+/// The two-sided Clopper-Pearson interval for `successes` in `trials` Bernoulli trials. Each
+/// side leaves out at most `(1 - confidence)/2`, so the interval holds the probability with at
+/// least `confidence` for every probability.
+///
+/// The bounds solve the binomial tail equations `P(X >= successes) = (1 - confidence)/2` and
+/// `P(X <= successes) = (1 - confidence)/2` by bisection on `ln p`. Each tail is summed in log
+/// space from its boundary term in the direction in which the terms fall, so the interval
+/// stays exact for counts and trials far beyond the reach of the continued fraction in
+/// `statrs` (140 terms), which the quantiles of [`Beta`] use.
+pub fn clopper_pearson_interval(
+    successes: u64,
+    trials: u64,
+    confidence: f64,
+) -> Option<(f64, f64)> {
+    if trials == 0 || successes > trials {
+        return None;
+    }
+    if !(confidence.is_finite() && confidence > 0.0 && confidence < 1.0) {
+        return None;
+    }
+    let ln_tail = ((1.0 - confidence) / 2.0).ln();
+    let n = trials as f64;
+    let binomial = BinomialTails::new(successes, trials);
+    let center = successes as f64 / n;
+
+    let lower = if successes == 0 {
+        0.0
+    } else if successes == trials {
+        // P(X >= n) = p^n.
+        (ln_tail / n).exp()
+    } else {
+        // P(X >= c) rises with p and is at least 1/2 at p = c/n.
+        let mut low = center;
+        while low > f64::MIN_POSITIVE && binomial.ln_upper(low) >= ln_tail {
+            low *= 0.5;
+        }
+        bisect_ln_p(low, center, ln_tail, true, |p| binomial.ln_upper(p)).0
+    };
+    let upper = if successes == trials {
+        1.0
+    } else if successes == 0 {
+        // P(X <= 0) = (1 - p)^n.
+        -(ln_tail / n).exp_m1()
+    } else {
+        // P(X <= c) falls with p and is at least 1/2 at p = c/n.
+        let mut high = (2.0 * center).min(1.0);
+        while high < 1.0 && binomial.ln_lower(high) >= ln_tail {
+            high = (2.0 * high).min(1.0);
+        }
+        bisect_ln_p(center, high, ln_tail, false, |p| binomial.ln_lower(p)).1
+    };
+    Some((clamp01(lower), clamp01(upper)))
+}
+
+/// Bisection on `ln p` for `f(p) = target`, where `f` rises (`rising`) or falls on
+/// `[low, high]` and the root lies between them. Returns the final bracket.
+fn bisect_ln_p<F>(mut low: f64, mut high: f64, target: f64, rising: bool, f: F) -> (f64, f64)
+where
+    F: Fn(f64) -> f64,
+{
+    for _ in 0..400 {
+        let mid = (0.5 * (low.ln() + high.ln())).exp();
+        if !(mid > low && mid < high) {
+            break;
+        }
+        if (f(mid) >= target) == rising {
+            high = mid;
+        } else {
+            low = mid;
+        }
+        if high - low <= high * 1.0e-15 {
+            break;
+        }
+    }
+    (low, high)
+}
+
+/// The tails of `X ~ Binomial(n, p)` at a fixed count `c`, with `0 < c < n`.
+struct BinomialTails {
+    c: u64,
+    n: u64,
+    ln_choose_c: f64,
+}
+
+impl BinomialTails {
+    fn new(c: u64, n: u64) -> Self {
+        Self {
+            c,
+            n,
+            ln_choose_c: ln_choose(n, c),
+        }
+    }
+
+    /// `ln C(n, i)` for `i` in `{c - 1, c, c + 1}`.
+    fn ln_choose(&self, i: u64) -> f64 {
+        let (n, c) = (self.n as f64, self.c as f64);
+        if i == self.c + 1 {
+            self.ln_choose_c + ((n - c) / (c + 1.0)).ln()
+        } else if i + 1 == self.c {
+            self.ln_choose_c - ((n - c + 1.0) / c).ln()
+        } else {
+            self.ln_choose_c
+        }
+    }
+
+    /// `ln P(X <= c)`.
+    fn ln_lower(&self, p: f64) -> f64 {
+        if (self.c as f64) <= (self.n as f64) * p {
+            self.ln_sum(self.c, p, false)
+        } else {
+            // The terms above c fall, so P(X <= c) = 1 - P(X >= c + 1).
+            (-self.ln_sum(self.c + 1, p, true).exp()).ln_1p()
+        }
+    }
+
+    /// `ln P(X >= c)`.
+    fn ln_upper(&self, p: f64) -> f64 {
+        if (self.c as f64) >= (self.n as f64) * p {
+            self.ln_sum(self.c, p, true)
+        } else {
+            // The terms below c fall, so P(X >= c) = 1 - P(X <= c - 1).
+            (-self.ln_sum(self.c - 1, p, false).exp()).ln_1p()
+        }
+    }
+
+    /// `ln` of the sum of the terms from `i` up to `n` (`up`) or down to 0, for terms that fall
+    /// away from `i`.
+    fn ln_sum(&self, i: u64, p: f64, up: bool) -> f64 {
+        let n = self.n as f64;
+        let q = 1.0 - p;
+        let mut sum = 1.0f64;
+        let mut term = 1.0f64;
+        let mut j = i;
+        loop {
+            if up {
+                if j >= self.n {
+                    break;
+                }
+                term *= (n - j as f64) * p / ((j + 1) as f64 * q);
+                j += 1;
+            } else {
+                if j == 0 {
+                    break;
+                }
+                term *= j as f64 * q / ((n - j as f64 + 1.0) * p);
+                j -= 1;
+            }
+            sum += term;
+            if term <= sum * 1.0e-18 {
+                break;
+            }
+        }
+        let i_f = i as f64;
+        self.ln_choose(i) + i_f * p.ln() + (n - i_f) * (-p).ln_1p() + sum.ln()
+    }
+}
+
+/// `ln C(n, i)`. Below 2^20 terms the falling factorial is summed term by term, which keeps
+/// the full precision when `i` is small next to `n`.
+fn ln_choose(n: u64, i: u64) -> f64 {
+    let i = i.min(n - i);
+    if i <= 1 << 20 {
+        let nf = n as f64;
+        (0..i)
+            .map(|j| ((nf - j as f64) / (j + 1) as f64).ln())
+            .sum()
+    } else {
+        ln_gamma(n as f64 + 1.0) - ln_gamma(i as f64 + 1.0) - ln_gamma((n - i) as f64 + 1.0)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -528,5 +700,59 @@ mod tests {
         let (lower, upper) = confidence_interval(&samples, 0.95);
 
         assert!(lower < true_mean && true_mean < upper);
+    }
+    #[test]
+    fn clopper_pearson_interval_matches_scipy() {
+        // scipy.stats.beta.ppf at confidence 0.95: edge cases and counts of the size of the
+        // HCL inference runs.
+        let cases: [(u64, u64, f64, f64); 10] = [
+            (0, 10, 0.0, 0.308_497_107_818_760_8),
+            (3, 10, 0.066_739_511_177_734_45, 0.652_452_850_059_997_3),
+            (10, 10, 0.691_502_892_181_239_2, 1.0),
+            (5, 1000, 0.001_625_419_517_562_76, 0.011_629_470_559_812_14),
+            (
+                17,
+                4_500_000,
+                2.200_696_261_843_507_4e-6,
+                6.048_581_313_659_953e-6,
+            ),
+            (
+                2604,
+                61_234_567,
+                4.090_723_315_796_972_4e-5,
+                4.419_034_268_007_88e-5,
+            ),
+            (
+                38_412,
+                100_000_000,
+                3.802_888_776_502_939e-4,
+                3.879_800_931_100_963_6e-4,
+            ),
+            (
+                1,
+                10_000_000_000,
+                2.531_780_798_425_783e-12,
+                5.571_643_389_665_319e-10,
+            ),
+            (0, 10_000_000_000, 0.0, 3.688_879_453_433_544e-10),
+            (
+                120_000,
+                130_000,
+                0.921_615_102_586_487_5,
+                0.924_519_838_804_716_2,
+            ),
+        ];
+        let close = |x: f64, y: f64| (x - y).abs() <= 1.0e-8 * y.abs();
+        for (c, n, lo, hi) in cases {
+            let (l, u) = clopper_pearson_interval(c, n, 0.95).unwrap();
+            assert!(
+                (lo == 0.0 && l == 0.0) || close(l, lo),
+                "lower c={c} n={n}: {l} vs {lo}"
+            );
+            assert!(close(u, hi), "upper c={c} n={n}: {u} vs {hi}");
+        }
+        assert_eq!(clopper_pearson_interval(1, 0, 0.95), None);
+        assert_eq!(clopper_pearson_interval(5, 4, 0.95), None);
+        assert_eq!(clopper_pearson_interval(1, 4, 1.0), None);
     }
 }

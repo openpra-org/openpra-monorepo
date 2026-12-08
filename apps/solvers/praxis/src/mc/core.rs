@@ -52,6 +52,8 @@ pub struct MonteCarloRunConfig {
     pub sampler: Option<SamplerReport>,
     /// The stopping rule at a fixed count of occurrences, when the run used it.
     pub count_rule: Option<CountRuleReport>,
+    /// The cross-entropy importance sampling of the run, when the run used it.
+    pub importance_sampling: Option<crate::mc::ceis::CeisOutcome>,
 }
 
 /// The input sampler of a run and the bound `(1 + 2^-omega/p_min)^n - 1` on the relative

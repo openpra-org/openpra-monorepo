@@ -13,7 +13,8 @@ pub use cause_trace::CauseShift;
 pub(crate) use cause_trace::CauseTracer;
 mod circuit;
 pub use circuit::{
-    build_hcl_circuit, HclCircuit, HclCircuitStats, HclCircuitTarget, HCL_CIRCUIT_EVIDENCE,
+    build_hcl_circuit, build_hcl_inference_circuit, HclCircuit, HclCircuitStats, HclCircuitTarget,
+    HclInferenceCircuit, HclStateIndicator, HCL_CIRCUIT_EVIDENCE, HCL_CIRCUIT_INFERENCE_ROOT,
     HCL_CIRCUIT_JOINT,
 };
 mod context;
@@ -23,6 +24,12 @@ pub(crate) mod importance;
 pub use importance::{
     EventConditional, EventImportance, MeasureSummary, SampledConditional, SampledEventImportance,
     SampledTarget, TargetConditionals,
+};
+mod inference;
+pub use inference::{
+    run_hcl_inference, run_hcl_inference_ceis, HclCountReport, HclImportanceReport,
+    HclImportanceStage, HclInferenceBasis, HclInferenceCircuitSize, HclInferenceResult,
+    HclInferenceSettings, HclInferenceValue, HclStateInference, HclWeightedReport,
 };
 mod input;
 mod model;

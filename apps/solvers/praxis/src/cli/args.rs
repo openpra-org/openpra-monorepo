@@ -1,5 +1,7 @@
 use clap::Parser;
 use praxis::algorithms::build::VariableOrder;
+use praxis::mc::ceis::CeisSettings;
+use praxis::mc::cpu_engine::InputSampler;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -194,10 +196,57 @@ pub struct Args {
     pub stratify_events: u32,
 
     #[arg(
+        long = "is-target-width",
+        value_name = "ALPHA",
+        default_value = "0.05",
+        help = "--vrt ce-is: the relative width (U - L)/p of the normal interval at --is-confidence at which Stages 2 and 3 stop"
+    )]
+    pub is_target_width: f64,
+
+    #[arg(
+        long = "is-confidence",
+        value_name = "LEVEL",
+        default_value = "0.99",
+        help = "--vrt ce-is: the confidence of the normal interval of the estimate"
+    )]
+    pub is_confidence: f64,
+
+    #[arg(
+        long = "is-stage-samples",
+        value_name = "N0,N1,N2,N3",
+        value_delimiter = ',',
+        help = "--vrt ce-is: the samples of the pilot (0 skips it) and of the exploration, and the caps of Stages 2 and 3 (0 skips Stage 3); each is rounded up to whole blocks of 2^17 samples [default: 2000000,15000000,60000000,90000000]"
+    )]
+    pub is_stage_samples: Option<Vec<u64>>,
+
+    #[arg(
+        long = "is-min-samples",
+        value_name = "N",
+        help = "--vrt ce-is: the samples that Stage 2 or 3 must draw before it can stop, so that it can visit a rare part of the top event before the standard error is trusted; rounded up to whole blocks of 2^17 samples [default: 0]"
+    )]
+    pub is_min_samples: Option<u64>,
+
+    #[arg(
+        long = "is-screen",
+        value_name = "Z|off",
+        allow_negative_numbers = true,
+        value_parser = parse_is_screen,
+        help = "--vrt ce-is: keep active only the inputs whose rarer value occurs among the pilot hits at least Z binomial standard deviations more often than the pilot proposal gives it, with any number of hits; only active inputs can be chosen, and the other inputs keep their probabilities in every stage and do not count in the base tilt; off restores the pilot rule of the CE-AIS study, which takes the 50 inputs with the most hits [default: 4]"
+    )]
+    pub is_screen: Option<IsScreen>,
+
+    #[arg(
+        long = "is-report",
+        value_name = "PATH",
+        help = "--vrt ce-is: write the run as JSON to PATH, with the settings, every stage, and the state of each stage after each block"
+    )]
+    pub is_report: Option<PathBuf>,
+
+    #[arg(
         long = "sampler",
         value_enum,
         default_value_t = Sampler::Auto,
-        help = "Rule that turns random bits into Monte Carlo inputs: threshold32 compares a 32-bit word with floor(p 2^32), the GPU rule; sliced64 compares a 64-bit uniform integer with ceil(p 2^64) digit by digit over the 64 lanes of a word; auto takes sliced64 on the CPU and threshold32 on a GPU. Variance-reduction runs use threshold32"
+        help = "Rule that turns random bits into Monte Carlo inputs: threshold32 compares a 32-bit word with floor(p 2^32), the GPU rule; sliced64 compares a 64-bit uniform integer with ceil(p 2^64) digit by digit over the 64 lanes of a word; auto takes sliced64 on the CPU and threshold32 on a GPU. The importance and stratified runs use threshold32. sparse, for --vrt ce-is only, gives the same probabilities as sliced64 and draws only the lanes of the rarer value of each input whose rarer value is below 1/16, as Poisson points over spans of up to 16 words; --vrt ce-is takes sparse with auto, and sliced64 on request"
     )]
     pub sampler: Sampler,
 
@@ -261,7 +310,7 @@ pub struct Args {
         value_enum,
         value_name = "TARGET",
         requires = "hcl_request",
-        help = "Write the HCL request and the fault tree as one circuit over independent basic events, then run the chosen algorithm on it: top (the top event, without the base evidence), joint (the top event AND the base evidence) or evidence (the base evidence alone); P(top | evidence) = joint / evidence"
+        help = "Write the HCL request and the fault tree as one circuit over independent basic events, then run the chosen algorithm on it: top (the top event, without the base evidence), joint (the top event AND the base evidence) or evidence (the base evidence alone); P(top | evidence) = joint / evidence. inference keeps the top event, the base evidence and every state of every network node in one circuit, and one Monte Carlo run with the count rule (--rel-error, --fail-prob, --stop-count; --num-trials caps the run) gives P(top | V = s) and P(V = s | top) for every state, as JSON; with --vrt ce-is, one CE-IS run gives the top event and the joints of the states, and the count rule gives the states"
     )]
     pub hcl_circuit: Option<HclCircuit>,
 
@@ -303,6 +352,8 @@ pub enum HclCircuit {
     Top,
     Joint,
     Evidence,
+    /// The top event, the base evidence and every state indicator, for one-run inference.
+    Inference,
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,6 +361,9 @@ pub enum Vrt {
     None,
     Importance,
     Stratified,
+    /// Cross-entropy importance sampling in stages, on the CPU with the sparse sampler by
+    /// default, or with sliced64.
+    CeIs,
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,12 +371,86 @@ pub enum Sampler {
     Auto,
     Threshold32,
     Sliced64,
+    /// The rarer value of an input below 1/16 by Poisson points over spans of words; for
+    /// --vrt ce-is only, where it is the default.
+    Sparse,
+}
+
+/// The value of `--is-screen`: the z-score of the screen of the CE-IS pilot, or `off`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IsScreen {
+    Off,
+    Z(f64),
+}
+
+impl IsScreen {
+    /// The screen of the CE-IS settings, `None` when it is off.
+    pub fn z(self) -> Option<f64> {
+        match self {
+            Self::Off => None,
+            Self::Z(z) => Some(z),
+        }
+    }
+}
+
+fn parse_is_screen(value: &str) -> Result<IsScreen, String> {
+    if value.eq_ignore_ascii_case("off") {
+        return Ok(IsScreen::Off);
+    }
+    match value.parse::<f64>() {
+        Ok(z) if z.is_finite() => Ok(IsScreen::Z(z)),
+        _ => Err(format!("expected a finite number or off, got {value}")),
+    }
 }
 
 impl Args {
     /// Whether the run stops at a fixed count of occurrences.
     pub fn uses_count_rule(&self) -> bool {
         self.stop_count.is_some() || self.rel_error.is_some() || self.fail_prob.is_some()
+    }
+
+    /// The settings of `--vrt ce-is`: the sampler (`sparse` with `auto`, or `sliced64`), the
+    /// target width and the confidence, and `--is-stage-samples`, `--is-min-samples` and
+    /// `--is-screen` over the defaults.
+    pub fn ceis_settings(&self) -> Result<CeisSettings, String> {
+        // The sparse sampler is the default of CE-IS; --sampler sliced64 draws every input
+        // in every word.
+        let sampler = match self.sampler {
+            Sampler::Auto | Sampler::Sparse => InputSampler::Sparse,
+            Sampler::Sliced64 => InputSampler::Sliced64,
+            Sampler::Threshold32 => {
+                return Err(
+                    "--vrt ce-is draws its inputs with the sparse or the sliced64 sampler; omit --sampler or give sparse or sliced64"
+                        .to_string(),
+                );
+            }
+        };
+        let mut settings = CeisSettings {
+            target_width: self.is_target_width,
+            confidence: self.is_confidence,
+            sampler,
+            ..CeisSettings::default()
+        };
+        if let Some(samples) = &self.is_stage_samples {
+            let &[n0, n1, n2, n3] = samples.as_slice() else {
+                return Err(format!(
+                    "--is-stage-samples takes four counts N0,N1,N2,N3, got {}",
+                    samples.len()
+                ));
+            };
+            settings.pilot_samples = n0;
+            settings.explore_samples = n1;
+            settings.main_samples = n2;
+            settings.refit_samples = n3;
+            settings.refit_stage = n3 > 0;
+        }
+        if let Some(n) = self.is_min_samples {
+            settings.min_stop_samples = n;
+        }
+        if let Some(screen) = self.is_screen {
+            settings.screen_z = screen.z();
+        }
+        Ok(settings)
     }
 }
 

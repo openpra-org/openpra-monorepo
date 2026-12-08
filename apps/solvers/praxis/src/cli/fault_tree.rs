@@ -16,6 +16,7 @@ use praxis::algorithms::mocus::{CutSet, Mocus};
 use praxis::algorithms::noncoherent_mocus::NonCoherentMocus;
 use praxis::algorithms::pdag::{NodeIndex, Pdag};
 use praxis::algorithms::zbdd_engine::ZbddEngine;
+use praxis::mc::ceis::CeisOutcome;
 use praxis::mc::core::{ConvergenceSettings, CountRuleReport, SamplerReport, VrtMode, VrtSettings};
 use praxis::mc::count_rule::CountRule;
 use praxis::mc::cpu_engine::InputSampler;
@@ -970,6 +971,29 @@ pub fn run_post_event_tree(
                 is_q_min: cli.is_q_min,
                 stratify_events: cli.stratify_events as usize,
             },
+            CliVrt::CeIs => VrtSettings::none(),
+        };
+
+        let ceis = if cli.vrt == CliVrt::CeIs {
+            if backend != Backend::Cpu {
+                return Err(anyhow::anyhow!("--vrt ce-is runs on the CPU backend only").into());
+            }
+            Some(
+                cli.ceis_settings()
+                    .map_err(|error| anyhow::anyhow!(error))?,
+            )
+        } else {
+            if cli.is_stage_samples.is_some()
+                || cli.is_min_samples.is_some()
+                || cli.is_screen.is_some()
+                || cli.is_report.is_some()
+            {
+                return Err(anyhow::anyhow!(
+                    "--is-stage-samples, --is-min-samples, --is-screen and --is-report apply to --vrt ce-is only"
+                )
+                .into());
+            }
+            None
         };
 
         let sampler = match (cli.sampler, backend) {
@@ -978,6 +1002,12 @@ pub fn run_post_event_tree(
                     "--sampler sliced64 runs on the CPU backend only; the GPU kernels use threshold32"
                 )
                 .into());
+            }
+            _ if ceis.is_some() => ceis
+                .as_ref()
+                .map_or(InputSampler::Sliced64, |settings| settings.sampler),
+            (CliSampler::Sparse, _) => {
+                return Err(anyhow::anyhow!("--sampler sparse applies to --vrt ce-is only").into());
             }
             _ if vrt.mode != VrtMode::None => InputSampler::Threshold32,
             (CliSampler::Threshold32, _) => InputSampler::Threshold32,
@@ -994,7 +1024,7 @@ pub fn run_post_event_tree(
                 )
                 .into());
             }
-            if vrt.mode != VrtMode::None {
+            if vrt.mode != VrtMode::None || ceis.is_some() {
                 return Err(anyhow::anyhow!("The count rule cannot be combined with --vrt").into());
             }
             if cli.early_stop {
@@ -1045,6 +1075,7 @@ pub fn run_post_event_tree(
         };
 
         let mut count_report: Option<CountRuleReport> = None;
+        let mut ceis_report: Option<CeisOutcome> = None;
 
         let (backend_used, mc_result) = match backend {
             Backend::Cpu => {
@@ -1067,6 +1098,14 @@ pub fn run_post_event_tree(
                         samples: outcome.samples,
                     });
                     count_outcome_result(&outcome)
+                } else if let Some(settings) = &ceis {
+                    let outcome = mc_analysis.run_cpu_ceis(settings, cli.watch)?;
+                    if let Some(path) = &cli.is_report {
+                        write_ceis_report(path, &outcome)?;
+                    }
+                    let result = ceis_outcome_result(&outcome);
+                    ceis_report = Some(outcome);
+                    result
                 } else if vrt.mode == VrtMode::None {
                     mc_analysis.run_cpu_with_watch_and_convergence(cli.watch, convergence)?
                 } else {
@@ -1194,12 +1233,30 @@ pub fn run_post_event_tree(
 
         computed_monte_carlo = Some(mc_result.clone());
 
-        let run_params_for_report = if let Some(params) = explicit_params {
+        let run_params_for_report = if ceis.is_some() {
+            None
+        } else if let Some(params) = explicit_params {
             Some(params)
         } else {
             choose_run_params_for_num_trials(cli.num_trials as usize, cli.seed)
                 .ok()
                 .map(|layout| layout.params)
+        };
+        // CE-IS sets its own samples: the sum of the stage caps, before the rounding to blocks.
+        let num_trials_requested = match &ceis {
+            Some(settings) => {
+                let refit = if settings.refit_stage {
+                    settings.refit_samples
+                } else {
+                    0
+                };
+                let caps = settings.pilot_samples
+                    + settings.explore_samples
+                    + settings.main_samples
+                    + refit;
+                usize::try_from(caps).unwrap_or(usize::MAX)
+            }
+            None => effective_trials,
         };
 
         computed_monte_carlo_config = Some(praxis::mc::core::MonteCarloRunConfig {
@@ -1208,7 +1265,7 @@ pub fn run_post_event_tree(
             backend_requested,
             backend_used,
             seed: cli.seed,
-            num_trials_requested: effective_trials,
+            num_trials_requested,
             run_params: run_params_for_report,
             early_stop: cli.early_stop.then_some(true),
             delta: cli.early_stop.then_some(cli.delta),
@@ -1217,6 +1274,7 @@ pub fn run_post_event_tree(
             policy: cli.early_stop.then_some("wald-linear+log10".to_string()),
             sampler: Some(sampler_report.clone()),
             count_rule: count_report.clone(),
+            importance_sampling: ceis_report,
         });
 
         if verbose {
@@ -1552,6 +1610,42 @@ pub fn run_post_event_tree(
         computed_monte_carlo,
         computed_monte_carlo_config,
     })
+}
+
+/// The Monte Carlo result of a CE-IS run: the estimate of the final stage with its normal
+/// interval at the CE-IS confidence, the samples and the hits of the final stage, and the
+/// standard deviation of one weight in that stage. A final stage without hits has the interval
+/// `[0, inf)`. The `importance-sampling` element of the report counts the samples of every stage.
+fn ceis_outcome_result(outcome: &CeisOutcome) -> praxis::mc::core::MonteCarloResult {
+    let (samples, hits) = outcome
+        .stages
+        .last()
+        .map_or((0, 0), |s| (s.samples, s.hits));
+    let std_dev = if hits == 0 {
+        0.0
+    } else {
+        outcome.rel_se * outcome.estimate * (samples as f64).sqrt()
+    };
+    let (lower, upper) = outcome.interval.unwrap_or((0.0, f64::INFINITY));
+    praxis::mc::core::MonteCarloResult {
+        probability_estimate: outcome.estimate,
+        num_trials: usize::try_from(samples).unwrap_or(usize::MAX),
+        std_dev,
+        confidence_interval_lower: lower,
+        confidence_interval_upper: upper,
+        successes: usize::try_from(hits).unwrap_or(usize::MAX),
+        peak_rss_mib: outcome.peak_rss_mib,
+        peak_vram_mib: None,
+    }
+}
+
+/// Writes a CE-IS run as JSON.
+fn write_ceis_report(path: &std::path::Path, outcome: &CeisOutcome) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+    serde_json::to_writer_pretty(&mut out, outcome)?;
+    out.write_all(b"\n")?;
+    out.flush()
 }
 
 /// The Monte Carlo result of a count-rule run: the estimate `ell*/(tau_k + 1)` with the interval

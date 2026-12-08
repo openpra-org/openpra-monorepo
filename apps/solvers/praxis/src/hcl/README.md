@@ -374,7 +374,11 @@ With `--hcl-circuit <top|joint|evidence>`, the command writes the request and
 the fault tree as one circuit over independent basic events and runs the
 selected `--algorithm` on that circuit, Monte Carlo by default;
 `--export-hcl-circuit <PATH>` writes the circuit as OpenPSA MEF XML and exits.
-See [circuit mode](REQUEST_SCHEMA.md#circuit-mode).
+See [circuit mode](REQUEST_SCHEMA.md#circuit-mode). With `--hcl-circuit
+inference`, one Monte Carlo run with the count rule gives `P(top | V = s)` and
+`P(V = s | top)` for every state of every network node, as JSON; for a rare
+top event, `--vrt ce-is` gives the top event and the joints of the states from
+one CE-IS run. See [one-run inference](REQUEST_SCHEMA.md#one-run-inference).
 
 See [the request schema and runnable example](REQUEST_SCHEMA.md) for the
 versioned request, FT input, canonical BN layout, evidence and result fields.

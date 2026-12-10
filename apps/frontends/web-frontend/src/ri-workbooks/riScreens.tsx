@@ -1,7 +1,6 @@
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
-import { HandoffImports } from "../workbooks/workbookHandoff";
-import { HANDOFF_ELEMENT_NAMES } from "interfaces-mef-types/technical-element-handoff";
+import { importedSections } from "interfaces-mef-types/technical-element-handoff";
 import { Fragment, JSX, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   PUBLISHED_REPORTING_FLOORS,
@@ -23,12 +22,10 @@ import {
   type RiskIntegration,
   type RiAbsoluteCriteria,
   type RiResolvedAbsoluteCriteria,
-  type RiApplicationContext,
   type RiCumulativeTarget,
   type RiFcAnchor,
   type RiLinkedWorkbooks,
   type RiRelativeCriteria,
-  type RiScopeAspect,
   type RiStatistic,
 } from "interfaces-mef-types/ri/risk-integration";
 import { type RcMetricQuantity, type RcMetricReceptor, type RcMetricWindow, type RcMetricWindowStart } from "interfaces-mef-types/rc/metrics";
@@ -38,7 +35,6 @@ import {
   rcMetricDurationText,
   rcMetricQuantityLabels,
   rcMetricReceptorLabels,
-  rcMetricReceptorText,
   rcMetricUnit,
   rcMetricWindowStartLabels,
   rcMetricWindowUnit,
@@ -60,34 +56,30 @@ import {
   labelOf,
 } from "./riFields";
 import { TechnicalElementTypes } from "interfaces-mef-types/technical-element";
-import { Badge, RiProvenanceChip, RiTabs, sciText, shareText } from "./riShared";
+import { RiProvenanceChip, RiTabs, sciText, shareText } from "./riShared";
 import { useRiWorkbook } from "./riWorkbookContext";
 import {
   APPLICATION_TYPES,
-  CAPABILITY_CATEGORIES,
   CLIFF_EDGE_STATUSES,
   CUMULATIVE_TARGET_SPECS,
   FC_ANCHOR_SPECS,
-  FLOOR_SPECS,
-  LICENSING_ACTIONS,
   MEASURE_QUANTITY_LABELS,
   ELEMENT_CODE_BY_TYPE,
   REGISTER_SIDE,
   MEASURE_ROLE_SPECS,
   MEASURE_WINDOW_START_LABELS,
   NEI_SET_LABEL,
-  PLANT_STAGES,
+  CRITERIA_SET_SHORT,
   RELATIVE_CRITERIA_SPECS,
   RELATIVE_SET_LABEL,
   RI_CRITERIA_SPECS,
   RI_CRITERIA_SUBTABS,
   RI_LINK_CODES,
+  RI_LINK_ROUTES,
   RI_SCOPE_ASPECTS,
   RI_STATISTICS,
   RI_STATISTIC_SHORT,
-  SITE_BASES,
   exampleLinkLabel,
-  type PlantStageId,
   type AppTypeId,
   type RiCriteriaSubTab,
   type RiCriterionSpec,
@@ -170,19 +162,11 @@ import {
   type RiFindingSeverity,
   type RiInputFinding,
   applicationContextOf,
-  consequenceFloorMrem,
-  consequenceFloorOf,
-  floorChanged,
-  floorsIssues,
   measureFromPreset,
   measureIssues,
   measureNeeds,
-  measureNeedsShort,
-  measureNeedsText,
   measureRcCheck,
   measureRoleIssues,
-  withFloorJustification,
-  withFloorValue,
   withFrequencyFloor,
   withFrequencyJustification,
   criteriaIssues,
@@ -197,6 +181,10 @@ import {
   withRelativeCriteria,
   withRelativeField,
   scopeRowsView,
+  scopeLinked,
+  scopeSummaryOf,
+  applicationCriteriaReview,
+  reportingFloorIssue,
   withModuleAdded,
   withScopeReason,
   withScopeState,
@@ -206,7 +194,7 @@ import {
 import { loadRiLinkReplacement, riRowsReplacedByLink, riScreenedItemLink, riUncertaintyLink, withScreenedItemLinked, withUncertaintyLinked } from "./riLinkedData";
 
 interface RiDrawerContext {
-  kind: "measure" | "inputFamily" | "inputSequence" | "inputConsequence" | "inputContributor" | "inputImportance" | "inputGap" | "cliffEdge" | "aggregationNote" | "sscAssignment" | "uncertaintySource" | "screenedItem" | "uncertaintyAnalysis" | "sensitivityStudy";
+  kind: "criteria" | "scope" | "measure" | "inputFamily" | "inputSequence" | "inputConsequence" | "inputContributor" | "inputImportance" | "inputGap" | "cliffEdge" | "aggregationNote" | "sscAssignment" | "uncertaintySource" | "screenedItem" | "uncertaintyAnalysis" | "sensitivityStudy";
   id: string;
 }
 
@@ -223,14 +211,6 @@ function expTick(p: number): string {
 }
 
 // ─── 01 — Application (HLR-RI-A) ───────────────────────────────────────────
-type ApplicationTab = "decision" | "criteria" | "measures";
-
-const APPLICATION_TABS: { id: ApplicationTab; label: string }[] = [
-  { id: "decision", label: "Decision and scope" },
-  { id: "criteria", label: "Criteria set" },
-  { id: "measures", label: "Measures and floors" },
-];
-
 function withLinkedWorkbook(ri: RiskIntegration, code: RiLinkCode, id: string): RiskIntegration {
   const context = applicationContextOf(ri);
   const next: RiLinkedWorkbooks = {};
@@ -241,23 +221,13 @@ function withLinkedWorkbook(ri: RiskIntegration, code: RiLinkCode, id: string): 
   return { ...ri, applicationContext: { ...context, linkedWorkbooks: next } };
 }
 
-function RiInterfaces(): JSX.Element {
+function RiSourcesCard(): JSX.Element {
   const { ri, editable, mutateRi, upstream } = useRiWorkbook();
-  const [selected, setSelected] = useState<RiLinkCode | null>("POS");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<RiLinkCode | null>(null);
   const [pending, setPending] = useState<{ code: RiLinkCode; workbookId: string } | null>(null);
   const latestMutate = useRef(mutateRi);
-  const selectId = useId();
   const links = applicationContextOf(ri).linkedWorkbooks;
-  const tile = RI_LINK_CODES.find((code) => code === selected);
-  const options = tile === undefined ? [] : upstream.options[tile];
-  const linkedId = tile === undefined ? undefined : links[tile];
-  const linked = options.find((w) => w.id === linkedId);
-  const exampleLabel = linkedId === undefined ? undefined : exampleLinkLabel(linkedId);
-  const nothingToLink = options.length === 0 && linkedId === undefined;
-  const replaced = tile === undefined ? undefined : riRowsReplacedByLink(ri, tile);
-  const unavailable = tile !== undefined && (failed === tile || (upstream.unavailable ?? []).includes(tile));
 
   useEffect(() => {
     latestMutate.current = mutateRi;
@@ -279,7 +249,7 @@ function RiInterfaces(): JSX.Element {
 
   function onLink(code: RiLinkCode, id: string): void {
     if (!editable) return;
-    if (id.length > 0 && replaced !== undefined) {
+    if (id.length > 0 && riRowsReplacedByLink(ri, code) !== undefined) {
       setPending({ code, workbookId: id });
       return;
     }
@@ -294,70 +264,156 @@ function RiInterfaces(): JSX.Element {
   }
 
   return (
-    <>
-      <div className="poshandoff__grid ri-handoff__interface-tiles">
-        {RI_LINK_CODES.map((code) => (
-          <button
-            key={code}
-            type="button"
-            aria-pressed={selected === code}
-            className={`poshandoff__tile${selected === code ? " poshandoff__tile--active" : ""}`}
-            onClick={() => { setSelected(selected === code ? null : code); setPending(null); setFailed(null); }}
-          >
-            <span className="poshandoff__tile-code">{code}</span>
-            <span className="poshandoff__tile-name">{HANDOFF_ELEMENT_NAMES[code]}</span>
-          </button>
-        ))}
-      </div>
-      {tile !== undefined && (
-        <div className="ri-handoff__lane">
-          <div className="ri-link">
-            <label className="posfield__label" htmlFor={selectId}>Source workbook</label>
-            <select
-              id={selectId}
-              className="posfield__select"
-              value={linkedId ?? ""}
-              disabled={!editable || nothingToLink || busy}
-              onChange={(e) => onLink(tile, e.target.value)}
-            >
-              <option value="">{nothingToLink ? `No ${tile} workbooks in this project` : "Not linked"}</option>
-              {exampleLabel !== undefined && linkedId !== undefined && <option value={linkedId}>{exampleLabel}</option>}
-              {options.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-              {linkedId !== undefined && linked === undefined && exampleLabel === undefined && <option value={linkedId}>{`${tile} workbook not in this project`}</option>}
-            </select>
-          </div>
-          {pending !== null && pending.code === tile && replaced !== undefined && (
-            <div className="ri-link-confirm" role="group" aria-label="Confirm the link">
-              <span>Linking replaces the {replaced} entered in Step 02.</span>
-              <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" disabled={busy} onClick={confirmPending}>Link {options.find((w) => w.id === pending.workbookId)?.name ?? tile}</button>
-              <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => setPending(null)}>Cancel</button>
-            </div>
-          )}
-          <HandoffImports consumer="RI" producer={tile} />
-          {unavailable && <p className="ri-link-error" role="alert">Linked workbook unavailable</p>}
-        </div>
-      )}
-    </>
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Sources" level={3} /></div>
+      <table className="postable ri-rowtable ri-sources" aria-label="Sources">
+        <thead>
+          <tr><th>Element</th><th>Workbook</th><th>RI reads</th><th><span className="riscope__sr-only">Open</span></th></tr>
+        </thead>
+        <tbody>
+          {RI_LINK_CODES.map((code) => {
+            const options = upstream.options[code];
+            const linkedId = links[code];
+            const linked = options.find((w) => w.id === linkedId);
+            const exampleLabel = linkedId === undefined ? undefined : exampleLinkLabel(linkedId);
+            const nothingToLink = options.length === 0 && linkedId === undefined;
+            const replaced = riRowsReplacedByLink(ri, code);
+            const unavailable = failed === code || (upstream.unavailable ?? []).includes(code);
+            const waiting = pending !== null && pending.code === code && replaced !== undefined ? pending : null;
+            return (
+              <Fragment key={code}>
+                <tr>
+                  <td className="ri-sources__code">{code}</td>
+                  <td>
+                    <select
+                      className="posfield__select"
+                      aria-label={`${code} workbook`}
+                      value={linkedId ?? ""}
+                      disabled={!editable || nothingToLink || busy}
+                      onChange={(e) => onLink(code, e.target.value)}
+                    >
+                      <option value="">{nothingToLink ? `No ${code} workbooks in this project` : "Not linked"}</option>
+                      {exampleLabel !== undefined && linkedId !== undefined && <option value={linkedId}>{exampleLabel}</option>}
+                      {options.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                      {linkedId !== undefined && linked === undefined && exampleLabel === undefined && <option value={linkedId}>{`${code} workbook not in this project`}</option>}
+                    </select>
+                    {unavailable && <span className="ricriteria__error" role="alert">Linked workbook unavailable</span>}
+                  </td>
+                  <td className="ri-sources__reads">
+                    {importedSections("RI", code).map((section) => <span key={section.key} className="wbhandoff__chip posmono">{section.name}</span>)}
+                  </td>
+                  <td className="ri-sources__open">
+                    {linked !== undefined && <a className="posnav__btn posnav__btn--sm" href={`${RI_LINK_ROUTES[code]}/${linked.id}`} target="_blank" rel="noopener noreferrer">Open</a>}
+                  </td>
+                </tr>
+                {waiting !== null && (
+                  <tr className="ri-sources__confirm">
+                    <td colSpan={4}>
+                      <div className="ri-link-confirm" role="group" aria-label="Confirm the link">
+                        <span>Linking replaces the {replaced} entered in Step 02.</span>
+                        <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" disabled={busy} onClick={confirmPending}>Link {options.find((w) => w.id === waiting.workbookId)?.name ?? code}</button>
+                        <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => setPending(null)}>Cancel</button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-function RiScopeTable(): JSX.Element {
+function DecisionCard({ appType, setAppType, openDrawer }: {
+  appType: AppTypeId;
+  setAppType: (a: AppTypeId) => void;
+  openDrawer: (ctx: RiDrawerContext) => void;
+}): JSX.Element {
+  const { ri, editable, mutateRi } = useRiWorkbook();
+  const review = applicationCriteriaReview(ri, appType);
+  const toFix = review.unjustified + review.invalid;
+  const status = review.changed === 0 ? "published values" : `${review.changed} ${review.changed === 1 ? "value" : "values"} changed`;
+
+  function onDecisionChange(next: AppTypeId): void {
+    if (!editable) return;
+    setAppType(next);
+    mutateRi((draft) => {
+      const context = applicationContextOf(draft);
+      return { ...draft, applicationContext: { ...context, applicationType: next === "baseline_risk" ? "BASELINE_RISK" : "FIXED_RISK_TARGET" } };
+    });
+  }
+
+  return (
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Decision" level={3} /></div>
+      <div className="ri-handoff__choices">
+        {APPLICATION_TYPES.map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            className={`ri-choice${a.id === appType ? " ri-choice--active" : ""}`}
+            aria-pressed={a.id === appType}
+            disabled={!editable}
+            onClick={() => onDecisionChange(a.id)}
+          >
+            {a.name}
+          </button>
+        ))}
+      </div>
+      <div className="ri-criteria-line">
+        <span className="posfield__label">Criteria</span>
+        <span>{CRITERIA_SET_SHORT[appType]}, {status}</span>
+        {toFix > 0 && <span className="ri-tone--warn">{toFix} to fix</span>}
+        <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => openDrawer({ kind: "criteria", id: appType })}>Edit criteria</button>
+      </div>
+    </div>
+  );
+}
+
+function RiScopeCard({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
+  const { ri, upstream } = useRiWorkbook();
+  return (
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Scope" level={3} /></div>
+      <table className="postable ri-rowtable ri-scope-summary" aria-label="Scope">
+        <thead><tr><th>Item</th><th>Included</th><th>Not included</th></tr></thead>
+        <tbody>
+          {RI_SCOPE_ASPECTS.map((a) => {
+            const summary = scopeSummaryOf(scopeRowsView(ri, upstream, a.aspect));
+            return (
+              <tr key={a.aspect}>
+                <td><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "scope", id: a.aspect })}>{a.label}</button></td>
+                <td className="ri-rowtable__wrap">{summary.included}</td>
+                <td>{summary.notIncluded}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ScopeDrawer({ aspect, onClose }: { aspect: string; onClose: () => void }): JSX.Element | null {
   const { ri, editable, mutateRi, upstream } = useRiWorkbook();
-  const [aspect, setAspect] = useState<RiScopeAspect>("HAZARD_GROUP");
   const [moduleName, setModuleName] = useState("");
-  const tabId = useId();
-  const rows = scopeRowsView(ri, upstream, aspect);
-  const isModule = aspect === "MODULE";
-  const aspectLabel = RI_SCOPE_ASPECTS.find((a) => a.aspect === aspect)?.label ?? "";
+  const spec = RI_SCOPE_ASPECTS.find((a) => a.aspect === aspect);
+  if (spec === undefined) return null;
+  const scopeAspect = spec.aspect;
+  const rows = scopeRowsView(ri, upstream, scopeAspect);
+  const isModule = scopeAspect === "MODULE";
+  const linked = scopeLinked(upstream, scopeAspect);
   const multiReactor = upstream.esq?.modelIntegration?.multiReactorSequencesIncluded;
 
   function onState(row: ScopeRowView, next: ScopeState): void {
     if (!editable) return;
-    mutateRi((draft) => withScopeState(draft, aspect, row, next));
+    mutateRi((draft) => withScopeState(draft, scopeAspect, row, next));
   }
   function onReason(row: ScopeRowView, reason: string): void {
     if (!editable) return;
-    mutateRi((draft) => withScopeReason(draft, aspect, row, reason));
+    mutateRi((draft) => withScopeReason(draft, scopeAspect, row, reason));
   }
   function onAddModule(): void {
     if (!editable || moduleName.trim().length === 0) return;
@@ -366,39 +422,29 @@ function RiScopeTable(): JSX.Element {
   }
 
   return (
-    <div className="riscope">
-      <h4 className="riscope__title">Integration scope</h4>
-      <RiTabs
-        label="Integration scope aspects"
-        tabs={RI_SCOPE_ASPECTS.map((a) => ({ id: a.aspect, label: a.label }))}
-        active={aspect}
-        onChange={setAspect}
-        idBase={tabId}
-        className="ri-subtabs"
-      />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${aspect}`} tabIndex={0}>
-        <div className="riscope__table-wrap">
-          <table className={`postable riscope__table${isModule ? " riscope__table--modules" : ""}`} aria-label={aspectLabel}>
-            <thead>
-              <tr>
-                <th>{isModule ? "Module" : "Item"}</th>
-                {!isModule && <th>In ESQ model</th>}
-                <th>Included?</th>
-                <th>Reason for exclusion</th>
-                {isModule && <th><span className="riscope__sr-only">Actions</span></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.length === 0 && (
-                <tr><td colSpan={4} className="riscope__empty">{isModule ? "No reactor modules recorded." : "Nothing recorded yet."}</td></tr>
-              )}
-              {rows.map((row) => {
-                const reasonMissing = row.state === "excluded" && row.reason.trim().length === 0;
-                return (
-                  <tr key={row.key}>
-                    <td><strong>{row.label}</strong>{row.detail !== undefined && <span className="riscope__hint">{row.detail}</span>}</td>
-                    {!isModule && <td>{row.inEsq === undefined ? "—" : row.inEsq ? "Yes" : "No"}</td>}
-                    <td>
+    <>
+      <DrawerHead title={spec.label} onClose={onClose} />
+      <div className="modal__body ri-scope-window">
+        <table className={`postable riscope__table${isModule ? " riscope__table--modules" : ""}`} aria-label={spec.label}>
+          <thead>
+            <tr>
+              <th>{isModule ? "Module" : "Item"}</th>
+              <th>Included</th>
+              <th>Reason for exclusion</th>
+              {isModule && <th><span className="riscope__sr-only">Actions</span></th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && (
+              <tr><td colSpan={isModule ? 4 : 3} className="riscope__empty">{isModule ? "No reactor modules recorded." : "Nothing recorded yet."}</td></tr>
+            )}
+            {rows.map((row) => {
+              const reasonMissing = row.state === "excluded" && row.reason.trim().length === 0;
+              return (
+                <tr key={row.key}>
+                  <td><strong>{row.label}</strong>{row.detail !== undefined && <span className="riscope__hint">{row.detail}</span>}</td>
+                  <td>
+                    {linked ? (row.state === "included" ? "Yes" : "No") : (
                       <select
                         className="posfield__select"
                         aria-label={`${row.label} inclusion`}
@@ -410,33 +456,33 @@ function RiScopeTable(): JSX.Element {
                         <option value="included">Included</option>
                         <option value="excluded">Excluded</option>
                       </select>
-                    </td>
-                    <td>
-                      {row.state === "excluded" ? (
-                        <>
-                          <WorkbookInput
-                            className="posfield__input"
-                            aria-label={`${row.label} exclusion reason`}
-                            aria-invalid={reasonMissing}
-                            value={row.reason}
-                            disabled={!editable}
-                            onChange={(e) => onReason(row, e.target.value)}
-                          />
-                          {reasonMissing && <span className="riscope__error" role="alert">Reason required</span>}
-                        </>
-                      ) : "—"}
-                    </td>
-                    {isModule && (
-                      <td>
-                        {editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => onState(row, "unset")}>Remove</button>}
-                      </td>
                     )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                  </td>
+                  <td>
+                    {linked ? (row.state !== "included" && row.reason.trim().length > 0 ? row.reason : "—") : row.state === "excluded" ? (
+                      <>
+                        <WorkbookInput
+                          className="posfield__input"
+                          aria-label={`${row.label} exclusion reason`}
+                          aria-invalid={reasonMissing}
+                          value={row.reason}
+                          disabled={!editable}
+                          onChange={(e) => onReason(row, e.target.value)}
+                        />
+                        {reasonMissing && <span className="riscope__error" role="alert">Reason required</span>}
+                      </>
+                    ) : "—"}
+                  </td>
+                  {isModule && (
+                    <td>
+                      {editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => onState(row, "unset")}>Remove</button>}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
         {isModule && editable && (
           <div className="riscope__add">
             <WorkbookInput
@@ -453,156 +499,7 @@ function RiScopeTable(): JSX.Element {
           <p className="posmuted riscope__note">{multiReactor ? "The linked ESQ model includes multi-reactor sequences." : "The linked ESQ model covers a single reactor."}</p>
         )}
       </div>
-    </div>
-  );
-}
-
-function DecisionScopeTab({ appType, setAppType, documents }: {
-  appType: AppTypeId;
-  setAppType: (a: AppTypeId) => void;
-  documents: JSX.Element | null;
-}): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const context = applicationContextOf(ri);
-  const ccId = ri.capabilityCategory === "CC-I" ? "cc-i" : "cc-ii";
-  const stage: PlantStageId = ri.plantStage === "OPERATIONAL" ? "operational" : "pre_operational";
-  const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-  const actionId = useId();
-  const siteId = useId();
-  const dis = !editable;
-
-  function patchContext(fn: (c: RiApplicationContext) => RiApplicationContext): void {
-    if (!editable) return;
-    mutateRi((draft) => ({ ...draft, applicationContext: fn(applicationContextOf(draft)) }));
-  }
-  function onDecisionChange(next: AppTypeId): void {
-    if (!editable) return;
-    setAppType(next);
-    patchContext((c) => ({ ...c, applicationType: next === "baseline_risk" ? "BASELINE_RISK" : "FIXED_RISK_TARGET" }));
-  }
-  function onActionChange(value: string): void {
-    const action = LICENSING_ACTIONS.find((a) => a.id === value)?.id;
-    patchContext((c) => ({ ...c, licensingAction: action }));
-  }
-  function onSiteChange(value: string): void {
-    const site = SITE_BASES.find((b) => b.id === value)?.id;
-    patchContext((c) => ({ ...c, siteBasis: site }));
-  }
-  function onScopeChange(value: string): void {
-    if (!editable) return;
-    mutateRi((draft) => ({ ...draft, praScope: value }));
-  }
-  function onCcChange(newCcId: string): void {
-    if (!editable) return;
-    mutateRi((draft) => ({ ...draft, capabilityCategory: newCcId === "cc-i" ? "CC-I" : "CC-II" }));
-  }
-  function onStageChange(newStage: PlantStageId): void {
-    if (!editable) return;
-    mutateRi((draft) => ({ ...draft, plantStage: newStage === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
-  }
-
-  return (
-    <>
-      <div className="poscard ri-handoff__wide-card">
-        <div className="poscard__head"><WorkbookSectionHeading title="Interfaces" level={3} /></div>
-        <RiInterfaces />
-      </div>
-
-      <div className="poscard ri-handoff__wide-card">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Decision" level={3} />
-          <RiProvenanceChip>RI-A2 · A3</RiProvenanceChip>
-        </div>
-        <div className="ri-handoff__choices">
-          {APPLICATION_TYPES.map((a) => {
-            const active = a.id === appType;
-            return (
-              <button key={a.id} type="button" className="poscard" aria-pressed={active} onClick={() => onDecisionChange(a.id)}
-                style={{ textAlign: "left", cursor: "pointer", borderColor: active ? "var(--color-primary)" : undefined, boxShadow: active ? "0 0 0 3px var(--color-primary-focus)" : undefined, padding: 14 }}>
-                <div className="posrow" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>{a.name}</span>
-                  <Badge kind={active ? "progress" : undefined}>{a.tag}</Badge>
-                </div>
-                <p className="possubtle" style={{ fontSize: 12, lineHeight: 1.5, margin: 0 }}>{a.desc}</p>
-              </button>
-            );
-          })}
-        </div>
-        <div className="ri-decision__fields">
-          <div className="posfield">
-            <label className="posfield__label" htmlFor={actionId}>Licensing action</label>
-            <select id={actionId} className="posfield__select" value={context.licensingAction ?? ""} disabled={dis} onChange={(e) => onActionChange(e.target.value)}>
-              <option value="">Not set</option>
-              {LICENSING_ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-            </select>
-          </div>
-          <div className="posfield">
-            <label className="posfield__label" htmlFor={siteId}>Site basis</label>
-            <select id={siteId} className="posfield__select" value={context.siteBasis ?? ""} disabled={dis} onChange={(e) => onSiteChange(e.target.value)}>
-              <option value="">Not set</option>
-              {SITE_BASES.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <div className="poscard ri-handoff__wide-card ri-handoff__scope">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="PRA scope" level={3} />
-          <RiProvenanceChip>RI-B1 · B4</RiProvenanceChip>
-        </div>
-        <WorkbookTextarea
-          className="posfield__textarea"
-          aria-label="PRA scope"
-          rows={3}
-          fitContent
-          value={ri.praScope}
-          disabled={dis}
-          onChange={(e) => onScopeChange(e.target.value)}
-        />
-        <RiScopeTable />
-      </div>
-
-      <div className="poscard ri-handoff__compact-card">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Capability category" level={3} />
-          <Badge kind="progress">{cc.tag}</Badge>
-        </div>
-        <div className="ri-handoff__choices">
-          {CAPABILITY_CATEGORIES.map((c) => {
-            const active = c.id === ccId;
-            return (
-              <button key={c.id} type="button" className="poscard" onClick={() => onCcChange(c.id)}
-                style={{ textAlign: "left", cursor: "pointer", borderColor: active ? "var(--color-primary)" : undefined, boxShadow: active ? "0 0 0 3px var(--color-primary-focus)" : undefined, padding: 14 }}>
-                <div className="posrow" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>{c.name}</span>
-                  <Badge kind={active ? "progress" : undefined}>{c.tag}</Badge>
-                </div>
-                <p className="possubtle" style={{ fontSize: 12, lineHeight: 1.5, margin: 0 }}>{c.description}</p>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="poscard ri-handoff__compact-card">
-        <div className="poscard__head"><WorkbookSectionHeading title="Plant stage" level={3} /></div>
-        <div className="posrow posrow--wrap" style={{ gap: 12 }}>
-          {PLANT_STAGES.map((s) => (
-            <label key={s.id} className="poscard poscard--ghost" style={{ flex: 1, minWidth: 280, cursor: "pointer", borderColor: stage === s.id ? "var(--color-primary)" : undefined }}>
-              <div className="posrow" style={{ alignItems: "flex-start", gap: 12 }}>
-                <WorkbookInput type="radio" name="ri-stage" value={s.id} checked={stage === s.id} disabled={dis} onChange={() => onStageChange(s.id)} />
-                <div>
-                  <div style={{ fontWeight: 700, color: "var(--color-text)", fontSize: 14, marginBottom: 4 }}>{s.name}</div>
-                  <div className="possubtle" style={{ fontSize: 12.5 }}>{s.description}</div>
-                </div>
-              </div>
-            </label>
-          ))}
-        </div>
-      </div>
-
-      {documents}
+      <FormFoot onClose={onClose} />
     </>
   );
 }
@@ -823,10 +720,7 @@ function AbsoluteCriteriaCard(): JSX.Element {
     <div className="poscard">
       <div className="poscard__head">
         <WorkbookSectionHeading title="Absolute criteria" level={3} />
-        <div className="posrow" style={{ gap: 10 }}>
-          <RiProvenanceChip>RI-A3</RiProvenanceChip>
-          {editable && review.changed > 0 && <button type="button" className="posnav__btn posnav__btn--sm" onClick={restore}>Restore published values</button>}
-        </div>
+        {editable && review.changed > 0 && <button type="button" className="posnav__btn posnav__btn--sm" onClick={restore}>Restore published values</button>}
       </div>
       <div className="ricriteria__set"><span className="posfield__label">Published set</span><span>{NEI_SET_LABEL}</span></div>
       <RiTabs label="Criteria set sections" tabs={RI_CRITERIA_SUBTABS} active={sub} onChange={setSub} idBase={tabId} className="ri-subtabs" />
@@ -874,10 +768,7 @@ function RelativeCriteriaCard(): JSX.Element {
     <div className="poscard">
       <div className="poscard__head">
         <WorkbookSectionHeading title="Relative criteria" level={3} />
-        <div className="posrow" style={{ gap: 10 }}>
-          <RiProvenanceChip>RI-A2</RiProvenanceChip>
-          {editable && review.changed > 0 && <button type="button" className="posnav__btn posnav__btn--sm" onClick={restore}>Restore published values</button>}
-        </div>
+        {editable && review.changed > 0 && <button type="button" className="posnav__btn posnav__btn--sm" onClick={restore}>Restore published values</button>}
       </div>
       <div className="ricriteria__set"><span className="posfield__label">Published set</span><span>{RELATIVE_SET_LABEL}</span></div>
       <CriteriaTable label="Relative criteria" rows={rows} editable={editable} />
@@ -1007,16 +898,66 @@ function FcTargetPreview({ criteria }: { criteria: RiAbsoluteCriteria }): JSX.El
   );
 }
 
-function CriteriaSetTab({ appType }: { appType: AppTypeId }): JSX.Element {
+function ReportingFloorCard(): JSX.Element {
+  const { ri, editable, mutateRi } = useRiWorkbook();
+  const fieldId = useId();
+  const t = ri.reportingThresholds;
+  const published = PUBLISHED_REPORTING_FLOORS.minimumReportingFrequencyPerPlantYear;
+  const changed = t.minimumReportingFrequencyPerPlantYear !== published;
+  const issue = reportingFloorIssue(t);
+  const justification = t.frequencyJustification ?? "";
+  const justificationMissing = changed && justification.trim().length === 0;
+
+  function mutate(fn: (draft: RiskIntegration) => RiskIntegration): void {
+    if (!editable) return;
+    mutateRi(fn);
+  }
+
+  return (
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Minimum reporting frequency" level={3} /></div>
+      <div className="ri-floor">
+        <CriterionNumber label="Minimum reporting frequency" value={t.minimumReportingFrequencyPerPlantYear} unit="per plant-year" format="sci" disabled={!editable} onCommit={(v) => mutate((d) => withFrequencyFloor(d, v))} />
+        <span className="ri-floor__published">Published: {sciText(published)} per plant-year</span>
+      </div>
+      {issue !== undefined && <span className="ricriteria__error" role="alert">{issue}</span>}
+      {changed && (
+        <div className="ri-floor__justification">
+          <label className="posfield__label" htmlFor={fieldId}>Justification</label>
+          <WorkbookInput
+            id={fieldId}
+            className="posfield__input"
+            aria-invalid={justificationMissing}
+            value={justification}
+            disabled={!editable}
+            onChange={(e) => mutate((d) => withFrequencyJustification(d, e.target.value))}
+          />
+          {justificationMissing && <span className="ricriteria__error" role="alert">Justification required</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CriteriaDrawer({ onClose }: { onClose: () => void }): JSX.Element {
   const { ri } = useRiWorkbook();
-  if (appType === "baseline_risk") return <RelativeCriteriaCard />;
+  const relative = appTypeFromMef(ri) === "baseline_risk";
   return (
     <>
-      <AbsoluteCriteriaCard />
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Target preview" level={3} /></div>
-        <FcTargetPreview criteria={criteriaSetOf(ri).absolute} />
+      <DrawerHead title="Criteria" onClose={onClose} />
+      <div className="modal__body ri-criteria-window">
+        {relative ? <RelativeCriteriaCard /> : (
+          <>
+            <AbsoluteCriteriaCard />
+            <div className="poscard">
+              <div className="poscard__head"><WorkbookSectionHeading title="Target preview" level={3} /></div>
+              <FcTargetPreview criteria={criteriaSetOf(ri).absolute} />
+            </div>
+          </>
+        )}
+        <ReportingFloorCard />
       </div>
+      <FormFoot onClose={onClose} />
     </>
   );
 }
@@ -1070,11 +1011,6 @@ function measureWindowText(window: RcMetricWindow | undefined): string {
   return `${rcMetricDurationText(window.seconds)}, ${MEASURE_WINDOW_START_LABELS[window.start].toLowerCase()}`;
 }
 
-function protectiveText(credited: boolean | undefined): string {
-  if (credited === undefined) return "Not set";
-  return credited ? "Credited" : "Not credited";
-}
-
 function MeasuresCard({ appType, openDrawer }: { appType: AppTypeId; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
   const { ri, editable, mutateRi, upstream } = useRiWorkbook();
   const measures = ri.scopeDefinition.consequenceMeasures;
@@ -1099,10 +1035,7 @@ function MeasuresCard({ appType, openDrawer }: { appType: AppTypeId; openDrawer:
 
   return (
     <div className="poscard">
-      <div className="poscard__head">
-        <WorkbookSectionHeading title="Consequence measures" level={3} />
-        <RiProvenanceChip>RI-A1</RiProvenanceChip>
-      </div>
+      <div className="poscard__head"><WorkbookSectionHeading title="Consequence measures" level={3} /></div>
       {measures.length === 0 ? (
         <p className="posmuted">No consequence measures yet.</p>
       ) : (
@@ -1112,11 +1045,6 @@ function MeasuresCard({ appType, openDrawer }: { appType: AppTypeId; openDrawer:
               <tr>
                 <th>Measure</th>
                 {absolute && <th>Used for</th>}
-                <th>Quantity</th>
-                <th>Receptors</th>
-                <th>Exposure window</th>
-                <th>Protective actions</th>
-                <th>Statistics</th>
                 <th>RC check</th>
               </tr>
             </thead>
@@ -1125,7 +1053,6 @@ function MeasuresCard({ appType, openDrawer }: { appType: AppTypeId; openDrawer:
                 const issues = measureIssues(m);
                 const needs = measureNeeds(m, set, appType);
                 const check = measureRcCheck(m, needs, upstream.rc);
-                const unit = m.quantity === undefined ? "" : rcMetricUnit({ quantity: m.quantity, customUnit: m.customUnit });
                 return (
                   <tr key={index}>
                     <td className="ri-rowtable__wrap">
@@ -1135,11 +1062,6 @@ function MeasuresCard({ appType, openDrawer }: { appType: AppTypeId; openDrawer:
                       {issues.length > 0 && <span className="ri-rowtable__note">{issues.length} {issues.length === 1 ? "item" : "items"} to complete</span>}
                     </td>
                     {absolute && <td>{MEASURE_ROLE_SPECS.find((r) => r.id === m.role)?.short ?? "Reported only"}</td>}
-                    <td title={unit.length > 0 ? `Unit: ${unit}` : undefined}>{m.quantity === undefined ? "Not set" : MEASURE_QUANTITY_LABELS[m.quantity]}</td>
-                    <td title={m.receptor === undefined ? undefined : rcMetricReceptorText(m.receptor)}>{measureReceptorText(m.receptor)}</td>
-                    <td>{measureWindowText(m.window)}</td>
-                    <td>{protectiveText(m.protectiveActionsCredited)}</td>
-                    <td title={measureNeedsText(needs)}>{measureNeedsShort(needs)}</td>
                     <td title={check.detail} className={`ri-tone--${check.tone}`}>{check.text}</td>
                   </tr>
                 );
@@ -1234,7 +1156,7 @@ function MeasureDrawer({ index, onClose }: { index: number; onClose: () => void 
 
   return (
     <>
-      <DrawerHead cap="Consequence measure · RI-A1" title={measure.name.trim().length > 0 ? measure.name : "Unnamed measure"} onClose={onClose} />
+      <DrawerHead cap="Consequence measure" title={measure.name.trim().length > 0 ? measure.name : "Unnamed measure"} onClose={onClose} />
       <div className="modal__body ri-form">
         <FormRow label="Name" htmlFor={fid("name")}>
           <WorkbookInput id={fid("name")} className="posfield__input" value={measure.name} disabled={dis} onChange={(e) => patch({ name: e.target.value })} />
@@ -1350,99 +1272,17 @@ function MeasureDrawer({ index, onClose }: { index: number; onClose: () => void 
   );
 }
 
-function FloorsCard({ appType }: { appType: AppTypeId }): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const t = ri.reportingThresholds;
-  const floor = consequenceFloorOf(t);
-  const issues = floorsIssues(t);
-  const mrem = consequenceFloorMrem(floor);
-  const lbeFloor = criteriaSetOf(ri).absolute.lbeDoseFloorMrem.value;
-  const consistent = Math.abs(mrem - lbeFloor) <= 0.05 * lbeFloor;
-
-  function mutate(fn: (draft: RiskIntegration) => RiskIntegration): void {
-    if (!editable) return;
-    mutateRi(fn);
-  }
-
-  const rows: CriterionRowModel[] = FLOOR_SPECS.map((spec) => {
-    if (spec.key === "frequency") {
-      const value = t.minimumReportingFrequencyPerPlantYear;
-      const published = PUBLISHED_REPORTING_FLOORS.minimumReportingFrequencyPerPlantYear;
-      return {
-        id: spec.key,
-        label: spec.label,
-        hint: spec.source,
-        value: <CriterionNumber label={spec.label} value={value} unit={spec.unit} format={spec.format} disabled={!editable} onCommit={(v) => mutate((d) => withFrequencyFloor(d, v))} />,
-        published: withUnit(numberText(published, spec.format), spec.unit),
-        changed: value !== published,
-        justification: t.frequencyJustification ?? "",
-        issue: issues.frequency,
-        onJustification: (text) => mutate((d) => withFrequencyJustification(d, text)),
-      };
-    }
-    const key = spec.key;
-    const current = floor[key];
-    return {
-      id: key,
-      label: spec.label,
-      hint: spec.source,
-      value: <CriterionNumber label={spec.label} value={current.value} unit={spec.unit} format={spec.format} disabled={!editable} onCommit={(v) => mutate((d) => withFloorValue(d, key, v))} />,
-      published: withUnit(numberText(PUBLISHED_REPORTING_FLOORS[key], spec.format), spec.unit),
-      changed: floorChanged(floor, key),
-      justification: current.justification ?? "",
-      issue: issues[key],
-      onJustification: (text) => mutate((d) => withFloorJustification(d, key, text)),
-    };
-  });
-
-  return (
-    <div className="poscard">
-      <div className="poscard__head">
-        <WorkbookSectionHeading title="Reporting floors" level={3} />
-        <RiProvenanceChip>RI-A4 · A5</RiProvenanceChip>
-      </div>
-      <CriteriaTable label="Reporting floors" rows={rows} editable={editable} />
-      <div className="rifloor__result">
-        <span className="posfield__label">Minimum reporting consequence</span>
-        <span className="rifloor__value">{Number(mrem.toPrecision(3))} mrem</span>
-        {appType !== "baseline_risk" && (
-          <span className={consistent ? "rifloor__note" : "ricriteria__error"}>
-            {consistent
-              ? `Consistent with the ${lbeFloor} mrem significance floor in the criteria set.`
-              : `Differs from the ${lbeFloor} mrem significance floor in the criteria set.`}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function MeasuresFloorsTab({ appType, openDrawer }: { appType: AppTypeId; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  return (
-    <>
-      <MeasuresCard appType={appType} openDrawer={openDrawer} />
-      <FloorsCard appType={appType} />
-    </>
-  );
-}
-
-function ApplicationScreen({ appType, setAppType, openDrawer, documents }: {
+function ApplicationScreen({ appType, setAppType, openDrawer }: {
   appType: AppTypeId;
   setAppType: (a: AppTypeId) => void;
   openDrawer: (ctx: RiDrawerContext) => void;
-  documents: JSX.Element | null;
 }): JSX.Element {
-  const [tab, setTab] = useState<ApplicationTab>("decision");
-  const tabId = useId();
-
   return (
-    <div className="ri-step">
-      <RiTabs label="Application sections" tabs={APPLICATION_TABS} active={tab} onChange={setTab} idBase={tabId} className="ri-step__tabs" />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
-        {tab === "decision" && <DecisionScopeTab appType={appType} setAppType={setAppType} documents={documents} />}
-        {tab === "criteria" && <CriteriaSetTab appType={appType} />}
-        {tab === "measures" && <MeasuresFloorsTab appType={appType} openDrawer={openDrawer} />}
-      </div>
+    <div className="ri-step ri-step--page">
+      <RiSourcesCard />
+      <DecisionCard appType={appType} setAppType={setAppType} openDrawer={openDrawer} />
+      <RiScopeCard openDrawer={openDrawer} />
+      <MeasuresCard appType={appType} openDrawer={openDrawer} />
     </div>
   );
 }
@@ -4864,6 +4704,8 @@ export {
   InputGapDrawer,
   MeasureDrawer,
   contributorKindText,
+  CriteriaDrawer,
+  ScopeDrawer,
   measureReceptorText,
   measureWindowText,
   type RiDrawerContext,

@@ -760,8 +760,6 @@ export const RI_ANALYSIS_HTGR: RiskIntegration = {
   reportingThresholds: {
     minimumReportingFrequencyPerPlantYear: 1e-7,
     frequencyBasis: "STANDARD_DEFAULT",
-    minimumReportingConsequenceDescription: "10% of background-radiation dose",
-    consequenceBasis: "STANDARD_DEFAULT",
     implementsSrs: srs("RI-A4", "RI-A5"),
   },
   compiledRiskInputs,

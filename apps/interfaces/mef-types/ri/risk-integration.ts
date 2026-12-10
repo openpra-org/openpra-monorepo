@@ -84,28 +84,15 @@ export interface RiskSignificanceCriteria extends Unique, Named {
   implementsSrs: SRReference[];
 }
 
-export interface RiConsequenceFloor {
-  backgroundMremPerYear: RiCriterionValue<number>;
-  windowDays: RiCriterionValue<number>;
-  sharePercent: RiCriterionValue<number>;
-}
-
 export interface ReportingThresholds {
   minimumReportingFrequencyPerPlantYear: number;
   frequencyBasis: "STANDARD_DEFAULT" | "JUSTIFIED_ALTERNATIVE";
   frequencyJustification?: string;
-  minimumReportingConsequenceDescription: string;
-  consequenceBasis: "STANDARD_DEFAULT" | "JUSTIFIED_ALTERNATIVE";
-  consequenceJustification?: string;
-  consequenceFloor?: RiConsequenceFloor;
   implementsSrs: SRReference[];
 }
 
 export const PUBLISHED_REPORTING_FLOORS = {
   minimumReportingFrequencyPerPlantYear: 1e-7,
-  backgroundMremPerYear: 300,
-  windowDays: 30,
-  sharePercent: 10,
 };
 
 export interface RiskSignificanceEvaluation extends Unique {
@@ -453,17 +440,6 @@ export interface RiDocumentation {
   implementsSrs: SRReference[];
 }
 
-export type RiLicensingAction =
-  | "PRE_APPLICATION"
-  | "CONSTRUCTION_PERMIT"
-  | "OPERATING_LICENSE"
-  | "DESIGN_CERTIFICATION"
-  | "COMBINED_LICENSE"
-  | "STANDARD_DESIGN_APPROVAL"
-  | "MANUFACTURING_LICENSE";
-
-export type RiSiteBasis = "SITE_INDEPENDENT" | "BOUNDING_SITE" | "SPECIFIC_SITE";
-
 export type RiScopeAspect = "HAZARD_GROUP" | "OPERATING_STATE" | "SOURCE" | "MODULE";
 
 export interface RiScopeExclusion {
@@ -751,8 +727,6 @@ export interface RiEventCategories {
 
 export interface RiApplicationContext {
   applicationType: RiskSignificanceCriteria["applicationType"];
-  licensingAction?: RiLicensingAction;
-  siteBasis?: RiSiteBasis;
   linkedWorkbooks: RiLinkedWorkbooks;
 }
 

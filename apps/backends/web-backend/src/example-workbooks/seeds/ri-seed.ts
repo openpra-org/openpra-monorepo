@@ -671,8 +671,6 @@ export const RI_ANALYSIS: RiskIntegration = {
   reportingThresholds: {
     minimumReportingFrequencyPerPlantYear: 1e-7,
     frequencyBasis: "STANDARD_DEFAULT",
-    minimumReportingConsequenceDescription: "10% of background-radiation dose",
-    consequenceBasis: "STANDARD_DEFAULT",
     implementsSrs: srs("RI-A4", "RI-A5"),
   },
   compiledRiskInputs,
@@ -1295,7 +1293,7 @@ export const RI_ANALYSIS_PUBLISHED: RiskIntegration = {
   activePeerReviewIds: [],
   activeAuditIds: [],
   praScope: "Expert review of the published risk integration inputs for Kemmerer Power Station Unit 1, a sodium-cooled fast reactor at the construction permit stage, under NEI 18-04 as endorsed by RG 1.233. It takes the 85 non-DBA LBEs of PSAR Rev. 1 and the two BDBEs RCI-1 adds, with the frequencies and 30-day EAB doses the applicant confirmed in its RCI response. The 21 DBAs are deterministic and outside the integration.",
-  applicationContext: { applicationType: "FIXED_RISK_TARGET", licensingAction: "CONSTRUCTION_PERMIT", siteBasis: "BOUNDING_SITE", linkedWorkbooks: {} },
+  applicationContext: { applicationType: "FIXED_RISK_TARGET", linkedWorkbooks: {} },
   inputs: publishedInputs,
   scopeDefinition: {
     consequenceMeasures: [
@@ -1319,8 +1317,6 @@ export const RI_ANALYSIS_PUBLISHED: RiskIntegration = {
   reportingThresholds: {
     minimumReportingFrequencyPerPlantYear: 1e-7,
     frequencyBasis: "STANDARD_DEFAULT",
-    minimumReportingConsequenceDescription: "10% of background-radiation dose",
-    consequenceBasis: "STANDARD_DEFAULT",
     implementsSrs: srs("RI-A4", "RI-A5"),
   },
   compiledRiskInputs: [],

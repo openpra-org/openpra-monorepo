@@ -4,10 +4,8 @@ import {
   type RiCliffEdgeStatus,
   type RiCumulativeTargetId,
   type RiMeasureRole,
-  type RiLicensingAction,
   type RiLinkedWorkbooks,
   type RiScopeAspect,
-  type RiSiteBasis,
   type RiStatistic,
 } from "interfaces-mef-types/ri/risk-integration";
 
@@ -65,25 +63,18 @@ interface CapabilityCategory {
   id: string;
   name: string;
   tag: string;
-  description: string;
 }
 
 const CAPABILITY_CATEGORIES: CapabilityCategory[] = [
-  { id: "cc-i", name: "CC-I", tag: "Point estimate", description: "Calculate the risk with point estimates and characterize the uncertainty range." },
-  { id: "cc-ii", name: "CC-II", tag: "Mean and propagated", description: "Quantify with means, draw the exceedance-frequency curve, and propagate the distributions." },
+  { id: "cc-i", name: "CC-I", tag: "Point estimate" },
+  { id: "cc-ii", name: "CC-II", tag: "Mean and propagated" },
 ];
 
 type PlantStageId = "pre_operational" | "operational";
 
-interface PlantStageOption {
-  id: PlantStageId;
-  name: string;
-  description: string;
-}
-
-const PLANT_STAGES: PlantStageOption[] = [
-  { id: "pre_operational", name: "Pre-operational", description: "Plant-response data comes from general or design calculations, with gaps from the not-yet-built plant written down as assumptions." },
-  { id: "operational", name: "Operational", description: "Real data and procedures from the running plant are available to confirm the integrated risk results." },
+const PLANT_STAGES: { id: PlantStageId; name: string }[] = [
+  { id: "pre_operational", name: "Pre-operational" },
+  { id: "operational", name: "Operational" },
 ];
 
 type AppTypeId = "fixed_risk_target" | "baseline_risk";
@@ -91,47 +82,24 @@ type AppTypeId = "fixed_risk_target" | "baseline_risk";
 interface ApplicationTypeSpec {
   id: AppTypeId;
   name: string;
-  tag: string;
-  sr: string;
-  desc: string;
 }
 
 const APPLICATION_TYPES: ApplicationTypeSpec[] = [
-  {
-    id: "fixed_risk_target",
-    name: "Licensing basis events and SSC classification",
-    tag: "Absolute criteria",
-    sr: "RI-A3",
-    desc: "Judge each event family and the whole plant against the NEI 18-04 frequency-consequence target and cumulative targets.",
-  },
-  {
-    id: "baseline_risk",
-    name: "Baseline risk and relative importance",
-    tag: "Relative criteria",
-    sr: "RI-A2",
-    desc: "Rank families and contributors by their share of the total risk, counting both frequency and consequence.",
-  },
-];
-
-const LICENSING_ACTIONS: { id: RiLicensingAction; label: string }[] = [
-  { id: "PRE_APPLICATION", label: "Pre-application" },
-  { id: "CONSTRUCTION_PERMIT", label: "Construction permit" },
-  { id: "OPERATING_LICENSE", label: "Operating license" },
-  { id: "DESIGN_CERTIFICATION", label: "Design certification" },
-  { id: "COMBINED_LICENSE", label: "Combined license" },
-  { id: "STANDARD_DESIGN_APPROVAL", label: "Standard design approval" },
-  { id: "MANUFACTURING_LICENSE", label: "Manufacturing license" },
-];
-
-const SITE_BASES: { id: RiSiteBasis; label: string }[] = [
-  { id: "SITE_INDEPENDENT", label: "Site-independent" },
-  { id: "BOUNDING_SITE", label: "Bounding site" },
-  { id: "SPECIFIC_SITE", label: "Specific site" },
+  { id: "fixed_risk_target", name: "Licensing basis events and SSC classification" },
+  { id: "baseline_risk", name: "Baseline risk and relative importance" },
 ];
 
 type RiLinkCode = keyof RiLinkedWorkbooks;
 
 const RI_LINK_CODES: RiLinkCode[] = ["POS", "ES", "ESQ", "MS", "RC"];
+
+const RI_LINK_ROUTES: Record<RiLinkCode, string> = {
+  POS: "/pos-workbooks",
+  ES: "/es-workbooks",
+  ESQ: "/esq-workbooks",
+  MS: "/ms-workbooks",
+  RC: "/rc-workbooks",
+};
 
 const EXAMPLE_VARIANT_LABELS: Record<string, string> = {
   htgr: "Generic HTGR",
@@ -221,6 +189,10 @@ const CLIFF_EDGE_STATUSES: { id: RiCliffEdgeStatus; label: string }[] = [
 
 const NEI_SET_LABEL = "NEI 18-04 Rev 1 (August 2019), endorsed by RG 1.233";
 const RELATIVE_SET_LABEL = "ASME/ANS RA-S-1.4-2021, Table 1.9-1";
+const CRITERIA_SET_SHORT: Record<AppTypeId, string> = {
+  fixed_risk_target: "NEI 18-04 Rev 1 (August 2019)",
+  baseline_risk: RELATIVE_SET_LABEL,
+};
 
 const FC_ANCHOR_SPECS: { label: string; source: string }[] = [
   { label: "10 CFR 20 iso-risk", source: "NEI 18-04 Section 3.2.1, Figure 3-1" },
@@ -293,15 +265,6 @@ const MEASURE_WINDOW_START_LABELS: Record<RcMetricWindowStart, string> = {
   RELEASE_ONSET: "Release onset",
   PLUME_ARRIVAL: "Plume arrival",
 };
-
-type RiFloorRowKey = "frequency" | "backgroundMremPerYear" | "windowDays" | "sharePercent";
-
-const FLOOR_SPECS: { key: RiFloorRowKey; label: string; unit: string; format: RiNumberFormat; source: string }[] = [
-  { key: "frequency", label: "Minimum reporting frequency", unit: "per plant-year", format: "sci", source: "RA-S-1.4-2021 RI-A4, Note RI-N-3" },
-  { key: "backgroundMremPerYear", label: "Background dose", unit: "mrem per year", format: "plain", source: "RA-S-1.4-2021 Note RI-N-4" },
-  { key: "windowDays", label: "Time window", unit: "days", format: "plain", source: "RA-S-1.4-2021 Note RI-N-4" },
-  { key: "sharePercent", label: "Share of background", unit: "%", format: "plain", source: "RA-S-1.4-2021 RI-A5" },
-];
 
 const RELATIVE_CRITERIA_SPECS: { key: RiRelativeKey; label: string; unit: string }[] = [
   { key: "aggregatePercent", label: "Families and sequences: aggregate share of the risk", unit: "%" },
@@ -525,7 +488,6 @@ export type {
   RiNumberFormat,
   RiCriterionSpec,
   RiCriteriaSubTab,
-  RiFloorRowKey,
 };
 
 export {
@@ -536,9 +498,8 @@ export {
   PLANT_STAGES,
   type PlantStageId,
   APPLICATION_TYPES,
-  LICENSING_ACTIONS,
-  SITE_BASES,
   RI_LINK_CODES,
+  RI_LINK_ROUTES,
   RI_HAZARD_GROUPS,
   RI_SCOPE_ASPECTS,
   exampleLinkVariant,
@@ -549,6 +510,7 @@ export {
   CLIFF_EDGE_STATUSES,
   NEI_SET_LABEL,
   RELATIVE_SET_LABEL,
+  CRITERIA_SET_SHORT,
   FC_ANCHOR_SPECS,
   RI_CRITERIA_SPECS,
   CUMULATIVE_TARGET_SPECS,
@@ -557,7 +519,6 @@ export {
   MEASURE_QUANTITY_LABELS,
   MEASURE_RECEPTOR_LABELS,
   MEASURE_WINDOW_START_LABELS,
-  FLOOR_SPECS,
   CONFORMANCE_ITEMS,
   HLR_SECTIONS,
   HLR_TONES,

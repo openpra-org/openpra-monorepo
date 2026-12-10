@@ -41,8 +41,6 @@ export function createBlankRi(name: string, owner: string): RiskIntegration {
     reportingThresholds: {
       minimumReportingFrequencyPerPlantYear: 1e-7,
       frequencyBasis: "STANDARD_DEFAULT",
-      minimumReportingConsequenceDescription: "",
-      consequenceBasis: "STANDARD_DEFAULT",
       implementsSrs: [],
     },
     compiledRiskInputs: [],

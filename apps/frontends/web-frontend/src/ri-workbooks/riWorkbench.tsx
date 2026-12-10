@@ -30,7 +30,7 @@ interface StepHeader {
 
 function headersFor(stepId: string): StepHeader {
   switch (stepId) {
-    case "application": return { area: "HLR-RI-A", title: "Application" };
+    case "application": return { area: "", title: "Application" };
     case "inputs": return { area: "HLR-RI-B", title: "Inputs" };
     case "categories": return { area: "HLR-RI-B", title: "Event Categories" };
     case "fc": return { area: "HLR-RI-B", title: "Frequency-Consequence" };
@@ -183,6 +183,8 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
 }
 
 const DRAWER_LABELS: Record<RiDrawerContext["kind"], string> = {
+  criteria: "Criteria",
+  scope: "Scope",
   measure: "Consequence measure",
   inputFamily: "Event sequence family",
   inputSequence: "Event sequence",
@@ -222,7 +224,7 @@ function RiDrawer({ context, onClose, onRetarget }: { context: RiDrawerContext; 
     <div className="modal__backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div
         ref={dialog}
-        className="modal ri-details-modal ri-form-modal"
+        className={`modal ri-details-modal ri-form-modal ri-form-modal--${context.kind}`}
         role="dialog"
         aria-modal="true"
         aria-label={DRAWER_LABELS[context.kind]}
@@ -243,10 +245,10 @@ function RiDrawer({ context, onClose, onRetarget }: { context: RiDrawerContext; 
   );
 }
 
-function ConformanceDock({ ccId, appType, onGoToCriteria, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, appType, onChangeCategory, onClose, mobileOpen }: {
   ccId: string;
   appType: AppTypeId;
-  onGoToCriteria: () => void;
+  onChangeCategory: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
@@ -268,7 +270,7 @@ function ConformanceDock({ ccId, appType, onGoToCriteria, onClose, mobileOpen }:
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onGoToCriteria}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -424,7 +426,7 @@ function RiWorkbench({
 
   function renderScreen(): JSX.Element {
     switch (stepId) {
-      case "application": return <ApplicationScreen appType={appType} setAppType={setAppType} openDrawer={setDrawer} documents={renderDocuments?.() ?? null} />;
+      case "application": return <ApplicationScreen appType={appType} setAppType={setAppType} openDrawer={setDrawer} />;
       case "inputs": return <InputsScreen openDrawer={setDrawer} />;
       case "categories": return <CategoriesScreen openDrawer={setDrawer} />;
       case "fc": return <FcScreen openDrawer={setDrawer} />;
@@ -432,7 +434,7 @@ function RiWorkbench({
       case "aggregate": return <ContributorsScreen openDrawer={setDrawer} />;
       case "uncertainty": return <UncertaintyStepScreen openDrawer={setDrawer} />;
       case "handoff": return <RiHandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} />;
+      case "draft": return <DraftScreen cc={cc} scores={scores} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
       case "review":
       case "approval": return (
         <InternalReviewScreen
@@ -478,7 +480,7 @@ function RiWorkbench({
         <main className="posmain" aria-label="Step content">
           <div className="posmain__head">
             <div className="posmain__title-block">
-              <div className="posmain__eyebrow">{h.area.length > 0 ? `Step ${step.num} · ${h.area}` : ""}</div>
+              <div className="posmain__eyebrow">{h.area.length > 0 ? `Step ${step.num} · ${h.area}` : `Step ${step.num}`}</div>
               <WorkbookSectionHeading title={h.title} level={1} className="posmain__title" />
             </div>
             <div className="posmain__actions">
@@ -504,7 +506,7 @@ function RiWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} appType={appType} onGoToCriteria={() => setStepId("application")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} appType={appType} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

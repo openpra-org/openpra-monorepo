@@ -26,6 +26,8 @@ import {
   sameConsequence,
   sameFrequency,
   sameItem,
+  scopeWithLinkedData,
+  scopeWithoutLinkedData,
   screeningCandidates,
   type RiLinkedRows,
   type RiRegisterCandidate,
@@ -550,6 +552,7 @@ function riWithLinkedData(saved: RiskIntegration, upstream: RiUpstream = NO_UPST
   const { inputs: _inputs, modelUncertaintySources: _register, linkedUncertaintyDetails: _uncertainties, screenedItemsLedger, linkedScreenedItemDetails: _screened, ...rest } = saved;
   return {
     ...rest,
+    scopeDefinition: scopeWithLinkedData(saved.scopeDefinition, upstream),
     ...(inputs === undefined ? {} : { inputs }),
     modelUncertaintySources: register.rows,
     ...(register.leftovers.length === 0 ? {} : { linkedUncertaintyDetails: register.leftovers }),
@@ -565,6 +568,7 @@ function riWithoutLinkedData(view: RiskIntegration, upstream: RiUpstream = NO_UP
   const { inputs: _inputs, modelUncertaintySources: _register, linkedUncertaintyDetails: _uncertainties, screenedItemsLedger, linkedScreenedItemDetails: _screened, ...rest } = view;
   return {
     ...rest,
+    scopeDefinition: scopeWithoutLinkedData(view.scopeDefinition, upstream),
     ...(inputs === undefined ? {} : { inputs }),
     modelUncertaintySources: register.rows,
     ...(register.details.length === 0 ? {} : { linkedUncertaintyDetails: register.details }),

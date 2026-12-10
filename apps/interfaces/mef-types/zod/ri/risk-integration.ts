@@ -81,23 +81,10 @@ export const RiskSignificanceCriteriaSchema = z.object({
   implementsSrs: z.array(SRReferenceSchema),
 });
 
-const RiFloorValueSchema = z.object({
-  value: z.number(),
-  justification: z.string().optional(),
-});
-
 export const ReportingThresholdsSchema = z.object({
   minimumReportingFrequencyPerPlantYear: z.number(),
   frequencyBasis: z.enum(["STANDARD_DEFAULT", "JUSTIFIED_ALTERNATIVE"]),
   frequencyJustification: z.string().optional(),
-  minimumReportingConsequenceDescription: z.string(),
-  consequenceBasis: z.enum(["STANDARD_DEFAULT", "JUSTIFIED_ALTERNATIVE"]),
-  consequenceJustification: z.string().optional(),
-  consequenceFloor: z.object({
-    backgroundMremPerYear: RiFloorValueSchema,
-    windowDays: RiFloorValueSchema,
-    sharePercent: RiFloorValueSchema,
-  }).optional(),
   implementsSrs: z.array(SRReferenceSchema),
 });
 
@@ -546,16 +533,6 @@ export const RiDocumentationSchema = z.object({
 
 export const RiApplicationContextSchema = z.object({
   applicationType: z.enum(["BASELINE_RISK", "FIXED_RISK_TARGET"]),
-  licensingAction: z.enum([
-    "PRE_APPLICATION",
-    "CONSTRUCTION_PERMIT",
-    "OPERATING_LICENSE",
-    "DESIGN_CERTIFICATION",
-    "COMBINED_LICENSE",
-    "STANDARD_DESIGN_APPROVAL",
-    "MANUFACTURING_LICENSE",
-  ]).optional(),
-  siteBasis: z.enum(["SITE_INDEPENDENT", "BOUNDING_SITE", "SPECIFIC_SITE"]).optional(),
   linkedWorkbooks: z.object({
     POS: z.string().optional(),
     ES: z.string().optional(),

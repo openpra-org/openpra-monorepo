@@ -61,7 +61,7 @@ function buildChildren(a: RiskIntegration, final: boolean): (Paragraph | Table)[
   out.push(
     new Paragraph({ children: [new TextRun({ text: `${a.name} — Integrated Risk`, bold: true, size: 48 })], spacing: { after: 60 } }),
     new Paragraph({ children: [new TextRun({ text: "Preliminary Risk Integration", size: 28, color: "4C4452" })], spacing: { after: 120 } }),
-    para(`Capability category target: ${ccLabel}. Scope: ${a.praScope}`),
+    para(`Capability category target: ${ccLabel}.`),
     para(final ? "Status: final — all required items satisfied." : "Status: draft — open items flagged inline."),
   );
 
@@ -87,7 +87,7 @@ function buildChildren(a: RiskIntegration, final: boolean): (Paragraph | Table)[
     ["Criteria", "Application type", "Source", "Justification"],
     a.riskSignificanceCriteria.map((c) => [c.name, c.applicationType, c.criteriaSource, c.justification]),
   ));
-  out.push(para(`Minimum reporting frequency: ${val(a.reportingThresholds.minimumReportingFrequencyPerPlantYear)} per plant-year (${a.reportingThresholds.frequencyBasis}). Minimum reporting consequence: ${a.reportingThresholds.minimumReportingConsequenceDescription} (${a.reportingThresholds.consequenceBasis}).`));
+  out.push(para(`Minimum reporting frequency: ${val(a.reportingThresholds.minimumReportingFrequencyPerPlantYear)} per plant-year (${a.reportingThresholds.frequencyBasis}).`));
 
   out.push(heading("Methodology", HeadingLevel.HEADING_1));
   out.push(para(doc.appliedMethods));

@@ -3,7 +3,6 @@ import {
   PUBLISHED_RI_CRITERIA,
   type ConsequenceMeasure,
   type ReportingThresholds,
-  type RiConsequenceFloor,
   type RiskIntegration,
   type CompiledRiskInput,
   type RiApplicationContext,
@@ -206,6 +205,58 @@ function esqCoverage(upstream: RiUpstream, aspect: RiScopeAspect): string[] | un
   if (aspect === "HAZARD_GROUP") return esqScope.hazardGroups;
   if (aspect === "OPERATING_STATE") return esqScope.plantOperatingStates;
   return esqScope.radionuclideSources;
+}
+
+function scopeLinked(upstream: RiUpstream, aspect: RiScopeAspect): boolean {
+  return esqCoverage(upstream, aspect) !== undefined;
+}
+
+function esqScopeExclusions(upstream: RiUpstream, aspect: RiScopeAspect): RiScopeExclusion[] {
+  return (upstream.esq?.modelIntegration?.scopeExclusions ?? [])
+    .filter((exclusion) => exclusion.aspect === aspect)
+    .map((exclusion) => ({ aspect, item: exclusion.item, reason: exclusion.reason }));
+}
+
+const LINKED_SCOPE_ASPECTS: RiScopeAspect[] = ["HAZARD_GROUP", "OPERATING_STATE", "SOURCE"];
+
+function withScopeExclusions(scope: RiskIntegration["scopeDefinition"], list: RiScopeExclusion[]): RiskIntegration["scopeDefinition"] {
+  if (list.length === 0 && scope.scopeExclusions === undefined) return scope;
+  return { ...scope, scopeExclusions: list };
+}
+
+function scopeWithLinkedData(saved: RiskIntegration["scopeDefinition"], upstream: RiUpstream): RiskIntegration["scopeDefinition"] {
+  return LINKED_SCOPE_ASPECTS.reduce((scope, aspect) => {
+    const coverage = esqCoverage(upstream, aspect);
+    if (coverage === undefined) return scope;
+    const others = (scope.scopeExclusions ?? []).filter((e) => e.aspect !== aspect);
+    return withScopeExclusions(withIncludedList(scope, aspect, [...coverage]), [...others, ...esqScopeExclusions(upstream, aspect)]);
+  }, saved);
+}
+
+function scopeWithoutLinkedData(view: RiskIntegration["scopeDefinition"], upstream: RiUpstream): RiskIntegration["scopeDefinition"] {
+  return LINKED_SCOPE_ASPECTS.reduce((scope, aspect) => {
+    if (!scopeLinked(upstream, aspect)) return scope;
+    return withScopeExclusions(withIncludedList(scope, aspect, []), (scope.scopeExclusions ?? []).filter((e) => e.aspect !== aspect));
+  }, view);
+}
+
+interface ScopeSummary {
+  included: string;
+  notIncluded: string;
+}
+
+function scopeSummaryOf(rows: ScopeRowView[]): ScopeSummary {
+  const included = rows.filter((row) => row.state === "included");
+  const others = rows.length - included.length;
+  const first = included[0];
+  const text = rows.length === 0
+    ? "None recorded"
+    : first === undefined
+      ? "None"
+      : included.length === 1
+        ? first.label
+        : included.length === rows.length ? `All ${rows.length}` : `${included.length} of ${rows.length}`;
+  return { included: text, notIncluded: others === 0 ? "None" : String(others) };
 }
 
 function scopeRowsView(ri: RiskIntegration, upstream: RiUpstream, aspect: RiScopeAspect): ScopeRowView[] {
@@ -418,52 +469,6 @@ function criteriaReview(set: RiResolvedCriteriaSet, appType: AppTypeId): Criteri
   return { changed, unjustified, invalid };
 }
 
-type RiFloorKey = "backgroundMremPerYear" | "windowDays" | "sharePercent";
-
-function consequenceFloorOf(t: ReportingThresholds): RiConsequenceFloor {
-  return t.consequenceFloor ?? {
-    backgroundMremPerYear: { value: PUBLISHED_REPORTING_FLOORS.backgroundMremPerYear },
-    windowDays: { value: PUBLISHED_REPORTING_FLOORS.windowDays },
-    sharePercent: { value: PUBLISHED_REPORTING_FLOORS.sharePercent },
-  };
-}
-
-function consequenceFloorMrem(floor: RiConsequenceFloor): number {
-  return (floor.sharePercent.value / 100) * floor.backgroundMremPerYear.value * (floor.windowDays.value / 365);
-}
-
-function floorChanged(floor: RiConsequenceFloor, key: RiFloorKey): boolean {
-  return floor[key].value !== PUBLISHED_REPORTING_FLOORS[key];
-}
-
-function floorDescription(floor: RiConsequenceFloor): string {
-  const mrem = Number(consequenceFloorMrem(floor).toPrecision(3));
-  return `${mrem} mrem, ${floor.sharePercent.value}% of ${floor.backgroundMremPerYear.value} mrem per year over ${floor.windowDays.value} days`;
-}
-
-function withFloorValue(ri: RiskIntegration, key: RiFloorKey, value: number): RiskIntegration {
-  const t = ri.reportingThresholds;
-  const floor = { ...consequenceFloorOf(t) };
-  floor[key] = nextCriterion(floor[key], value, PUBLISHED_REPORTING_FLOORS[key]);
-  const published = !floorChanged(floor, "backgroundMremPerYear") && !floorChanged(floor, "windowDays") && !floorChanged(floor, "sharePercent");
-  return {
-    ...ri,
-    reportingThresholds: {
-      ...t,
-      consequenceFloor: floor,
-      minimumReportingConsequenceDescription: floorDescription(floor),
-      consequenceBasis: published ? "STANDARD_DEFAULT" : "JUSTIFIED_ALTERNATIVE",
-    },
-  };
-}
-
-function withFloorJustification(ri: RiskIntegration, key: RiFloorKey, text: string): RiskIntegration {
-  const t = ri.reportingThresholds;
-  const floor = { ...consequenceFloorOf(t) };
-  floor[key] = { ...floor[key], justification: text };
-  return { ...ri, reportingThresholds: { ...t, consequenceFloor: floor } };
-}
-
 function withFrequencyFloor(ri: RiskIntegration, value: number): RiskIntegration {
   const t = ri.reportingThresholds;
   const published = value === PUBLISHED_REPORTING_FLOORS.minimumReportingFrequencyPerPlantYear;
@@ -482,38 +487,27 @@ function withFrequencyJustification(ri: RiskIntegration, text: string): RiskInte
   return { ...ri, reportingThresholds: { ...ri.reportingThresholds, frequencyJustification: text } };
 }
 
-interface FloorsIssues {
-  frequency?: string;
-  backgroundMremPerYear?: string;
-  windowDays?: string;
-  sharePercent?: string;
+function reportingFloorIssue(t: ReportingThresholds): string | undefined {
+  return t.minimumReportingFrequencyPerPlantYear > 0 ? undefined : "Enter a value above zero.";
 }
 
-function floorsIssues(t: ReportingThresholds): FloorsIssues {
-  const floor = consequenceFloorOf(t);
-  const issues: FloorsIssues = {};
-  if (!(t.minimumReportingFrequencyPerPlantYear > 0)) issues.frequency = "Enter a value above zero.";
-  if (!(floor.backgroundMremPerYear.value > 0)) issues.backgroundMremPerYear = "Enter a value above zero.";
-  if (!(floor.windowDays.value > 0)) issues.windowDays = "Enter a value above zero.";
-  if (!(floor.sharePercent.value > 0)) issues.sharePercent = "Enter a value above zero.";
-  else if (floor.sharePercent.value > 100) issues.sharePercent = "Enter a share of 100% or less.";
-  return issues;
+function reportingFloorReview(t: ReportingThresholds): CriteriaReview {
+  const changed = t.minimumReportingFrequencyPerPlantYear !== PUBLISHED_REPORTING_FLOORS.minimumReportingFrequencyPerPlantYear;
+  return {
+    changed: changed ? 1 : 0,
+    unjustified: changed && missing(t.frequencyJustification) ? 1 : 0,
+    invalid: reportingFloorIssue(t) === undefined ? 0 : 1,
+  };
 }
 
-function floorsReview(t: ReportingThresholds): CriteriaReview {
-  const floor = consequenceFloorOf(t);
-  let changed = 0;
-  let unjustified = 0;
-  if (t.minimumReportingFrequencyPerPlantYear !== PUBLISHED_REPORTING_FLOORS.minimumReportingFrequencyPerPlantYear) {
-    changed += 1;
-    if (missing(t.frequencyJustification)) unjustified += 1;
-  }
-  for (const key of ["backgroundMremPerYear", "windowDays", "sharePercent"] as const) {
-    if (!floorChanged(floor, key)) continue;
-    changed += 1;
-    if (missing(floor[key].justification)) unjustified += 1;
-  }
-  return { changed, unjustified, invalid: Object.keys(floorsIssues(t)).length };
+function applicationCriteriaReview(ri: RiskIntegration, appType: AppTypeId): CriteriaReview {
+  const criteria = criteriaReview(criteriaSetOf(ri), appType);
+  const floor = reportingFloorReview(ri.reportingThresholds);
+  return {
+    changed: criteria.changed + floor.changed,
+    unjustified: criteria.unjustified + floor.unjustified,
+    invalid: criteria.invalid + floor.invalid,
+  };
 }
 
 interface MeasureNeeds {
@@ -542,23 +536,6 @@ function measureNeeds(measure: ConsequenceMeasure, set: RiCriteriaSet, appType: 
 
 function mremText(sievert: number): string {
   return `${Number((sievert * 100000).toPrecision(6))} mrem`;
-}
-
-function measureNeedsText(needs: MeasureNeeds): string {
-  const parts: string[] = [];
-  if (needs.mean) parts.push("the mean");
-  for (const p of needs.percentiles) parts.push(`the ${rcOrdinal(p)} percentile`);
-  for (const t of needs.thresholdsSv) parts.push(`the chance above ${mremText(t)}`);
-  if (parts.length <= 1) return `Needs ${parts.join("")}.`;
-  return `Needs ${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}.`;
-}
-
-function measureNeedsShort(needs: MeasureNeeds): string {
-  const parts: string[] = [];
-  if (needs.mean) parts.push("Mean");
-  for (const p of needs.percentiles) parts.push(rcOrdinal(p));
-  for (const t of needs.thresholdsSv) parts.push(`>${mremText(t)}`);
-  return parts.join(", ");
 }
 
 function nearlyEqual(a: number | undefined, b: number | undefined): boolean {
@@ -3002,17 +2979,13 @@ function stepsForPersona(persona: RiPersona): RiStep[] {
 function stepsFromMef(ri: RiskIntegration, persona: RiPersona): RiStep[] {
   const base = stepsForPersona(persona);
   const appType = appTypeFromMef(ri);
-  const criteria = criteriaReview(criteriaSetOf(ri), appType);
-  const floors = floorsReview(ri.reportingThresholds);
+  const criteria = applicationCriteriaReview(ri, appType);
   const measures = ri.scopeDefinition.consequenceMeasures;
-  const applicationComplete = ri.praScope.trim().length > 0
-    && measures.length > 0
+  const applicationComplete = measures.length > 0
     && measures.every((m) => measureIssues(m).length === 0)
     && measureRoleIssues(measures, appType).length === 0
     && criteria.unjustified === 0
-    && criteria.invalid === 0
-    && floors.unjustified === 0
-    && floors.invalid === 0;
+    && criteria.invalid === 0;
   const inputsComplete = ri.inputs !== undefined
     && ri.inputs.families.some((f) => f.included)
     && riInputChecks(ri).every((finding) => finding.severity !== "error");
@@ -3082,6 +3055,10 @@ export {
   appTypeFromMef,
   applicationContextOf,
   scopeRowsView,
+  scopeLinked,
+  scopeSummaryOf,
+  scopeWithLinkedData,
+  scopeWithoutLinkedData,
   withScopeState,
   withScopeReason,
   withModuleAdded,
@@ -3097,18 +3074,11 @@ export {
   nextTarget,
   criteriaIssues,
   criteriaReview,
-  consequenceFloorOf,
-  consequenceFloorMrem,
-  floorChanged,
-  withFloorValue,
-  withFloorJustification,
   withFrequencyFloor,
   withFrequencyJustification,
-  floorsIssues,
-  floorsReview,
+  reportingFloorIssue,
+  applicationCriteriaReview,
   measureNeeds,
-  measureNeedsText,
-  measureNeedsShort,
   measureRcCheck,
   measureIssues,
   measureRoleIssues,
@@ -3202,9 +3172,9 @@ export {
   lognormalBounds,
   type ScopeRowView,
   type ScopeState,
+  type ScopeSummary,
   type CriteriaIssues,
   type CriteriaReview,
-  type FloorsIssues,
   type RiInputFinding,
   type RiFindingSeverity,
   type RiLeftover,
@@ -3236,7 +3206,6 @@ export {
   type RiReceiptRow,
   type MeasureNeeds,
   type MeasureRcCheck,
-  type RiFloorKey,
   type CommentView,
   type CcScore,
 };

@@ -1,4 +1,14 @@
-.posiface__lane { display: flex; width: 100%; flex-direction: column; gap: 12px; margin-top: 16px; }
-.posiface__link { display: flex; max-width: 420px; flex-direction: column; gap: 5px; }
-.posiface__link .posfield__select { width: 100%; min-width: 0; }
-.posiface__error { margin: 0; font-size: 12.5px; color: var(--color-error); }
+.pos-sources th, .pos-sources td { padding-left: 8px; padding-right: 8px; }
+.postable.pos-sources td { vertical-align: middle; }
+.pos-sources td.pos-sources__code { font-family: var(--font-data), ui-monospace, monospace; font-weight: 700; white-space: nowrap; }
+.pos-sources .posfield__select { width: auto; max-width: 100%; }
+.pos-sources__error { display: block; margin-top: 4px; font-size: 11px; color: var(--color-error); white-space: normal; }
+.pos-sources td.pos-sources__reads { white-space: normal; overflow-wrap: normal; }
+.pos-sources__reads .wbhandoff__chip { display: inline-block; margin: 2px 6px 2px 0; }
+.pos-sources td.pos-sources__open { text-align: right; white-space: nowrap; }
+.pos-sources a.posnav__btn { text-decoration: none; }
+.pos-sources__sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+.pos-draft { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+@media (min-width: 1101px) { .pos-draft > .posgen { grid-template-columns: minmax(0, 1fr) 360px; } }
+.pos-draft .pos-draft__select { width: auto; max-width: 100%; font-size: 12px; padding: 5px 26px 5px 8px; border-radius: 6px; background-position: right 8px center; }

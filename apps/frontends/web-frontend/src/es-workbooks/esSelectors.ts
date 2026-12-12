@@ -1,4 +1,4 @@
-import { type EventSequence, type EventSequenceAnalysis, type EventSequenceFamily, type KeySafetyFunction, type EventTreeBranch, type EventTreeOutcome, type EventTreeSequence, type EventTreeTransfer } from "interfaces-mef-types/es/event-sequence-analysis";
+import { type EsScopeAspect, type EventSequence, type EventSequenceAnalysis, type EventSequenceFamily, type KeySafetyFunction, type EventTreeBranch, type EventTreeOutcome, type EventTreeSequence, type EventTreeTransfer } from "interfaces-mef-types/es/event-sequence-analysis";
 import { EndState } from "interfaces-mef-types/core/events";
 import { endStateOfKind } from "interfaces-mef-types/es/es-end-states";
 import {
@@ -41,7 +41,6 @@ interface CcScore {
 }
 
 interface ScopeView {
-  praScope: string;
   stateIds: string[];
   initiatorIds: string[];
   sources: string[];
@@ -139,7 +138,6 @@ function commentsView(es: EventSequenceAnalysis, now: Date = new Date()): Commen
 
 function scopeView(es: EventSequenceAnalysis): ScopeView {
   return {
-    praScope: es.praScope,
     stateIds: es.scopeDefinition.plantOperatingStateIds,
     initiatorIds: es.scopeDefinition.initiatingEventIds,
     sources: es.scopeDefinition.radioactiveMaterialSources,
@@ -1091,3 +1089,162 @@ function withDistinctSequences(before: EventSequenceAnalysis, after: EventSequen
 }
 
 export { reservedSequenceNames, withDistinctSequences };
+
+type EsScope = EventSequenceAnalysis["scopeDefinition"];
+
+type EsScopeState = "included" | "excluded" | "unset";
+
+interface EsScopeRowView {
+  key: string;
+  label: string;
+  detail?: string;
+  state: EsScopeState;
+  reason: string;
+}
+
+interface EsScopeCandidate {
+  key: string;
+  label: string;
+}
+
+interface EsScopeSummary {
+  included: string;
+  notIncluded: string;
+}
+
+const LINKED_SCOPE_ASPECTS: readonly EsScopeAspect[] = ["OPERATING_STATE", "INITIATOR_GROUP", "SOURCE", "BARRIER"];
+
+function sameScopeItem(left: string, right: string): boolean {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+function scopeRowMatches(row: EsScopeCandidate, item: string): boolean {
+  return sameScopeItem(row.key, item) || sameScopeItem(row.label, item);
+}
+
+function scopeIncludedList(scope: EsScope, aspect: EsScopeAspect): string[] {
+  if (aspect === "OPERATING_STATE") return scope.plantOperatingStateIds;
+  if (aspect === "INITIATOR_GROUP") return scope.initiatingEventIds;
+  if (aspect === "SOURCE") return scope.radioactiveMaterialSources;
+  return scope.radionuclideBarriers;
+}
+
+function withScopeIncludedList(scope: EsScope, aspect: EsScopeAspect, list: string[]): EsScope {
+  if (aspect === "OPERATING_STATE") return { ...scope, plantOperatingStateIds: list };
+  if (aspect === "INITIATOR_GROUP") return { ...scope, initiatingEventIds: list };
+  if (aspect === "SOURCE") return { ...scope, radioactiveMaterialSources: list };
+  return { ...scope, radionuclideBarriers: list };
+}
+
+function scopeLinked(aspect: EsScopeAspect, posLink: EsPosLinkStatus | undefined, ieLink: EsIeLinkStatus | undefined): boolean {
+  if (aspect === "INITIATOR_GROUP") return ieLink !== undefined && ieLink.linkedIeWorkbookId !== null;
+  return posLink !== undefined && posLink.linkedPosWorkbookId !== null;
+}
+
+function scopeCandidates(aspect: EsScopeAspect, posLink: EsPosLinkStatus | undefined, ieLink: EsIeLinkStatus | undefined): EsScopeCandidate[] {
+  const out: EsScopeCandidate[] = [];
+  if (!scopeLinked(aspect, posLink, ieLink)) return out;
+  function add(key: string, label: string): void {
+    if (key.trim().length === 0) return;
+    if (out.some((candidate) => scopeRowMatches(candidate, key) || scopeRowMatches(candidate, label))) return;
+    out.push({ key, label: label.trim().length === 0 ? key : label });
+  }
+  if (aspect === "OPERATING_STATE") for (const state of posLink?.states ?? []) add(state.id, state.name);
+  if (aspect === "INITIATOR_GROUP") for (const group of ieLink?.groups ?? []) add(group.id, group.name);
+  if (aspect === "SOURCE") for (const source of posLink?.sources ?? []) add(source.name, source.name);
+  if (aspect === "BARRIER") for (const barrier of posLink?.barriers ?? []) add(barrier, barrier);
+  return out;
+}
+
+function scopeWithLinkedData(saved: EsScope, posLink: EsPosLinkStatus | undefined, ieLink: EsIeLinkStatus | undefined): EsScope {
+  return LINKED_SCOPE_ASPECTS.reduce((scope, aspect) => {
+    if (!scopeLinked(aspect, posLink, ieLink)) return scope;
+    const exclusions = (scope.scopeExclusions ?? []).filter((exclusion) => exclusion.aspect === aspect);
+    const included = scopeCandidates(aspect, posLink, ieLink)
+      .filter((candidate) => !exclusions.some((exclusion) => scopeRowMatches(candidate, exclusion.item)))
+      .map((candidate) => candidate.key);
+    return withScopeIncludedList(scope, aspect, included);
+  }, saved);
+}
+
+function scopeWithoutLinkedData(view: EsScope, posLink: EsPosLinkStatus | undefined, ieLink: EsIeLinkStatus | undefined): EsScope {
+  return LINKED_SCOPE_ASPECTS.reduce((scope, aspect) => (scopeLinked(aspect, posLink, ieLink) ? withScopeIncludedList(scope, aspect, []) : scope), view);
+}
+
+function esWithLinkedScope(saved: EventSequenceAnalysis, posLink?: EsPosLinkStatus, ieLink?: EsIeLinkStatus): EventSequenceAnalysis {
+  return { ...saved, scopeDefinition: scopeWithLinkedData(saved.scopeDefinition, posLink, ieLink) };
+}
+
+function esWithoutLinkedScope(view: EventSequenceAnalysis, posLink?: EsPosLinkStatus, ieLink?: EsIeLinkStatus): EventSequenceAnalysis {
+  return { ...view, scopeDefinition: scopeWithoutLinkedData(view.scopeDefinition, posLink, ieLink) };
+}
+
+function scopeRowsView(es: EventSequenceAnalysis, aspect: EsScopeAspect, posLink?: EsPosLinkStatus, ieLink?: EsIeLinkStatus): EsScopeRowView[] {
+  const included = scopeIncludedList(es.scopeDefinition, aspect);
+  const exclusions = (es.scopeDefinition.scopeExclusions ?? []).filter((exclusion) => exclusion.aspect === aspect);
+  const candidates = scopeCandidates(aspect, posLink, ieLink);
+  const recorded = [...included, ...exclusions.map((exclusion) => exclusion.item)]
+    .filter((item) => item.trim().length > 0 && !candidates.some((candidate) => scopeRowMatches(candidate, item)));
+  const extras: EsScopeCandidate[] = [];
+  for (const item of recorded) {
+    if (!extras.some((candidate) => scopeRowMatches(candidate, item))) extras.push({ key: item, label: item });
+  }
+  extras.sort((left, right) => left.label.localeCompare(right.label));
+  return [...candidates, ...extras].map((row) => {
+    const exclusion = exclusions.find((entry) => scopeRowMatches(row, entry.item));
+    const state: EsScopeState = included.some((item) => scopeRowMatches(row, item))
+      ? "included"
+      : exclusion !== undefined ? "excluded" : "unset";
+    return { key: row.key, label: row.label, ...(sameScopeItem(row.key, row.label) ? {} : { detail: row.key }), state, reason: exclusion?.reason ?? "" };
+  });
+}
+
+function scopeSummaryOf(rows: readonly EsScopeRowView[]): EsScopeSummary {
+  const included = rows.filter((row) => row.state === "included");
+  const others = rows.length - included.length;
+  const first = included[0];
+  const text = rows.length === 0
+    ? "None recorded"
+    : first === undefined
+      ? "None"
+      : included.length === 1
+        ? first.label
+        : included.length === rows.length ? `All ${rows.length}` : `${included.length} of ${rows.length}`;
+  return { included: text, notIncluded: others === 0 ? "None" : String(others) };
+}
+
+function withScopeState(es: EventSequenceAnalysis, aspect: EsScopeAspect, row: EsScopeRowView, next: EsScopeState): EventSequenceAnalysis {
+  const candidate: EsScopeCandidate = { key: row.key, label: row.label };
+  const all = es.scopeDefinition.scopeExclusions ?? [];
+  const previous = all.find((exclusion) => exclusion.aspect === aspect && scopeRowMatches(candidate, exclusion.item));
+  const included = scopeIncludedList(es.scopeDefinition, aspect).filter((item) => !scopeRowMatches(candidate, item));
+  const exclusions = all.filter((exclusion) => exclusion.aspect !== aspect || !scopeRowMatches(candidate, exclusion.item));
+  if (next === "included") included.push(row.key);
+  if (next === "excluded") exclusions.push({ aspect, item: row.key, reason: previous?.reason ?? "" });
+  return { ...es, scopeDefinition: { ...withScopeIncludedList(es.scopeDefinition, aspect, included), scopeExclusions: exclusions } };
+}
+
+function withScopeReason(es: EventSequenceAnalysis, aspect: EsScopeAspect, row: EsScopeRowView, reason: string): EventSequenceAnalysis {
+  const candidate: EsScopeCandidate = { key: row.key, label: row.label };
+  return {
+    ...es,
+    scopeDefinition: {
+      ...es.scopeDefinition,
+      scopeExclusions: (es.scopeDefinition.scopeExclusions ?? []).map((exclusion) => (
+        exclusion.aspect === aspect && scopeRowMatches(candidate, exclusion.item) ? { ...exclusion, reason } : exclusion
+      )),
+    },
+  };
+}
+
+export {
+  esWithLinkedScope,
+  esWithoutLinkedScope,
+  scopeLinked,
+  scopeRowsView,
+  scopeSummaryOf,
+  withScopeReason,
+  withScopeState,
+  type EsScopeRowView,
+  type EsScopeState,
+};

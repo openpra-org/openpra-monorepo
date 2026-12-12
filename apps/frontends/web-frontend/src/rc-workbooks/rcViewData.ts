@@ -11,19 +11,18 @@ interface RcStep {
   status: StepStatus;
   excluded?: boolean;
   se?: RcSubElement;
-  seTone?: SubElementTone;
   terminal?: boolean;
 }
 
 const RC_STEPS: RcStep[] = [
-  { id: "scope", num: "01", se: "RCRE", seTone: "primary", label: "Scope", sub: "Receive the source term", status: "idle" },
-  { id: "protective", num: "02", se: "RCPA", seTone: "site", label: "Protective Actions & Site", sub: "Model the people (A, B)", status: "idle" },
-  { id: "weather", num: "03", se: "RCME", seTone: "atmos", label: "Meteorology", sub: "Compile the weather (A, B)", status: "idle" },
-  { id: "dispersion", num: "04", se: "RCAD", seTone: "atmos", label: "Atmospheric Dispersion", sub: "Transport the plume (A to F)", status: "idle" },
-  { id: "dose", num: "05", se: "RCDO", seTone: "health", label: "Dosimetry", sub: "Concentration to dose (A to C)", status: "idle" },
-  { id: "health", num: "06", se: "RCHE", seTone: "health", label: "Health Effects", sub: "Dose to risk (A to C)", status: "idle" },
-  { id: "economics", num: "07", se: "RCEC", seTone: "site", label: "Economic Factors", sub: "Regional inputs and cost parameters", status: "idle" },
-  { id: "quantify", num: "08", se: "RCQ", seTone: "credit", label: "Quantification", sub: "Integrate and own it (A to D)", status: "idle" },
+  { id: "scope", num: "01", se: "RCRE", label: "Scope", sub: "Receive the source term", status: "idle" },
+  { id: "protective", num: "02", se: "RCPA", label: "Protective Actions & Site", sub: "Model the people (A, B)", status: "idle" },
+  { id: "weather", num: "03", se: "RCME", label: "Meteorology", sub: "Compile the weather (A, B)", status: "idle" },
+  { id: "dispersion", num: "04", se: "RCAD", label: "Atmospheric Dispersion", sub: "Transport the plume (A to F)", status: "idle" },
+  { id: "dose", num: "05", se: "RCDO", label: "Dosimetry", sub: "Concentration to dose (A to C)", status: "idle" },
+  { id: "health", num: "06", se: "RCHE", label: "Health Effects", sub: "Dose to risk (A to C)", status: "idle" },
+  { id: "economics", num: "07", se: "RCEC", label: "Economic Factors", sub: "Regional inputs and cost parameters", status: "idle" },
+  { id: "quantify", num: "08", se: "RCQ", label: "Quantification", sub: "Integrate and own it (A to D)", status: "idle" },
   { id: "handoff", num: "09", label: "Technical Element Handoff", sub: "Exported sections", status: "idle" },
   { id: "draft", num: "10", label: "Draft", sub: "Produce RC report", status: "idle", terminal: true },
   { id: "review", num: "11", label: "Review", sub: "Reviewer comments", status: "idle", terminal: true },

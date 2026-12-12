@@ -113,7 +113,6 @@ function excludedScopeSrs(da: DataAnalysis): Map<string, string> {
 
 function scopeItemsToComplete(da: DataAnalysis): string[] {
   const items: string[] = [];
-  if (da.praScope.trim().length === 0) items.push("Write the PRA scope.");
   for (const spec of DA_SCOPE_KINDS) {
     const decision = scopeDecisionOf(da, spec.kind);
     const label = spec.label.toLowerCase();
@@ -121,7 +120,6 @@ function scopeItemsToComplete(da: DataAnalysis): string[] {
     else if (!decision.included && (decision.exclusionReason ?? "").trim().length === 0) items.push(`Give a reason for excluding ${label}.`);
   }
   const plan = da.dataPlan ?? {};
-  if ((plan.freezeDate ?? "").length === 0) items.push("Set the data freeze date.");
   if (da.plantStage === "OPERATIONAL") {
     const start = plan.dataWindowStart ?? "";
     const end = plan.dataWindowEnd ?? "";

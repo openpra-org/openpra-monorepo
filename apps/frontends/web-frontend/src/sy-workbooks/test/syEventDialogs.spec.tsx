@@ -74,7 +74,6 @@ function makeAnalysis(repairModeled: boolean, event: Partial<BasicEvent> = {}): 
       implementsSrs: [],
       ...event,
     }],
-    systemToSafetyFunctionMappings: [],
     systemDependencies: [],
     commonCauseFailureGroups: [],
     humanFailureEventIntegrations: [],

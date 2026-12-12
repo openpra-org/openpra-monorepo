@@ -1,8 +1,9 @@
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { WorkbookInput } from "../workbooks/commitOnDeactivateFields";
-import { Fragment, JSX, useMemo, useState, useEffect } from "react";
+import { Fragment, JSX, useId, useMemo, useState, useEffect } from "react";
 import {
   InitiatingEventCategory,
+  type InitiatingEventsAnalysis,
   type InitiatorDefinition,
   type InitiatingEventGroup,
   type InitiatingEventFrequencyQuantification,
@@ -10,13 +11,14 @@ import {
   type InitiatingEventScreeningRecord,
   type HazardAnalysis,
 } from "interfaces-mef-types/ie/initiating-event-analysis";
+import type { PlantIdentity } from "interfaces-mef-types/technical-element";
 import type { FrequencyUnit } from "interfaces-mef-types/core/events";
 import type { UncertainExpression } from "interfaces-mef-types/core/uncertainty";
 import { ScreeningStatus } from "interfaces-mef-types/core/shared-patterns";
 import { IEIcon } from "./ieIcons";
 import { Badge } from "./ieShared";
 import { useIeWorkbook } from "./ieWorkbookContext";
-import { CAPABILITY_CATEGORIES, CATEGORY_COLORS, INITIATOR_CATEGORIES, categoryById, methodSpec, COMPLETENESS_CHECK_META, type CapabilityCategory, type Stage } from "./ieViewData";
+import { CAPABILITY_CATEGORIES, CATEGORY_COLORS, INITIATOR_CATEGORIES, PLANT_STAGES, categoryById, methodSpec, COMPLETENESS_CHECK_META, type CapabilityCategory, type Stage } from "./ieViewData";
 import { type CcScore } from "./ieSelectors";
 import {
   FaultTreeEditor,
@@ -37,7 +39,7 @@ import { FrequencyLawField } from "../newly-developed-methods/ie-frequency-quant
 import { expressionText } from "../newly-developed-methods/shared/uncertainText";
 import { generateIeReport, computeIeReportToc } from "./ieDocx";
 import { AutoTextarea } from "./ieDrawer";
-import { IeInterfaces, type IePosLinkActions } from "./ieInterfaces";
+import { IeSourcesCard, type IePosLinkActions } from "./ieInterfaces";
 import {
   daOptionKey,
   daParameterLabel,
@@ -115,221 +117,46 @@ function DispositionChip({ status }: { status: string }): JSX.Element {
   return <span className="poschip">{status}</span>;
 }
 
-interface ScreenProps {
-  ccId: string;
-  setCcId: (id: string) => void;
-  onAction: (msg: string) => void;
+const NO_PLANT_IDENTITY: PlantIdentity = { name: "", vendor: "", reactorType: "", thermalPower: "", primaryCoolant: "" };
+
+function withModulesPerPlant(ie: InitiatingEventsAnalysis, modules: number | undefined): InitiatingEventsAnalysis {
+  const identity = ie.metadata.plantIdentity;
+  if (identity === undefined && modules === undefined) return ie;
+  const { numberOfModules: _held, ...rest } = identity ?? NO_PLANT_IDENTITY;
+  return { ...ie, metadata: { ...ie.metadata, plantIdentity: modules === undefined ? rest : { ...rest, numberOfModules: modules } } };
 }
 
-interface EnrichedSource {
-  baseName: string;
-  state: string;
-  note: string;
-  barriers: string[];
-  mechCount: number;
-}
+function IePlantCard(): JSX.Element {
+  const { ie, editable, mutateIe } = useIeWorkbook();
+  const fieldId = useId();
+  const modules = ie.metadata.plantIdentity?.numberOfModules;
 
-const SOURCE_ENRICHMENT: Record<string, { state: string; note: string; barriers: string[] }> = {
-  "in-core fuel": {
-    state: "Operating + decay",
-    note: "Mixed-oxide SFR fuel, primary in-vessel inventory.",
-    barriers: ["Cladding", "Primary boundary", "Containment"],
-  },
-  "cover-gas argon": {
-    state: "Activated",
-    note: "Ex-core activated gas, a non-LWR-specific mobile source.",
-    barriers: ["Cover-gas boundary", "Containment"],
-  },
-  "spent fuel": {
-    state: "Decay",
-    note: "Tracked during refuelling and storage states (POS-05/06).",
-    barriers: ["Cladding", "Storage cover gas"],
-  },
-};
-
-function sourceBaseName(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed.endsWith(")")) return trimmed;
-  const open = trimmed.lastIndexOf(" (");
-  return open === -1 ? trimmed : trimmed.slice(0, open).trim();
-}
-
-function buildEnrichedSources(rawSources: { id: string; name: string; location: string; barriers: string[] }[], initiators: InitiatorDefinition[]): EnrichedSource[] {
-  const seen = new Set<string>();
-  const out: EnrichedSource[] = [];
-  for (const s of rawSources) {
-    const base = sourceBaseName(s.name);
-    const key = base.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const enrichKey = Object.keys(SOURCE_ENRICHMENT).find((k) => key.includes(k));
-    const enrich = enrichKey !== undefined ? SOURCE_ENRICHMENT[enrichKey] : undefined;
-    const barriers = enrich?.barriers ?? s.barriers;
-    const mechCount = initiators.filter((init) =>
-      init.barrierImpacts.some((bi) => barriers.some((b) => b.toLowerCase().includes(bi.barrierId.toLowerCase())))
-    ).length;
-    out.push({ baseName: base, state: enrich?.state ?? s.location, note: enrich?.note ?? "", barriers, mechCount });
+  function onModulesTyped(text: string): void {
+    if (!editable) return;
+    if (text.trim().length === 0) {
+      mutateIe((draft) => withModulesPerPlant(draft, undefined));
+      return;
+    }
+    const value = Number(text);
+    if (Number.isInteger(value) && value >= 1) mutateIe((draft) => withModulesPerPlant(draft, value));
   }
-  return out;
-}
-
-interface ScopeScreenProps extends ScreenProps {
-  stage: Stage;
-  setStage: (s: Stage) => void;
-  posLinks?: IePosLinkActions;
-}
-
-function ScopeScreen({ ccId, setCcId, stage, setStage, posLinks }: ScopeScreenProps): JSX.Element {
-  const { ie, posLink, editable, mutateIe } = useIeWorkbook();
-  const linked = posLink.linkedPosWorkbookId !== null;
-  const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-
-  const numberOfModules = ie.metadata.plantIdentity?.numberOfModules ?? 1;
-  const siteConfig: "single" | "multi" = numberOfModules > 1 ? "multi" : "single";
-  const setModules = (n: number): void => {
-    mutateIe((draft) => {
-      const pi = draft.metadata.plantIdentity;
-      if (pi === undefined) return draft;
-      return { ...draft, metadata: { ...draft.metadata, plantIdentity: { ...pi, numberOfModules: n } } };
-    });
-  };
-
-  const multiUnitText = siteConfig === "single" ? "Not applicable" : "In scope";
 
   return (
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Plant" level={3} /></div>
+      <div className="posfield ie-plant__field">
+        <label className="posfield__label" htmlFor={fieldId}>Modules per plant</label>
+        <WorkbookInput id={fieldId} className="posfield__input" type="number" min="1" step="1" value={modules ?? ""} disabled={!editable} onChange={(event) => onModulesTyped(event.target.value)} />
+      </div>
+    </div>
+  );
+}
+
+function ScopeScreen({ posLinks }: { posLinks?: IePosLinkActions }): JSX.Element {
+  return (
     <>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Interfaces" level={3} />
-        </div>
-        <p className="poscard__sub">Link the workbooks this analysis imports from.</p>
-        <IeInterfaces posLinks={posLinks} />
-      </div>
-
-      {/* ── Scope card ── */}
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Scope of this Initiating Event Analysis" level={3} />
-          {linked ? <Badge kind="ok">Synced from POS</Badge> : <Badge kind="warn">Not linked to POS</Badge>}
-        </div>
-        <p className="poscard__sub">
-          {linked
-            ? "Fields marked POS are inherited from the linked workbook. Switch to Manual to override."
-            : "No POS workbook linked yet. Fill fields manually, or link a POS workbook to inherit plant data."}
-        </p>
-        <div className="iefield-grid iefield-grid--3">
-
-          {/* Site configuration */}
-          <div className="iefield">
-            <label className="iefield__label" htmlFor="ie-scope-site">Site configuration</label>
-            <select id="ie-scope-site" className="iefield__select" value={siteConfig} disabled={!editable} onChange={(e) => setModules(e.target.value === "multi" ? Math.max(2, numberOfModules) : 1)}>
-              <option value="single">Single-unit site</option>
-              <option value="multi">Multi-unit site</option>
-            </select>
-          </div>
-
-          {/* Units at site */}
-          <div className="iefield">
-            <label className="iefield__label" htmlFor="ie-scope-units">Units at site</label>
-            {siteConfig === "single"
-              ? <WorkbookInput id="ie-scope-units" className="iefield__input iefield__input--locked" value="1" readOnly />
-              : <WorkbookInput id="ie-scope-units" className="iefield__input" type="number" min="2" max="6" value={numberOfModules} disabled={!editable} onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n) && n >= 2) setModules(Math.min(6, Math.round(n))); }} />}
-          </div>
-
-          {/* Multi-unit IE-A16 */}
-          <div className="iefield">
-            <label className="iefield__label">Multi-unit initiating events (IE-A16)</label>
-            <WorkbookInput className="iefield__input iefield__input--locked" value={multiUnitText} readOnly />
-          </div>
-
-        </div>
-
-      </div>
-
-      {/* ── Sources of radioactive material ── */}
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Sources of radioactive material" level={3} />
-        </div>
-        <p className="poscard__sub">For every radioactive source, IE identifies the mechanisms by which an initiating event could mobilise it past its barriers.</p>
-        {posLink.sources.length === 0 ? (
-          <p className="posmuted" style={{ margin: 0 }}>No sources yet. Link a POS workbook or add sources manually.</p>
-        ) : (
-          <table className="postable iesrc-table">
-            <thead>
-              <tr>
-                <th><div className="iesrc-th">Source <span className="ieprov ieprov--sm">POS-A3</span></div></th>
-                <th><div className="iesrc-th">Barriers <span className="ieprov ieprov--sm">POS-A3</span></div></th>
-                <th><div className="iesrc-th">Escape mechanisms <span className="ieprov ieprov--ie ieprov--sm">IE-A2</span></div></th>
-              </tr>
-            </thead>
-            <tbody>
-              {buildEnrichedSources(posLink.sources, ie.initiators).map((s) => (
-                <tr key={s.baseName}>
-                  <td>
-                    <div className="postable__name">{s.baseName}</div>
-                  </td>
-                  <td><div className="iesrc__chips">{s.barriers.map((b, i) => <span key={i} className="poschip">{b}</span>)}</div></td>
-                  <td>
-                    {s.mechCount > 0
-                      ? <><span className="iesrc__mech-n">{s.mechCount}</span> <span className="iesrc__mech-cap">identified</span></>
-                      : <span className="possubtle">None identified</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {/* ── Capability category ── */}
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Capability category" level={3} />
-          <Badge kind="progress">{cc.tag}</Badge>
-        </div>
-        <p className="poscard__sub">Sets how rigorous the search, grouping, and quantification must be.</p>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 4 }}>
-          {CAPABILITY_CATEGORIES.map((c) => {
-            const active = c.id === ccId;
-            return (
-              <button key={c.id} type="button" className="poscard" onClick={() => setCcId(c.id)}
-                style={{ textAlign: "left", cursor: "pointer", borderColor: active ? "var(--color-primary)" : undefined, boxShadow: active ? "0 0 0 3px var(--color-primary-focus)" : undefined, padding: 14 }}>
-                <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 4 }}>
-                  <span style={{ fontFamily: "var(--font-display)", fontWeight: 700, fontSize: 16, color: "var(--color-text)" }}>{c.name}</span>
-                  <span className="possubtle" style={{ fontSize: 12 }}>{c.tag}</span>
-                </div>
-                <div className="possubtle">{c.description}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* ── Plant stage ── */}
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Plant stage" level={3} /></div>
-        <div className="posrow posrow--wrap" style={{ gap: 12 }}>
-          {([
-            ["pre_operational", "Pre-operational", "Frequencies from generic, design-based, and similar-plant sources (IE-C2). No plant-specific operating history yet."],
-            ["operational", "Operational", "Plant-specific initiating-event history available; Bayesian-updated frequencies applicable (IE-C1/C6)."],
-          ] as [Stage, string, string][]).map(([val, title, body]) => (
-            <label
-              key={val}
-              className="poscard poscard--ghost"
-              style={{ flex: 1, minWidth: 260, cursor: "pointer", borderColor: stage === val ? "var(--color-primary)" : undefined, boxShadow: stage === val ? "0 0 0 3px var(--color-primary-focus)" : undefined }}
-            >
-              <div className="posrow" style={{ alignItems: "flex-start", gap: 12 }}>
-                <WorkbookInput type="radio" name="ie-plant-stage" value={val} checked={stage === val} onChange={() => setStage(val)} />
-                <div>
-                  <div style={{ fontWeight: 700, color: "var(--color-text)", fontSize: 14, marginBottom: 4 }}>{title}</div>
-                  <div className="possubtle" style={{ fontSize: 12.5, lineHeight: 1.5 }}>{body}</div>
-                </div>
-              </div>
-            </label>
-          ))}
-        </div>
-      </div>
+      <IeSourcesCard posLinks={posLinks} />
+      <IePlantCard />
     </>
   );
 }
@@ -1324,13 +1151,23 @@ function FrequencyScreen(): JSX.Element {
 function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
   cc: CapabilityCategory;
   scores: CcScore;
-  stage: string;
+  stage: Stage;
   onSubmitDraft: (ready: boolean) => void;
   canSubmit: boolean;
 }): JSX.Element {
-  const { ie, daFrequencies } = useIeWorkbook();
+  const { ie, daFrequencies, editable, mutateIe } = useIeWorkbook();
+  const ccFieldId = useId();
+  const stageFieldId = useId();
   const ready = scores.blocked === 0;
   const toc = computeIeReportToc(ie);
+  function onCcChange(id: string): void {
+    if (!editable) return;
+    mutateIe((draft) => ({ ...draft, capabilityCategory: id === "cc-i" ? "CC-I" : "CC-II" }));
+  }
+  function onStageChange(id: string): void {
+    if (!editable) return;
+    mutateIe((draft) => ({ ...draft, plantStage: id === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
+  }
   function downloadJson(): void {
     const blob = new Blob([JSON.stringify(ie, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -1361,8 +1198,18 @@ function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
       <div className="posgen__side">
         <div className="posgen__readout">
           <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
-          <div className="posgen__bar"><span className="posgen__bar-label">Capability category</span><span style={{ fontWeight: 700 }}>{cc.name} · {cc.tag}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Plant stage</span><span style={{ fontWeight: 700 }}>{stage === "pre_operational" ? "Pre-operational" : "Operational"}</span></div>
+          <div className="posgen__bar">
+            <label className="posgen__bar-label" htmlFor={ccFieldId}>Capability category</label>
+            <select id={ccFieldId} className="posfield__select ie-draft__select" value={cc.id} disabled={!editable} onChange={(e) => onCcChange(e.target.value)}>
+              {CAPABILITY_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.tag}</option>)}
+            </select>
+          </div>
+          <div className="posgen__bar">
+            <label className="posgen__bar-label" htmlFor={stageFieldId}>Plant stage</label>
+            <select id={stageFieldId} className="posfield__select ie-draft__select" value={stage} disabled={!editable} onChange={(e) => onStageChange(e.target.value)}>
+              {PLANT_STAGES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </div>
           <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
           {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
           {scores.blocked > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span><span className="posmono">{scores.blocked}</span></div>}
@@ -1403,5 +1250,4 @@ export {
   ScreeningScreen,
   FrequencyScreen,
   DraftScreen,
-  type ScreenProps,
 };

@@ -32,7 +32,7 @@ interface StepHeader {
 
 function headersFor(stepId: string): StepHeader {
   switch (stepId) {
-    case "scope": return { eyebrow: "Step 01 · RCRE", title: "Scope" };
+    case "scope": return { eyebrow: "Step 01", title: "Scope" };
     case "protective": return { eyebrow: "Step 02 · RCPA", title: "Site, Population & Response" };
     case "weather": return { eyebrow: "Step 03 · RCME", title: "Meteorology" };
     case "dispersion": return { eyebrow: "Step 04 · RCAD", title: "Atmospheric Dispersion" };
@@ -169,10 +169,7 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
               <button type="button" className={`posrail__step${active ? " posrail__step--active" : ""}${complete ? " posrail__step--complete" : ""}${idle && s.terminal === true ? " posrail__step--idle" : ""}${excluded ? " posrail__step--excluded" : ""}`} disabled={excluded} onClick={() => setStepId(s.id)}>
                 <span className="posrail__step-num">{complete ? <RCIcon.Check /> : s.num}</span>
                 <span>
-                  <span className="posrail__step-label">
-                    {s.label}
-                    {s.se !== undefined && <span className={`rcse rcse--${s.seTone ?? "primary"}`} style={{ marginLeft: 6 }}>{s.se}</span>}
-                  </span>
+                  <span className="posrail__step-label">{s.label}</span>
                   {excluded && <span className="posrail__step-sub">Excluded</span>}
                 </span>
                 <span className="posrail__step-warn" style={{ background: "transparent" }} />
@@ -188,11 +185,11 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
   );
 }
 
-function ConformanceDock({ ccId, site, checks, onGoToScope, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, site, checks, onChangeCategory, onClose, mobileOpen }: {
   ccId: string;
   site: SiteBasis;
   checks: RcStepChecks;
-  onGoToScope: () => void;
+  onChangeCategory: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
@@ -214,7 +211,7 @@ function ConformanceDock({ ccId, site, checks, onGoToScope, onClose, mobileOpen 
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onGoToScope}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -410,13 +407,7 @@ function RcWorkbench({
 
   function renderScreen(): JSX.Element {
     switch (stepId) {
-      case "scope":
-        return (
-          <>
-            <ScopeScreen ccId={ccId} setCcId={setCcId} site={site} setSite={setSite} openDrawer={setDrawer} />
-            {renderDocuments?.()}
-          </>
-        );
+      case "scope": return <ScopeScreen openDrawer={setDrawer} />;
       case "protective": return <ProtectiveScreen openDrawer={setDrawer} initialSiteTab={initialSiteTab} />;
       case "weather": return <WeatherScreen openDrawer={setDrawer} onReviewSite={() => { setInitialSiteTab("location"); setStepId("protective"); }} />;
       case "dispersion": return <DispersionScreen openDrawer={setDrawer} />;
@@ -425,7 +416,7 @@ function RcWorkbench({
       case "economics": return <EconomicsScreen openDrawer={setDrawer} />;
       case "quantify": return <QuantifyScreen key={caseView} openDrawer={setDrawer} onOpenStep={setStepId} initialCaseTab={caseView === "default" ? undefined : "prepared"} />;
       case "handoff": return <RcHandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} site={site} conformance={filterConformance(data.rc, ccId, site, checks)} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} />;
+      case "draft": return <DraftScreen cc={cc} scores={scores} site={site} conformance={filterConformance(data.rc, ccId, site, checks)} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
       case "review":
       case "approval": return (
         <InternalReviewScreen
@@ -498,7 +489,7 @@ function RcWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} site={site} checks={checks} onGoToScope={() => setStepId("scope")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} site={site} checks={checks} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

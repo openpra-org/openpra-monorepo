@@ -21,6 +21,13 @@ interface MsUpstream extends MsLinkedWorkbookData {
 }
 
 const MS_LINK_CODES: MsLinkCode[] = ["POS", "ES", "RI"];
+
+const MS_LINK_ROUTES: Record<MsLinkCode, string> = {
+  POS: "/pos-workbooks",
+  ES: "/es-workbooks",
+  RI: "/ri-workbooks",
+};
+
 const NO_MS_UPSTREAM: MsUpstream = { options: { POS: [], ES: [], RI: [] } };
 
 async function listMsLinkOptions(projectId: string): Promise<Record<MsLinkCode, Workbook[]>> {
@@ -54,6 +61,7 @@ function withMsLink(links: MsLinkedWorkbooks | undefined, code: MsLinkCode, work
 
 export {
   MS_LINK_CODES,
+  MS_LINK_ROUTES,
   NO_MS_UPSTREAM,
   listMsLinkOptions,
   loadMsLinkedWorkbooks,

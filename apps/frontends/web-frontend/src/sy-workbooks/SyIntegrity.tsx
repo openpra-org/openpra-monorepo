@@ -196,7 +196,7 @@ function IntegrityScreen({ sysId, setSysId, openDrawer, onOpenSystems }: {
 
         <section className="sy-review-section" aria-label="Component boundaries">
           <ReviewTitle title="Component boundaries" sr={operational ? "SY-A12" : "SY-A12 · A13"} />
-          {controlledParameters.length === 0 && !systemLevel && events.length > 0 && <p className="sy-review-empty">Link the DA workbook in Step 01 Interfaces to check each component against its data boundary.</p>}
+          {controlledParameters.length === 0 && !systemLevel && events.length > 0 && <p className="sy-review-empty">Link the DA workbook in Step 01 Sources to check each component against its data boundary.</p>}
           {rows.length === 0 ? (controlledParameters.length === 0 && !systemLevel && events.length > 0 ? null : <p className="sy-review-empty">{boundaryEmpty}</p>) : (
             <table className="sy-review-table sy-integrity-bounds" aria-label="Component boundaries">
               <thead><tr><th scope="col">Events</th><th scope="col">Data boundary</th><th scope="col">Review</th><th scope="col" className="sy-review-edit" aria-label="Actions" /></tr></thead>

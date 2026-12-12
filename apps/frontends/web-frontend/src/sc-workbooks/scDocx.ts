@@ -70,7 +70,7 @@ function buildChildren(a: SuccessCriteriaDevelopment, final: boolean, points: Re
   out.push(
     new Paragraph({ children: [new TextRun({ text: `${a.name} — ${stageLabel} PRA Model`, bold: true, size: 48 })], spacing: { after: 60 } }),
     new Paragraph({ children: [new TextRun({ text: "Preliminary Success Criteria Development", size: 28, color: "4C4452" })], spacing: { after: 120 } }),
-    para(`Capability category target: ${ccLabel}. Scope: ${a.praScope}`),
+    para(`Capability category target: ${ccLabel}.`),
     para(final ? "Status: final — all required items satisfied." : "Status: draft — open items flagged inline."),
   );
 
@@ -80,8 +80,6 @@ function buildChildren(a: SuccessCriteriaDevelopment, final: boolean, points: Re
   out.push(heading("Introduction", HeadingLevel.HEADING_1));
   out.push(heading("Purpose", HeadingLevel.HEADING_2));
   out.push(para(doc.processDescription));
-  out.push(heading("Scope", HeadingLevel.HEADING_2));
-  out.push(para(a.praScope));
   out.push(heading("Relationship to other documents", HeadingLevel.HEADING_2));
   out.push(para(doc.praTaskInterfaces));
   out.push(heading("Document layout", HeadingLevel.HEADING_2));

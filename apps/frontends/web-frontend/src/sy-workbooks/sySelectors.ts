@@ -147,7 +147,7 @@ function stepsFromMef(
   uncertaintyReadiness: ReadonlyMap<string, RunState> = new Map(),
 ): SyStep[] {
   const base = stepsForPersona(persona);
-  const scopeComplete = sy.praScope.length > 0 || sy.systemDefinitions.length > 0;
+  const scopeComplete = sy.systemDefinitions.length > 0;
   const modelsComplete = sy.systemLogicModels.length > 0;
   const failuresComplete = sy.systemDefinitions.length > 0 && sy.systemDefinitions.every((system) =>
     [system.justificationForExclusionOfComponents, system.flowDiversionConsiderations, system.functionLossConditions].some((items) => (items ?? []).length > 0));

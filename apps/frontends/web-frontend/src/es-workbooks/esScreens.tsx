@@ -6,9 +6,12 @@ import { Fragment, JSX, useEffect, useId, useMemo, useRef, useState } from "reac
 import { ESIcon } from "./esIcons";
 import { Badge, fmtImportance } from "./esShared";
 import {
+  CAPABILITY_CATEGORIES,
   ES_RELEASE_CATEGORIES,
   ES_DEPENDENCY_TYPES,
+  PLANT_STAGES,
   type CapabilityCategory,
+  type Stage,
 } from "./esViewData";
 import { type Dependency, DependencyType, type ReleaseCategoryMapping, type EventSequenceFamily, type EventSequenceScreeningRecord, type EventSequenceAnalysis, type EsEndStateDefinition, type EsEndStateKind, type EventTree, type EventTreeOutcome, eventTreeOutcomeRank } from "interfaces-mef-types/es/event-sequence-analysis";
 import type { SystemsAnalysis } from "interfaces-mef-types/sy/systems-analysis";
@@ -1083,16 +1086,27 @@ function ScreeningScreen(): JSX.Element {
   );
 }
 
-function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
+function DraftScreen({ cc, scores, onSubmitDraft, canSubmit, documents }: {
   cc: CapabilityCategory;
   scores: CcScore;
-  stage: string;
   onSubmitDraft: (ready: boolean) => void;
   canSubmit: boolean;
+  documents: JSX.Element | null;
 }): JSX.Element {
-  const { es } = useEsWorkbook();
+  const { es, editable, mutateEs } = useEsWorkbook();
   const readLinked = useLinkedRevisionsReader();
+  const ccFieldId = useId();
+  const stageFieldId = useId();
   const ready = scores.blocked === 0;
+  const stage: Stage = es.plantStage === "OPERATIONAL" ? "operational" : "pre_operational";
+  function onCcChange(id: string): void {
+    if (!editable) return;
+    mutateEs((draft) => ({ ...draft, capabilityCategory: id === "cc-i" ? "CC-I" : "CC-II" }));
+  }
+  function onStageChange(id: string): void {
+    if (!editable) return;
+    mutateEs((draft) => ({ ...draft, plantStage: id === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
+  }
   function downloadJson(): void {
     const blob = new Blob([stringifyJson(es, 2)!], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -1131,43 +1145,56 @@ function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
     ["References", "12"],
   ];
   return (
-    <div className="posgen">
-      <div className="posgen__preview" aria-hidden="true">
-        <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
-        <h1>{es.name}</h1>
-        <h2>Preliminary Event Sequence Analysis</h2>
-        <h3>Table of contents</h3>
-        <div className="posgen__preview-toc">
-          {TOC_ITEMS.map(([t, p], i) => (<div key={i} className="posgen__preview-toc-row"><span>{t}</span><span>{p}</span></div>))}
-        </div>
-      </div>
-
-      <div className="posgen__side">
-        <div className="posgen__readout">
-          <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
-          <div className="posgen__bar"><span className="posgen__bar-label">Capability category</span><span style={{ fontWeight: 700 }}>{cc.name} · {cc.tag}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Plant stage</span><span style={{ fontWeight: 700 }}>{stage === "pre_operational" ? "Pre-operational" : "Operational"}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
-          {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
-          {scores.blocked > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span><span className="posmono">{scores.blocked}</span></div>}
+    <div className="es-draft">
+      <div className="posgen">
+        <div className="posgen__preview" aria-hidden="true">
+          <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
+          <h1>{es.name}</h1>
+          <h2>Preliminary Event Sequence Analysis</h2>
+          <h3>Table of contents</h3>
+          <div className="posgen__preview-toc">
+            {TOC_ITEMS.map(([t, p], i) => (<div key={i} className="posgen__preview-toc-row"><span>{t}</span><span>{p}</span></div>))}
+          </div>
         </div>
 
-        <div className="posgen__readout">
-          <WorkbookSectionHeading title="Draft submission" level={3} className="posgen__readout-h" />
-          <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
-            {ready
-              ? <>All items pass at <strong>{cc.name}</strong>, so making the draft locks Steps 1-8 and moves the workbook to <strong>Internal Technical Review</strong>.</>
-              : <>{scores.warn} item{scores.warn === 1 ? "" : "s"} need attention, so you can still make a working draft, but it cannot be approved until they are fixed.</>}
-          </p>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {canSubmit && (
-              <button type="button" className="posnav__btn posnav__btn--primary" onClick={() => onSubmitDraft(ready)}><ESIcon.Send /> Submit draft to internal review</button>
-            )}
-            <button type="button" className="posnav__btn" onClick={() => { void readLinked().then((linked) => generateEsReport(es, ready, linked)); }}><ESIcon.Download /> Download draft (.docx)</button>
-            <button type="button" className="posnav__btn" onClick={downloadJson}><ESIcon.Download /> Download JSON</button>
+        <div className="posgen__side">
+          <div className="posgen__readout">
+            <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
+            <div className="posgen__bar">
+              <label className="posgen__bar-label" htmlFor={ccFieldId}>Capability category</label>
+              <select id={ccFieldId} className="posfield__select es-draft__select" value={cc.id} disabled={!editable} onChange={(event) => onCcChange(event.target.value)}>
+                {CAPABILITY_CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.name} · {category.tag}</option>)}
+              </select>
+            </div>
+            <div className="posgen__bar">
+              <label className="posgen__bar-label" htmlFor={stageFieldId}>Plant stage</label>
+              <select id={stageFieldId} className="posfield__select es-draft__select" value={stage} disabled={!editable} onChange={(event) => onStageChange(event.target.value)}>
+                {PLANT_STAGES.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </select>
+            </div>
+            <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
+            {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
+            {scores.blocked > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span><span className="posmono">{scores.blocked}</span></div>}
+          </div>
+
+          <div className="posgen__readout">
+            <WorkbookSectionHeading title="Draft submission" level={3} className="posgen__readout-h" />
+            <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
+              {ready
+                ? <>All items pass at <strong>{cc.name}</strong>, so making the draft locks Steps 1-8 and moves the workbook to <strong>Internal Technical Review</strong>.</>
+                : <>{scores.warn} item{scores.warn === 1 ? "" : "s"} need attention, so you can still make a working draft, but it cannot be approved until they are fixed.</>}
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {canSubmit && (
+                <button type="button" className="posnav__btn posnav__btn--primary" onClick={() => onSubmitDraft(ready)}><ESIcon.Send /> Submit draft to internal review</button>
+              )}
+              <button type="button" className="posnav__btn" onClick={() => { void readLinked().then((linked) => generateEsReport(es, ready, linked)); }}><ESIcon.Download /> Download draft (.docx)</button>
+              <button type="button" className="posnav__btn" onClick={downloadJson}><ESIcon.Download /> Download JSON</button>
+            </div>
           </div>
         </div>
       </div>
+      {documents}
     </div>
   );
 }

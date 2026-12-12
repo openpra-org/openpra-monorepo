@@ -70,6 +70,7 @@ interface EsPosLinkStatus {
   linkedName: string | null;
   states: ImportedPosState[];
   sources: ImportedPosSource[];
+  barriers: string[];
 }
 
 interface AvailablePosWorkbook {

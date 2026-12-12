@@ -53,12 +53,16 @@ interface CapabilityCategory {
   id: string;
   name: string;
   tag: string;
-  description: string;
 }
 
 const CAPABILITY_CATEGORIES: CapabilityCategory[] = [
-  { id: "cc-i", name: "CC-I", tag: "Bounding", description: "Coarse search, generic data, bounding grouping." },
-  { id: "cc-ii", name: "CC-II", tag: "Plant-specific", description: "Plant-specific search and data, with uncertainty on risk-significant initiators." },
+  { id: "cc-i", name: "CC-I", tag: "Bounding" },
+  { id: "cc-ii", name: "CC-II", tag: "Plant-specific" },
+];
+
+const PLANT_STAGES: { id: Stage; name: string }[] = [
+  { id: "pre_operational", name: "Pre-operational" },
+  { id: "operational", name: "Operational" },
 ];
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -233,6 +237,7 @@ export {
   IE_PERSONAS,
   IE_PERSONA_STEPS,
   CAPABILITY_CATEGORIES,
+  PLANT_STAGES,
   CATEGORY_COLORS,
   INITIATOR_CATEGORIES,
   CONFORMANCE_ITEMS,

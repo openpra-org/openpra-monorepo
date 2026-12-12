@@ -71,7 +71,7 @@ function buildChildren(a: RadiologicalConsequenceAnalysis, final: boolean, confo
   out.push(
     new Paragraph({ children: [new TextRun({ text: `${a.name} — ${siteLabel}`, bold: true, size: 48 })], spacing: { after: 60 } }),
     new Paragraph({ children: [new TextRun({ text: "Preliminary Radiological Consequence Analysis", size: 28, color: "4C4452" })], spacing: { after: 120 } }),
-    para(`Capability category target: ${ccLabel}. Scope: ${a.praScope}`),
+    para(`Capability category target: ${ccLabel}.`),
     para(final ? "Status: final — all required items satisfied." : "Status: draft — open items flagged inline."),
   );
 
@@ -86,7 +86,6 @@ function buildChildren(a: RadiologicalConsequenceAnalysis, final: boolean, confo
   out.push(para(doc.praTaskInterfaces));
   out.push(heading("Consequence Metrics", HeadingLevel.HEADING_2));
   const metrics = a.scope.metrics ?? [];
-  if (a.scope.metricSelectionApplicationBasis?.trim()) out.push(para(a.scope.metricSelectionApplicationBasis));
   if (metrics.length) {
     out.push(dataTable(
       ["Metric", "Quantity", "Receptors", "Exposure window", "Protective actions", "Statistics"],

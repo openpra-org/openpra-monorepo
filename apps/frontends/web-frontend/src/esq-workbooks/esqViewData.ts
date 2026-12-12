@@ -14,21 +14,20 @@ interface EsqStep {
   num: string;
   label: string;
   sub: string;
-  hlr?: string;
   status: StepStatus;
   terminal?: boolean;
 }
 
 const ESQ_STEPS: EsqStep[] = [
-  { id: "scope", num: "01", label: "Scope", sub: "Links · coverage · plan", hlr: "ESQ-A", status: "idle" },
-  { id: "model", num: "02", label: "Model", sub: "Sequences · links · values", hlr: "ESQ-A", status: "idle" },
-  { id: "barriers", num: "03", label: "Barriers and phenomena", sub: "Cells · credits", hlr: "ESQ-C", status: "idle" },
-  { id: "logic", num: "04", label: "Logic rules", sub: "Flags · loops · exclusions · recovery · HFE dependence", hlr: "ESQ-B", status: "idle" },
-  { id: "solve", num: "05", label: "Solve and converge", sub: "Runs · trees · families · cut sets", hlr: "ESQ-B", status: "idle" },
-  { id: "results", num: "06", label: "Results review", sub: "Consistency · contributors · importance", hlr: "ESQ-D", status: "idle" },
-  { id: "uncert", num: "07", label: "Uncertainty", sub: "Inputs · shared draws · families", hlr: "ESQ-E", status: "idle" },
-  { id: "sens", num: "08", label: "Sensitivity", sub: "Register · cases · pre-operational", hlr: "ESQ-E", status: "idle" },
-  { id: "handoff", num: "09", label: "Technical Element Handoff", sub: "Exported sections", hlr: "ESQ-F", status: "idle" },
+  { id: "scope", num: "01", label: "Scope", sub: "Links · coverage · plan", status: "idle" },
+  { id: "model", num: "02", label: "Model", sub: "Sequences · links · values", status: "idle" },
+  { id: "barriers", num: "03", label: "Barriers and phenomena", sub: "Cells · credits", status: "idle" },
+  { id: "logic", num: "04", label: "Logic rules", sub: "Flags · loops · exclusions · recovery · HFE dependence", status: "idle" },
+  { id: "solve", num: "05", label: "Solve and converge", sub: "Runs · trees · families · cut sets", status: "idle" },
+  { id: "results", num: "06", label: "Results review", sub: "Consistency · contributors · importance", status: "idle" },
+  { id: "uncert", num: "07", label: "Uncertainty", sub: "Inputs · shared draws · families", status: "idle" },
+  { id: "sens", num: "08", label: "Sensitivity", sub: "Register · cases · pre-operational", status: "idle" },
+  { id: "handoff", num: "09", label: "Technical Element Handoff", sub: "Exported sections", status: "idle" },
   { id: "draft", num: "10", label: "Draft", sub: "Produce ESQ report (F)", status: "idle", terminal: true },
   { id: "review", num: "11", label: "Review", sub: "Reviewer comments", status: "idle", terminal: true },
   { id: "approval", num: "12", label: "Approval", sub: "Everyone signs", status: "idle", terminal: true },
@@ -60,12 +59,11 @@ interface CapabilityCategory {
   id: string;
   name: string;
   tag: string;
-  description: string;
 }
 
 const CAPABILITY_CATEGORIES: CapabilityCategory[] = [
-  { id: "cc-i", name: "CC-I", tag: "Point estimate", description: "Calculate a point estimate of each family frequency from point-estimate inputs." },
-  { id: "cc-ii", name: "CC-II", tag: "Mean with SOKC", description: "Quantify the mean by propagating the risk-significant parameter distributions with the state-of-knowledge correlation accounted for." },
+  { id: "cc-i", name: "CC-I", tag: "Point estimate" },
+  { id: "cc-ii", name: "CC-II", tag: "Mean with SOKC" },
 ];
 
 type Stage = "pre_operational" | "operational";
@@ -191,23 +189,24 @@ function buildConformanceItems(): ConformanceItem[] {
 
 const CONFORMANCE_ITEMS: ConformanceItem[] = buildConformanceItems();
 
-interface EsqLinkTile {
+interface EsqLinkSource {
   code: EsqLinkCode;
-  label: string;
-  name: string;
+  route: string;
 }
 
-const ESQ_LINK_TILES: EsqLinkTile[] = [
-  { code: "ES", label: "ES", name: "Event Sequence Analysis" },
-  { code: "SY", label: "SY", name: "Systems Analysis" },
-  { code: "DA", label: "DA", name: "Data Analysis" },
-  { code: "HRA", label: "HR", name: "Human Reliability" },
-  { code: "IE", label: "IE", name: "Initiating Events" },
-  { code: "POS", label: "POS", name: "Plant Operating States" },
-  { code: "SC", label: "SC", name: "Success Criteria" },
-  { code: "HS", label: "HS", name: "Hazards Screening" },
-  { code: "RI", label: "RI", name: "Risk Integration" },
+const ESQ_LINK_SOURCES: EsqLinkSource[] = [
+  { code: "ES", route: "/es-workbooks" },
+  { code: "SY", route: "/sy-workbooks" },
+  { code: "DA", route: "/da-workbooks" },
+  { code: "HRA", route: "/hr-workbooks" },
+  { code: "IE", route: "/ie-workbooks" },
+  { code: "POS", route: "/pos-workbooks" },
+  { code: "SC", route: "/sc-workbooks" },
+  { code: "HS", route: "/hazards-screening-analysis-workbooks" },
+  { code: "RI", route: "/ri-workbooks" },
 ];
+
+const ESQ_HS_READS: string[] = ["Uncertainty", "Assumptions"];
 
 const EXAMPLE_VARIANT_LABELS: Record<string, string> = {
   htgr: "Generic HTGR",
@@ -275,12 +274,6 @@ const ESQ_PLAN_LABELS: Record<EsqPlanKey, string> = {
   convergenceStepPercent: "Convergence step",
 };
 
-const ESQ_PLAN_SOURCES: Record<EsqPlanKey, string> = {
-  stateWeighting: "RA-S-1.4 definitions",
-  reportingFloorPerYear: "RI-A4 · RG 1.247",
-  convergenceStepPercent: "ESQ-N-4 example",
-};
-
 const ESQ_MODEL_ELEMENTS: EsqModelElement[] = ["ES", "SY", "DA", "HRA", "IE", "POS", "SC"];
 
 const MODEL_ELEMENT_LABELS: Record<EsqModelElement, string> = {
@@ -307,9 +300,9 @@ const EVIDENCE_KIND_LABELS: Record<string, string> = {
   EXPERT_JUDGMENT: "6 · Expert judgment",
 };
 
-const PLANT_STAGES: { id: Stage; title: string; body: string }[] = [
-  { id: "pre_operational", title: "Pre-operational", body: "Design calculations and borrowed data stand in for the as-built plant. Assumptions that must close before operation are listed." },
-  { id: "operational", title: "Operational", body: "The as-built, as-operated plant and its records confirm the model and its results." },
+const PLANT_STAGES: { id: Stage; title: string }[] = [
+  { id: "pre_operational", title: "Pre-operational" },
+  { id: "operational", title: "Operational" },
 ];
 
 const CONTRIBUTOR_TYPE_LABELS: Record<string, string> = {
@@ -391,7 +384,7 @@ export type {
   ConformanceStatus,
   Stage,
   EsqLinkRequest,
-  EsqLinkTile,
+  EsqLinkSource,
   EsqScopeAspectSpec,
   EsqPlanKey,
 };
@@ -402,14 +395,14 @@ export {
   ESQ_PERSONA_STEPS,
   CAPABILITY_CATEGORIES,
   CONFORMANCE_ITEMS,
-  ESQ_LINK_TILES,
+  ESQ_LINK_SOURCES,
+  ESQ_HS_READS,
   ESQ_HAZARD_GROUPS,
   ESQ_EXTERNAL_HAZARD_GROUPS,
   ESQ_SCOPE_ASPECTS,
   FREQUENCY_UNIT_OPTIONS,
   STATE_WEIGHTING_OPTIONS,
   ESQ_PLAN_LABELS,
-  ESQ_PLAN_SOURCES,
   ESQ_MODEL_ELEMENTS,
   MODEL_ELEMENT_LABELS,
   END_STATE_LABELS,

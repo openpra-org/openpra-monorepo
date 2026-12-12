@@ -540,6 +540,14 @@ export interface EsLinkedWorkbooks {
   HRA?: string;
 }
 
+export type EsScopeAspect = "OPERATING_STATE" | "INITIATOR_GROUP" | "SOURCE" | "BARRIER";
+
+export interface EsScopeExclusion {
+  aspect: EsScopeAspect;
+  item: string;
+  reason: string;
+}
+
 export interface EventSequenceAnalysis
   extends TechnicalElement<TechnicalElementTypes.EVENT_SEQUENCE_ANALYSIS> {
   praScope: string;
@@ -550,6 +558,7 @@ export interface EventSequenceAnalysis
     initiatingEventIds: InitiatingEventReference[];
     radioactiveMaterialSources: string[];
     radionuclideBarriers: string[];
+    scopeExclusions?: EsScopeExclusion[];
   };
   keySafetyFunctions: KeySafetyFunction[];
   exampleDocuments?: ExampleDocumentRef[];

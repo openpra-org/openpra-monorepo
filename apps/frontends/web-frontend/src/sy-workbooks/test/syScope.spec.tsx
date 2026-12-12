@@ -25,7 +25,6 @@ function workbook(id: string, name: string, elementCode: string): Workbook {
 
 function makeAnalysis(overrides: Partial<SystemsAnalysis> = {}): SystemsAnalysis {
   return {
-    praScope: "Full-scope systems analysis.",
     plantStage: "PRE_OPERATIONAL",
     systemDefinitions: [
       {
@@ -51,9 +50,6 @@ function makeAnalysis(overrides: Partial<SystemsAnalysis> = {}): SystemsAnalysis
         implementsSrs: [],
       },
     ],
-    systemToSafetyFunctionMappings: [
-      { uuid: `MAP-${PUMP_SYSTEM}`, systemReference: PUMP_SYSTEM, safetyFunctions: ["SF-DHR"], eventSequences: [], implementsSrs: [] },
-    ],
     systemLogicModels: [],
     systemBasicEvents: [],
     systemDependencies: [],
@@ -72,7 +68,8 @@ const LINKS: SyLinkedInputs = {
   scMissionTimeTable: new Map(),
   posStates: [],
   esSafetyFunctions: [
-    { id: "SF-DHR", name: "Core heat removal", supportingSystems: ["Shutdown cooling system"] },
+    { id: "SF-DHR", name: "Core heat removal", supportingSystems: ["Component cooling water (CCW)"] },
+    { id: "SF-HPB", name: "Pressure boundary", supportingSystems: ["Shutdown cooling system"] },
   ],
   esInitiatingEvents: [],
 };
@@ -94,18 +91,16 @@ jest.mock("../syWorkbookContext", () => ({
   useSyWorkbook: () => mockContext,
 }));
 
-function renderScope({ sy = makeAnalysis(), links = null, editable = true, openDrawer = jest.fn(), setStage = jest.fn(), onOpenSystems, systemsFocus, onSystemsFocused }: {
+function renderScope({ sy = makeAnalysis(), links = null, editable = true, openDrawer = jest.fn(), systemsFocus, onSystemsFocused }: {
   sy?: SystemsAnalysis;
   links?: SyLinkedInputs | null;
   editable?: boolean;
   openDrawer?: jest.Mock;
-  setStage?: jest.Mock;
-  onOpenSystems?: jest.Mock;
   systemsFocus?: boolean;
   onSystemsFocused?: jest.Mock;
 } = {}): void {
   mockContext = { sy, links, editable, mutateSy: mockMutateSy, upstream: UPSTREAM };
-  render(<ScopeScreen ccId="cc-ii" setCcId={jest.fn()} stage="pre_operational" setStage={setStage} onAction={jest.fn()} openDrawer={openDrawer} onOpenSystems={onOpenSystems} systemsFocus={systemsFocus} onSystemsFocused={onSystemsFocused} />);
+  render(<ScopeScreen openDrawer={openDrawer} systemsFocus={systemsFocus} onSystemsFocused={onSystemsFocused} />);
 }
 
 function applyLastMutation(base: SystemsAnalysis): SystemsAnalysis {
@@ -117,49 +112,61 @@ function applyLastMutation(base: SystemsAnalysis): SystemsAnalysis {
 describe("SY Scope step", () => {
   beforeEach(() => jest.clearAllMocks());
 
+  it("lists each source element with its workbook, the sections SY reads and an Open link", () => {
+    renderScope({ sy: makeAnalysis({ linkedWorkbooks: { ES: "es-1" } }), links: LINKS });
+
+    expect(screen.getAllByRole("table").map((table) => table.getAttribute("aria-label"))).toEqual(["Sources", "Systems in scope"]);
+    const sources = screen.getByRole("table", { name: "Sources" });
+    const rows = within(sources).getAllByRole("row").slice(1);
+    expect(rows.map((row) => within(row).getAllByRole("cell")[0]?.textContent)).toEqual(["ES", "SC", "POS", "DA", "HR"]);
+    expect(within(sources).getByRole("combobox", { name: "ES workbook" })).toHaveValue("es-1");
+    expect(within(sources).getByText("Safety functions")).toBeInTheDocument();
+    expect(within(sources).getByRole("combobox", { name: "SC workbook" })).toBeDisabled();
+    expect(within(sources).getByRole("combobox", { name: "SC workbook" })).toHaveDisplayValue("No SC workbooks in this project");
+    expect(within(sources).getAllByRole("link")).toHaveLength(1);
+    expect(within(sources).getByRole("link", { name: "Open" })).toHaveAttribute("href", "/es-workbooks/es-1");
+  });
+
+  it("names a linked workbook that is not in this project and gives it no Open link", () => {
+    renderScope({ sy: makeAnalysis({ linkedWorkbooks: { DA: "da-gone" } }) });
+
+    const sources = screen.getByRole("table", { name: "Sources" });
+    expect(within(sources).getByRole("combobox", { name: "DA workbook" })).toHaveDisplayValue("DA workbook not in this project");
+    expect(within(sources).queryByRole("link", { name: "Open" })).not.toBeInTheDocument();
+  });
+
   it("links a source workbook for an upstream element", () => {
     const sy = makeAnalysis();
     renderScope({ sy });
 
-    const source = screen.getByRole("combobox", { name: "Source workbook" });
+    const source = screen.getByRole("combobox", { name: "ES workbook" });
     expect(source).toHaveValue("");
     fireEvent.change(source, { target: { value: "es-1" } });
     expect(applyLastMutation(sy).linkedWorkbooks).toEqual({ ES: "es-1" });
-  });
-
-  it("shows the linked workbook in the source workbook select", () => {
-    renderScope({ sy: makeAnalysis({ linkedWorkbooks: { ES: "es-1" } }), links: LINKS });
-
-    expect(screen.getByRole("combobox", { name: "Source workbook" })).toHaveValue("es-1");
-    expect(screen.getAllByRole("table").map((table) => table.getAttribute("aria-label"))).toEqual(["Systems in scope"]);
   });
 
   it("clears a link when Not linked is chosen", () => {
     const sy = makeAnalysis({ linkedWorkbooks: { ES: "es-1", POS: "pos-1" } });
     renderScope({ sy });
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Source workbook" }), { target: { value: "" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "ES workbook" }), { target: { value: "" } });
     expect(applyLastMutation(sy).linkedWorkbooks).toEqual({ POS: "pos-1" });
   });
 
-  it("commits the PRA scope text when the field loses focus", () => {
-    const sy = makeAnalysis();
-    renderScope({ sy });
+  it("shows each system's safety functions from the linked ES workbook by plain name", () => {
+    renderScope({ links: LINKS });
 
-    const scope = screen.getByRole("textbox", { name: "PRA scope" });
-    fireEvent.focus(scope);
-    fireEvent.change(scope, { target: { value: "Pre-operational systems analysis." } });
-    fireEvent.blur(scope);
-    expect(applyLastMutation(sy).praScope).toBe("Pre-operational systems analysis.");
+    const table = screen.getByRole("table", { name: "Systems in scope" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((row) => within(row).getAllByRole("cell")[1]?.textContent)).toEqual(["Core heat removal", "Not recorded"]);
+    expect(within(table).queryByText("SF-DHR · Core heat removal")).not.toBeInTheDocument();
   });
 
   it("opens a system's editor from its Edit button", () => {
     const openDrawer = jest.fn();
-    renderScope({ openDrawer, links: LINKS });
+    renderScope({ openDrawer });
 
-    const table = screen.getByRole("table", { name: "Systems in scope" });
-    expect(within(table).getByText("SF-DHR · Core heat removal")).toBeInTheDocument();
-    fireEvent.click(within(table).getByRole("button", { name: "Edit Fire water" }));
+    fireEvent.click(within(screen.getByRole("table", { name: "Systems in scope" })).getByRole("button", { name: "Edit Fire water" }));
     expect(openDrawer).toHaveBeenCalledWith({ kind: "system", id: NEW_SYSTEM });
   });
 
@@ -193,28 +200,6 @@ describe("SY Scope step", () => {
     expect(within(table).getByText("Justification required")).toBeInTheDocument();
   });
 
-  it("sets every system's information basis from the plant stage", () => {
-    const sy = makeAnalysis();
-    const setStage = jest.fn();
-    renderScope({ sy, setStage });
-
-    fireEvent.click(screen.getByRole("radio", { name: /Operational/ }));
-    const next = applyLastMutation(sy);
-    expect(setStage).toHaveBeenCalledWith("operational");
-    expect(next.plantStage).toBe("OPERATIONAL");
-    expect(next.systemDefinitions.map(({ informationBasis }) => informationBasis)).toEqual(["as-built-as-operated", "as-built-as-operated"]);
-  });
-
-  it("links the Interfaces hint to the Systems in scope section", () => {
-    const onOpenSystems = jest.fn();
-    renderScope({ onOpenSystems });
-
-    const link = screen.getByRole("link", { name: "Systems in scope" });
-    expect(link).toHaveAttribute("href", "?step=scope#sy-systems-in-scope");
-    fireEvent.click(link);
-    expect(onOpenSystems).toHaveBeenCalledTimes(1);
-  });
-
   it("scrolls to and focuses Systems in scope when asked", () => {
     const scrollIntoView = jest.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
@@ -232,6 +217,6 @@ describe("SY Scope step", () => {
     renderScope({ editable: false });
 
     expect(screen.queryByRole("button", { name: "Add system" })).not.toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Source workbook" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "ES workbook" })).toBeDisabled();
   });
 });

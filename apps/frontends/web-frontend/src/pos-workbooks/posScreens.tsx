@@ -1,5 +1,5 @@
 import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
-import { Fragment, JSX, useRef, useState } from "react";
+import { Fragment, JSX, useId, useRef, useState } from "react";
 import { type PosDocumentEntry } from "./posWorkbookApi";
 import { type PlantOperatingStatesAnalysis, type PlantEvolution, type PlantOperatingState, type PlantOperatingStateGroup, type ParameterRange, type ScreeningCriterion, type PosScreeningRecord, type PosSeparationRecord, type DemandTimeBasedRecord, type SubsumedPosRecord, type InterviewRecord, EvolutionType, OperatingMode } from "interfaces-mef-types/pos/plant-operating-state-analysis";
 import { type PlantIdentity } from "interfaces-mef-types/technical-element";
@@ -9,10 +9,11 @@ import { type Mutator } from "./useMefPatch";
 import { POSIcon } from "./posIcons";
 import { Badge } from "./posShared";
 import { PosSectionHeading } from "./posSectionHeading";
-import { PosInterfaces } from "./posInterfaces";
+import { PosSourcesCard } from "./posInterfaces";
 import { PreopAssumptionCard } from "./posPreopCard";
 import {
   CAPABILITY_CATEGORIES,
+  PLANT_STAGES,
   POS_DOCUMENTS,
   type CapabilityCategory,
   type CcScore,
@@ -42,12 +43,12 @@ import {
   decayHeatFromCurve,
   type DecayHeatMethod,
   preOpsForState,
-  ccScore,
   type Stage,
 } from "./posSelectors";
 import { usePosWorkbook } from "./posWorkbookContext";
 import { computePosReportToc } from "./posDocx";
 import { linkedDaOutage, outageDiffers, withOutageSource, type PosDaOutageOption } from "./posDaLinks";
+import "./css/posInterfaces.css";
 
 interface DrawerContext {
   kind: "state" | "evolution" | "group";
@@ -179,9 +180,10 @@ function stageToMef(stage: Stage): MefPlantStage {
   return stage === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL";
 }
 
-function SetupScreen({ ccId, setCcId, stage, setStage, onAction, mefPatch, mefPatchDebounced, canEdit }: ScreenProps): JSX.Element {
+function SetupScreen({ mefPatch, mefPatchDebounced, canEdit }: ScreenProps): JSX.Element {
   const { pos } = usePosWorkbook();
-  const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
+  const reactorTypeId = useId();
+  const thermalPowerId = useId();
   const pi = pos.metadata.plantIdentity ?? blankPlantIdentity();
   const isReal = mefPatch !== undefined;
 
@@ -190,287 +192,35 @@ function SetupScreen({ ccId, setCcId, stage, setStage, onAction, mefPatch, mefPa
     mefPatchDebounced((draft) => setPlantIdentityField(draft, key, value));
   }
 
-  function onScopeChange(value: string): void {
-    if (!canEdit || mefPatchDebounced === undefined) return;
-    mefPatchDebounced((draft) => ({ ...draft, praScope: value }));
-  }
-
-  function onCcChange(newCcId: string): void {
-    if (!canEdit) return;
-    setCcId(newCcId);
-    if (mefPatch === undefined) return;
-    mefPatch((draft) => ({ ...draft, capabilityCategory: ccIdToMef(newCcId) }));
-  }
-
-  function onStageChange(newStage: Stage): void {
-    if (!canEdit) return;
-    setStage(newStage);
-    if (mefPatch === undefined) return;
-    mefPatch((draft) => ({ ...draft, plantStage: stageToMef(newStage) }));
-  }
-
-  function onAtPowerChange(value: boolean): void {
-    if (!canEdit || mefPatch === undefined) return;
-    mefPatch((draft) => ({ ...draft, includesAtPowerOperations: value }));
-  }
-
-  function onHazardChange(value: boolean): void {
-    if (!canEdit || mefPatch === undefined) return;
-    mefPatch((draft) => ({ ...draft, includesNonInternalHazardGroups: value }));
-  }
-
-  function onLpsdChange(value: boolean): void {
-    if (!canEdit || mefPatch === undefined) return;
-    mefPatch((draft) => ({ ...draft, includesLPSDOperations: value }));
-  }
-
   return (
     <fieldset className="possetup" disabled={!canEdit}>
-      {!canEdit && (
-        <div className="poscard" style={{ background: "var(--color-bg-to)" }}>
-          <p className="poscard__sub" style={{ margin: 0 }}>Steps 1 through 9 are read only in this view.</p>
-        </div>
-      )}
+      <PosSourcesCard canEdit={canEdit} mefPatch={mefPatch} />
       <div className="poscard">
         <div className="poscard__head">
-          <PosSectionHeading
-            title="Interfaces"
-          />
-        </div>
-        <PosInterfaces canEdit={canEdit} mefPatch={mefPatch} />
-      </div>
-      <div className="poscard">
-        <div className="poscard__head">
-          <PosSectionHeading
-            title="Plant identity"
-          />
+          <PosSectionHeading title="Plant" />
         </div>
         <div className="posfield-grid">
           <div className="posfield">
-            <label className="posfield__label">Plant name</label>
+            <label className="posfield__label" htmlFor={reactorTypeId}>Reactor type</label>
             <WorkbookInput
+              id={reactorTypeId}
               className="posfield__input"
-              placeholder="e.g. Generic HTGR"
-              value={isReal ? pi.name : undefined}
-              defaultValue={!isReal ? pi.name : undefined}
-              onChange={(e) => onPiChange("name", e.target.value)}
-            />
-          </div>
-          <div className="posfield">
-            <label className="posfield__label">Vendor / designer</label>
-            <WorkbookInput
-              className="posfield__input"
-              placeholder="e.g. Vendor LLC"
-              value={isReal ? pi.vendor : undefined}
-              defaultValue={!isReal ? pi.vendor : undefined}
-              onChange={(e) => onPiChange("vendor", e.target.value)}
-            />
-          </div>
-          <div className="posfield">
-            <label className="posfield__label">Reactor type</label>
-            <WorkbookInput
-              className="posfield__input"
-              placeholder="e.g. High-temperature gas-cooled reactor (prismatic)"
               value={isReal ? pi.reactorType : undefined}
               defaultValue={!isReal ? pi.reactorType : undefined}
               onChange={(e) => onPiChange("reactorType", e.target.value)}
             />
           </div>
           <div className="posfield">
-            <label className="posfield__label">Thermal power</label>
+            <label className="posfield__label" htmlFor={thermalPowerId}>Thermal power</label>
             <WorkbookInput
+              id={thermalPowerId}
               className="posfield__input"
-              placeholder="e.g. 350 MWth"
               value={isReal ? pi.thermalPower : undefined}
               defaultValue={!isReal ? pi.thermalPower : undefined}
               onChange={(e) => onPiChange("thermalPower", e.target.value)}
             />
           </div>
         </div>
-        <div className="posfield-grid posfield-grid--3" style={{ marginTop: 16 }}>
-          <div className="posfield">
-            <label className="posfield__label">Primary coolant</label>
-            <WorkbookInput
-              className="posfield__input"
-              placeholder="e.g. Helium"
-              value={isReal ? pi.primaryCoolant : undefined}
-              defaultValue={!isReal ? pi.primaryCoolant : undefined}
-              onChange={(e) => onPiChange("primaryCoolant", e.target.value)}
-            />
-          </div>
-          <div className="posfield">
-            <label className="posfield__label">Intermediate coolant</label>
-            <WorkbookInput
-              className="posfield__input"
-              placeholder="e.g. None (direct steam cycle)"
-              value={isReal ? (pi.intermediateCoolant ?? "") : undefined}
-              defaultValue={!isReal ? (pi.intermediateCoolant ?? "") : undefined}
-              onChange={(e) => onPiChange("intermediateCoolant", e.target.value)}
-            />
-          </div>
-          <div className="posfield">
-            <label className="posfield__label">Power conversion working fluid</label>
-            <WorkbookInput
-              className="posfield__input"
-              placeholder="e.g. Steam (Rankine cycle)"
-              value={isReal ? (pi.powerConversionFluid ?? "") : undefined}
-              defaultValue={!isReal ? (pi.powerConversionFluid ?? "") : undefined}
-              onChange={(e) => onPiChange("powerConversionFluid", e.target.value)}
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <PosSectionHeading
-            title="PRA scope"
-          />
-        </div>
-        <WorkbookTextarea
-          className="posfield__textarea"
-          placeholder="Briefly state in-scope hazard groups, operating modes, and explicit exclusions."
-          rows={4}
-          value={isReal ? pos.praScope : undefined}
-          defaultValue={!isReal ? pos.praScope : undefined}
-          onChange={(e) => onScopeChange(e.target.value)}
-        />
-        <p className="posfield__hint" style={{ marginTop: 8, marginBottom: 0 }}>
-          <strong>Example:</strong> Internal events at full power; internal floods and internal fires; excludes seismic, high winds, and external floods (covered by external-hazards workbooks).
-        </p>
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <PosSectionHeading
-            title="Plant stage"
-          />
-        </div>
-        <div className="posrow posrow--wrap" style={{ gap: 12 }}>
-          <label className="poscard poscard--ghost" style={{ flex: 1, minWidth: 280, cursor: "pointer", borderColor: stage === "pre_operational" ? "var(--color-primary)" : undefined }}>
-            <div className="posrow" style={{ alignItems: "flex-start", gap: 12 }}>
-              <WorkbookInput type="radio" name="stage" value="pre_operational" checked={stage === "pre_operational"} onChange={() => onStageChange("pre_operational")} />
-              <div>
-                <div style={{ fontWeight: 700, color: "var(--color-text)", fontSize: 14, marginBottom: 4 }}>Pre-operational</div>
-                <div className="possubtle" style={{ fontSize: 12.5 }}>
-                  Plant not yet built or operated. Inputs come from design basis, vendor data, and engineering interviews.
-                </div>
-              </div>
-            </div>
-          </label>
-          <label className="poscard poscard--ghost" style={{ flex: 1, minWidth: 280, cursor: "pointer", borderColor: stage === "operational" ? "var(--color-primary)" : undefined }}>
-            <div className="posrow" style={{ alignItems: "flex-start", gap: 12 }}>
-              <WorkbookInput type="radio" name="stage" value="operational" checked={stage === "operational"} onChange={() => onStageChange("operational")} />
-              <div>
-                <div style={{ fontWeight: 700, color: "var(--color-text)", fontSize: 14, marginBottom: 4 }}>Operational</div>
-                <div className="possubtle" style={{ fontSize: 12.5 }}>
-                  Plant is operating. Expected records: as-built and as-operated configuration verification, operating history, walkdowns, and interviews with operations staff.
-                </div>
-              </div>
-            </div>
-          </label>
-        </div>
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <PosSectionHeading
-            title="Capability category"
-          />
-          <Badge kind="progress">{cc.tag}</Badge>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 4 }}>
-          {CAPABILITY_CATEGORIES.map((c) => {
-            const active = c.id === ccId;
-            const scores = ccScore(pos, c.id, stage);
-            return (
-              <button
-                key={c.id}
-                type="button"
-                className="poscard"
-                onClick={() => onCcChange(c.id)}
-                style={{
-                  textAlign: "left",
-                  cursor: "pointer",
-                  borderColor: active ? "var(--color-primary)" : undefined,
-                  boxShadow: active ? "0 0 0 3px var(--color-primary-focus)" : undefined,
-                  padding: 14,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 4 }}>
-                  <span style={{ fontFamily: "var(--font-display)", fontWeight: 700, fontSize: 16, color: "var(--color-text)" }}>
-                    {c.name}
-                  </span>
-                  <span className="possubtle" style={{ fontSize: 12 }}>{c.tag}</span>
-                </div>
-                <div className="possubtle" style={{ marginBottom: 10 }}>{c.description}</div>
-                <div className="posrow" style={{ justifyContent: "space-between" }}>
-                  <span className="posmono possubtle">{scores.applicable} items required</span>
-                  <span className={`poschip ${active ? "poschip--primary" : ""}`}>{scores.applicable === 0 ? "—" : `${scores.percent}% ready`}</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <PosSectionHeading
-            title="Plant operations in scope"
-          />
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <label className="posrow" style={{ alignItems: "flex-start", gap: 10, cursor: "pointer" }}>
-            <WorkbookInput
-              type="checkbox"
-              checked={pos.includesAtPowerOperations}
-              onChange={(e) => onAtPowerChange(e.target.checked)}
-              style={{ marginTop: 3 }}
-            />
-            <span>
-              <strong style={{ display: "block", fontSize: 13.5 }}>At-power operations</strong>
-              <span className="possubtle" style={{ fontSize: 12.5 }}>Full-power and load-following operation.</span>
-            </span>
-          </label>
-          <label className="posrow" style={{ alignItems: "flex-start", gap: 10, cursor: "pointer" }}>
-            <WorkbookInput
-              type="checkbox"
-              checked={pos.includesLPSDOperations ?? false}
-              onChange={(e) => onLpsdChange(e.target.checked)}
-              style={{ marginTop: 3 }}
-            />
-            <span>
-              <strong style={{ display: "block", fontSize: 13.5 }}>Low power and shutdown (LPSD)</strong>
-              <span className="possubtle" style={{ fontSize: 12.5 }}>Startup, shutdown, refueling, cold shutdown, and other non-power evolutions.</span>
-            </span>
-          </label>
-        </div>
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <PosSectionHeading
-            title="Hazard groups in scope"
-          />
-        </div>
-        <label className="posrow" style={{ alignItems: "flex-start", gap: 10, cursor: "pointer" }}>
-          <WorkbookInput
-            type="checkbox"
-            checked={pos.includesNonInternalHazardGroups}
-            onChange={(e) => onHazardChange(e.target.checked)}
-            style={{ marginTop: 3 }}
-          />
-          <span>
-            <strong style={{ display: "block", fontSize: 13.5 }}>Hazards beyond internal events</strong>
-            <span className="possubtle" style={{ fontSize: 12.5 }}>Internal floods, internal fires, seismic, high winds, external floods, and other external hazards. Each in-scope hazard requires its own workbook downstream; POS definitions must remain bounding for each.</span>
-          </span>
-        </label>
-        <p className="posfield__hint" style={{ marginTop: 14, marginBottom: 0 }}>
-          Configuration freeze date lives in the linked PRA Configuration Control workbook. {pos.configurationControlRecordId !== undefined && pos.configurationControlRecordId.length > 0
-            ? <>Linked: <code className="posmono">{pos.configurationControlRecordId}</code></>
-            : <>No configuration control workbook linked yet.</>}
-        </p>
       </div>
     </fieldset>
   );
@@ -2337,20 +2087,50 @@ function DraftScreen({
   cc,
   scores,
   stage,
+  setCcId,
+  setStage,
+  mefPatch,
+  canEdit,
   onGenerate,
   onSubmitDraft,
   canSubmit,
+  documents,
 }: {
   cc: CapabilityCategory;
   scores: CcScore;
   stage: Stage;
+  setCcId: (id: string) => void;
+  setStage: (s: Stage) => void;
+  mefPatch?: (mutator: Mutator) => void;
+  canEdit: boolean;
   onGenerate: (final: boolean) => void;
   onSubmitDraft: (final: boolean) => void;
   canSubmit: boolean;
+  documents: JSX.Element;
 }): JSX.Element {
   const { pos } = usePosWorkbook();
+  const ccFieldId = useId();
+  const stageFieldId = useId();
+  const hazardFieldId = useId();
   const ready = scores.blocked === 0;
   const toc = computePosReportToc(pos);
+  function onCcChange(newCcId: string): void {
+    if (!canEdit) return;
+    setCcId(newCcId);
+    if (mefPatch === undefined) return;
+    mefPatch((draft) => ({ ...draft, capabilityCategory: ccIdToMef(newCcId) }));
+  }
+  function onStageChange(value: string): void {
+    const next = PLANT_STAGES.find((s) => s.id === value);
+    if (!canEdit || next === undefined) return;
+    setStage(next.id);
+    if (mefPatch === undefined) return;
+    mefPatch((draft) => ({ ...draft, plantStage: stageToMef(next.id) }));
+  }
+  function onHazardChange(value: boolean): void {
+    if (!canEdit || mefPatch === undefined) return;
+    mefPatch((draft) => ({ ...draft, includesNonInternalHazardGroups: value }));
+  }
   function downloadJson(): void {
     const blob = new Blob([JSON.stringify(pos, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -2363,89 +2143,100 @@ function DraftScreen({
     URL.revokeObjectURL(url);
   }
   return (
-    <div className="posgen">
-      <div className="posgen__preview" aria-hidden="true">
-        <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
-        <h1>{pos.name}</h1>
-        <h2>Plant Operating States Analysis</h2>
-        <h3>Table of contents</h3>
-        <div className="posgen__preview-toc">
-          {toc.map((entry) => (
-            <div key={entry.title} className="posgen__preview-toc-row">
-              <span style={{ paddingLeft: entry.indent === 1 ? 24 : 0 }}>{entry.title}</span>
-              <span>{entry.page}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="posgen__side">
-        <div className="posgen__readout">
-          <PosSectionHeading
-            title="Conformance check"
-            className="posgen__readout-h"
-          />
-          <div className="posgen__bar">
-            <span className="posgen__bar-label">Capability category</span>
-            <span style={{ fontWeight: 700 }}>{cc.name} · {cc.tag}</span>
+    <div className="pos-draft">
+      <div className="posgen">
+        <div className="posgen__preview" aria-hidden="true">
+          <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
+          <h1>{pos.name}</h1>
+          <h2>Plant Operating States Analysis</h2>
+          <h3>Table of contents</h3>
+          <div className="posgen__preview-toc">
+            {toc.map((entry) => (
+              <div key={entry.title} className="posgen__preview-toc-row">
+                <span style={{ paddingLeft: entry.indent === 1 ? 24 : 0 }}>{entry.title}</span>
+                <span>{entry.page}</span>
+              </div>
+            ))}
           </div>
-          <div className="posgen__bar">
-            <span className="posgen__bar-label">Plant stage</span>
-            <span style={{ fontWeight: 700 }}>{stage === "pre_operational" ? "Pre-operational" : "Operational"}</span>
-          </div>
-          <div className="posgen__bar">
-            <span className="posgen__bar-label">Items satisfied</span>
-            <span className="posmono">{scores.met} / {scores.applicable}</span>
-          </div>
-          {scores.warn > 0 && (
-            <div className="posgen__bar">
-              <span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span>
-              <span className="posmono">{scores.warn}</span>
-            </div>
-          )}
-          {scores.blocked > 0 && (
-            <div className="posgen__bar">
-              <span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span>
-              <span className="posmono">{scores.blocked}</span>
-            </div>
-          )}
         </div>
 
-        <div className="posgen__readout">
-          <PosSectionHeading
-            title={canSubmit ? "Draft submission" : "Read-only draft preview"}
-            className="posgen__readout-h"
-          />
-          {canSubmit ? (
-            ready ? (
-              <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
-                Producing the draft locks Steps 1–9 and advances the workbook to <strong>Internal Technical Review</strong>.
-              </p>
+        <div className="posgen__side">
+          <div className="posgen__readout">
+            <PosSectionHeading
+              title="Conformance check"
+              className="posgen__readout-h"
+            />
+            <div className="posgen__bar">
+              <label className="posgen__bar-label" htmlFor={ccFieldId}>Capability category</label>
+              <select id={ccFieldId} className="posfield__select pos-draft__select" value={cc.id} disabled={!canEdit} onChange={(e) => onCcChange(e.target.value)}>
+                {CAPABILITY_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.tag}</option>)}
+              </select>
+            </div>
+            <div className="posgen__bar">
+              <label className="posgen__bar-label" htmlFor={stageFieldId}>Plant stage</label>
+              <select id={stageFieldId} className="posfield__select pos-draft__select" value={stage} disabled={!canEdit} onChange={(e) => onStageChange(e.target.value)}>
+                {PLANT_STAGES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+            <div className="posgen__bar">
+              <label className="posgen__bar-label" htmlFor={hazardFieldId}>Hazards beyond internal events</label>
+              <WorkbookInput id={hazardFieldId} type="checkbox" checked={pos.includesNonInternalHazardGroups} disabled={!canEdit} onChange={(e) => onHazardChange(e.target.checked)} />
+            </div>
+            <div className="posgen__bar">
+              <span className="posgen__bar-label">Items satisfied</span>
+              <span className="posmono">{scores.met} / {scores.applicable}</span>
+            </div>
+            {scores.warn > 0 && (
+              <div className="posgen__bar">
+                <span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span>
+                <span className="posmono">{scores.warn}</span>
+              </div>
+            )}
+            {scores.blocked > 0 && (
+              <div className="posgen__bar">
+                <span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span>
+                <span className="posmono">{scores.blocked}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="posgen__readout">
+            <PosSectionHeading
+              title={canSubmit ? "Draft submission" : "Read-only draft preview"}
+              className="posgen__readout-h"
+            />
+            {canSubmit ? (
+              ready ? (
+                <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
+                  Producing the draft locks Steps 1–9 and advances the workbook to <strong>Internal Technical Review</strong>.
+                </p>
+              ) : (
+                <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
+                  {scores.blocked} blocking item{scores.blocked === 1 ? "" : "s"} remain. You may produce a working draft for review, but the workbook cannot reach approval until blockers are resolved.
+                </p>
+              )
             ) : (
               <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
-                {scores.blocked} blocking item{scores.blocked === 1 ? "" : "s"} remain. You may produce a working draft for review, but the workbook cannot reach approval until blockers are resolved.
+                Only the preparer or a co-preparer can submit the draft for internal review.
               </p>
-            )
-          ) : (
-            <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
-              Only the preparer or a co-preparer can submit the draft for internal review.
-            </p>
-          )}
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {canSubmit && (
-              <button type="button" className="posnav__btn posnav__btn--primary" onClick={() => onSubmitDraft(ready)}>
-                <POSIcon.Send /> {ready ? "Submit draft to internal review" : "Submit working draft to review"}
-              </button>
             )}
-            <button type="button" className="posnav__btn" onClick={() => onGenerate(ready)}>
-              <POSIcon.Download /> Download draft (.docx)
-            </button>
-            <button type="button" className="posnav__btn" onClick={downloadJson}>
-              <POSIcon.Download /> Download JSON
-            </button>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {canSubmit && (
+                <button type="button" className="posnav__btn posnav__btn--primary" onClick={() => onSubmitDraft(ready)}>
+                  <POSIcon.Send /> {ready ? "Submit draft to internal review" : "Submit working draft to review"}
+                </button>
+              )}
+              <button type="button" className="posnav__btn" onClick={() => onGenerate(ready)}>
+                <POSIcon.Download /> Download draft (.docx)
+              </button>
+              <button type="button" className="posnav__btn" onClick={downloadJson}>
+                <POSIcon.Download /> Download JSON
+              </button>
+            </div>
           </div>
         </div>
       </div>
+      {documents}
     </div>
   );
 }

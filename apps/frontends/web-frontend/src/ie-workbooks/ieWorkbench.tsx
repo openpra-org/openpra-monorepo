@@ -205,10 +205,10 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen }: {
   );
 }
 
-function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, stage, onChangeCategory, onClose, mobileOpen }: {
   ccId: string;
   stage: Stage;
-  onGoToScope: () => void;
+  onChangeCategory: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
@@ -230,7 +230,7 @@ function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onGoToScope}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -281,7 +281,7 @@ interface IeWorkbenchActions {
 const DEFAULT_PERSONAS: IePersona[] = ["preparer", "reviewer", "approver"];
 
 function IeWorkbench({
-  data, persona, setPersona, showPersonaPicker, availablePersonas = DEFAULT_PERSONAS, onOpenRoles, onLoadExample, onUnloadExample, posLinks, onStageChange, actions, headerMeta, renderApprovalTable, renderSignCard, renderRoster, exampleOptions, selectedExample, onSelectExample,
+  data, persona, setPersona, showPersonaPicker, availablePersonas = DEFAULT_PERSONAS, onOpenRoles, onLoadExample, onUnloadExample, posLinks, actions, headerMeta, renderApprovalTable, renderSignCard, renderRoster, exampleOptions, selectedExample, onSelectExample,
 }: {
   data: IeWorkbookData;
   persona: IePersona;
@@ -292,7 +292,6 @@ function IeWorkbench({
   onLoadExample?: () => void;
   onUnloadExample?: () => void;
   posLinks?: IePosLinkActions;
-  onStageChange?: (s: Stage) => void;
   actions?: IeWorkbenchActions;
   headerMeta: HeaderMeta;
   renderApprovalTable?: () => JSX.Element | null;
@@ -310,17 +309,8 @@ function IeWorkbench({
   const { drawer, openDrawer } = useIeWorkbook();
   const closeDrawer = useCallback(() => openDrawer(null), [openDrawer]);
   const visibleSteps = useMemo(() => stepsFromMef(data.ie, persona), [data.ie, persona]);
-  const mefCcId = data.ie.capabilityCategory === "CC-I" ? "cc-i" : "cc-ii";
-  const mefStage: Stage = data.ie.plantStage === "OPERATIONAL" ? "operational" : "pre_operational";
-  const [ccId, setCcId] = useState<string>(mefCcId);
-  const [stage, setStageState] = useState<Stage>(mefStage);
-  useEffect(() => { setCcId(mefCcId); }, [mefCcId]);
-  useEffect(() => { setStageState(mefStage); }, [mefStage]);
-
-  function setStage(s: Stage): void {
-    setStageState(s);
-    onStageChange?.(s);
-  }
+  const ccId = data.ie.capabilityCategory === "CC-I" ? "cc-i" : "cc-ii";
+  const stage: Stage = data.ie.plantStage === "OPERATIONAL" ? "operational" : "pre_operational";
 
   const [stepId, setStepIdState] = useState<string>(visibleSteps[0]?.id ?? "scope");
   const [dockOpen, setDockOpen] = useState(false);
@@ -393,11 +383,10 @@ function IeWorkbench({
 
   const openCount = comments.filter((c) => !c.resolved).length;
   const resolvedCount = comments.filter((c) => c.resolved).length;
-  const screenProps = { ccId, setCcId, onAction: flash };
 
   function renderScreen(): JSX.Element | null {
     switch (stepId) {
-      case "scope": return <ScopeScreen {...screenProps} stage={stage} setStage={setStage} posLinks={posLinks} />;
+      case "scope": return <ScopeScreen posLinks={posLinks} />;
       case "methods": return <MethodsScreen />;
       case "identify": return <IdentifyScreen />;
       case "completeness": return <CompletenessScreen />;
@@ -460,9 +449,6 @@ function IeWorkbench({
               {!dockOpen && (
                 <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => { setDockOpen(true); setDockMobileOpen(true); }}><IEIcon.Eye /> Show conformance</button>
               )}
-              {isPreparer && stepId !== "draft" && stepId !== "review" && (
-                <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => setStepId("draft")}>Preview draft <IEIcon.Eye /></button>
-              )}
             </div>
           </div>
 
@@ -483,7 +469,7 @@ function IeWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} stage={stage} onGoToScope={() => setStepId("scope")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} stage={stage} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

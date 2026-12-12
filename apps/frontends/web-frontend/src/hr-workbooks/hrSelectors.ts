@@ -8,6 +8,7 @@ import {
   type HrStep,
   type Stage,
 } from "./hrViewData";
+import { HR_LINK_CODES } from "./hrLinks";
 
 interface CommentView {
   id: string;
@@ -135,7 +136,7 @@ function stepsForPersona(persona: HrPersona): HrStep[] {
 
 function stepsFromMef(hr: HumanReliabilityAnalysis, persona: HrPersona): HrStep[] {
   const base = stepsForPersona(persona);
-  const scopeComplete = hr.praScope.length > 0 || hr.routineActivities.length > 0;
+  const scopeComplete = HR_LINK_CODES.some((code) => (hr.linkedWorkbooks?.[code] ?? "").length > 0);
   const preidComplete = hr.routineActivities.length > 0;
   const predefComplete = hr.preInitiatorScreeningRecords.length > 0 || hr.humanFailureEvents.some((h) => h.hfeTiming === "PRE_INITIATOR");
   const prequantComplete = hr.hepQuantifications.length > 0;

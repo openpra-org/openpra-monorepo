@@ -42,7 +42,7 @@ interface StepHeader {
 
 function headersFor(stepId: string): StepHeader {
   switch (stepId) {
-    case "scope": return { area: "ESQ-A", title: "Scope" };
+    case "scope": return { area: "", title: "Scope" };
     case "model": return { area: "ESQ-A", title: "Model" };
     case "solve": return { area: "HLR-ESQ-A · B", title: "Solve and converge" };
     case "logic": return { area: "ESQ-B · C", title: "Logic rules" };
@@ -178,10 +178,7 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
               <button type="button" className={`posrail__step${active ? " posrail__step--active" : ""}${complete ? " posrail__step--complete" : ""}${idle && s.terminal === true ? " posrail__step--idle" : ""}`} onClick={() => setStepId(s.id)}>
                 <span className="posrail__step-num">{complete ? <ESQIcon.Check /> : s.num}</span>
                 <span>
-                  <span className="posrail__step-label">
-                    {s.label}
-                    {s.hlr !== undefined && <span className="esqhlr">{s.hlr}</span>}
-                  </span>
+                  <span className="posrail__step-label">{s.label}</span>
                 </span>
                 <span className="posrail__step-warn" style={{ background: "transparent" }} />
               </button>
@@ -193,10 +190,10 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
   );
 }
 
-function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, stage, onChangeCategory, onClose, mobileOpen }: {
   ccId: string;
   stage: Stage;
-  onGoToScope: () => void;
+  onChangeCategory: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
@@ -218,7 +215,7 @@ function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onGoToScope}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -450,13 +447,7 @@ function EsqWorkbench({
 
   function renderScreen(): JSX.Element {
     switch (stepId) {
-      case "scope":
-        return (
-          <>
-            <EsqScopeScreen ccId={ccId} setCcId={setCcId} stage={stage} setStage={setStage} linkRequest={linkRequest} onBackToModel={backToModel} />
-            {renderDocuments?.()}
-          </>
-        );
+      case "scope": return <EsqScopeScreen linkRequest={linkRequest} onBackToModel={backToModel} />;
       case "model": return <EsqModelTabs onPickSy={pickSy} reopenLink={reopenLink} onReopened={clearReopenLink} />;
       case "solve": return <EsqSolveTabs />;
       case "logic": return <EsqLogicTabs />;
@@ -465,7 +456,7 @@ function EsqWorkbench({
       case "uncert": return <UncertScreen openWindow={setWindowCtx} />;
       case "sens": return <SensScreen openWindow={setWindowCtx} />;
       case "handoff": return <HandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} />;
+      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} setCcId={setCcId} setStage={setStage} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
       case "review":
       case "approval": return (
         <InternalReviewScreen
@@ -511,7 +502,7 @@ function EsqWorkbench({
         <main className="posmain" aria-label="Step content">
           <div className="posmain__head">
             <div className="posmain__title-block">
-              <div className="posmain__eyebrow">{h.area.length > 0 ? `Step ${step.num} · ${h.area}` : ""}</div>
+              <div className="posmain__eyebrow">{h.area.length > 0 ? `Step ${step.num} · ${h.area}` : `Step ${step.num}`}</div>
               <WorkbookSectionHeading title={h.title} level={1} className="posmain__title" />
             </div>
             <div className="posmain__actions">
@@ -538,7 +529,7 @@ function EsqWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} stage={stage} onGoToScope={() => setStepId("scope")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} stage={stage} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

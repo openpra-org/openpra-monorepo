@@ -3,7 +3,7 @@ import type { EventSequenceAnalysis } from "interfaces-mef-types/es/event-sequen
 import type { SuccessCriteriaDevelopment } from "interfaces-mef-types/sc/success-criteria-development";
 import type { PlantOperatingStatesAnalysis } from "interfaces-mef-types/pos/plant-operating-state-analysis";
 import { isComponentModel, type DataAnalysis, type ParameterType } from "interfaces-mef-types/da/data-analysis";
-import { carriesUncertainExpression, type CommonCauseFailureGroup, type SystemBasicEvent, type SystemsAnalysis } from "interfaces-mef-types/sy/systems-analysis";
+import { carriesUncertainExpression, type CommonCauseFailureGroup, type SystemBasicEvent, type SystemDefinition, type SystemsAnalysis } from "interfaces-mef-types/sy/systems-analysis";
 import { ccfFactorExpressions, mapCcfFactorExpressions, mapModelArguments, vectorLength, type CcfFactorModel, type UncertainExpression, type UncertainVector } from "interfaces-mef-types/core/uncertainty";
 import { listWorkbooks } from "../workbooks/workbookApi";
 import { type DaWorkbookResponse } from "../da-workbooks/daWorkbookApi";
@@ -20,6 +20,7 @@ import type {
   SyControlledParameterOption,
   SyLinkCode,
   SyLinkedInputs,
+  SyLinkedSafetyFunction,
 } from "./syWorkbookContext";
 import { componentUnit } from "./syBasicEventValues";
 import { scMissionTimeOptions, scMissionTimeTable } from "../sc-workbooks/scMissionTimeLinks";
@@ -28,6 +29,14 @@ import { type LinkRoot } from "../newly-developed-methods/shared/uncertaintyLink
 import { expressionText } from "../newly-developed-methods/shared/uncertainText";
 
 const SY_LINK_CODES: SyLinkCode[] = ["ES", "SC", "POS", "DA", "HRA"];
+
+const SY_LINK_ROUTES: Record<SyLinkCode, string> = {
+  ES: "/es-workbooks",
+  SC: "/sc-workbooks",
+  POS: "/pos-workbooks",
+  DA: "/da-workbooks",
+  HRA: "/hr-workbooks",
+};
 
 const SUPPORTED_PARAMETER_TYPES = new Set(["FREQUENCY", "FAILURE_RATE", "PROBABILITY", "UNAVAILABILITY", "HUMAN_ERROR_PROBABILITY"]);
 
@@ -125,6 +134,17 @@ function buildLinkedInputs(
       durationHours: state.meanDurationHours,
     })),
   };
+}
+
+function systemLabelKey(label: string): string {
+  return label.trim().toLowerCase();
+}
+
+function systemSafetyFunctionNames(system: Pick<SystemDefinition, "name" | "abbreviation">, functions: readonly SyLinkedSafetyFunction[]): string[] {
+  const abbreviation = system.abbreviation?.trim() ?? "";
+  const labels = abbreviation.length === 0 ? [system.name] : [system.name, `${system.name} (${abbreviation})`, abbreviation];
+  const keys = new Set(labels.map(systemLabelKey));
+  return functions.filter((safetyFunction) => safetyFunction.supportingSystems.some((entry) => keys.has(systemLabelKey(entry)))).map((safetyFunction) => safetyFunction.name);
 }
 
 function failureModeFields(modes: ReadonlyMap<string, string>, failureModeRef: string | undefined): Pick<SyControlledParameterOption, "failureModeId" | "failureModeName"> {
@@ -391,6 +411,7 @@ function controlledCcfEstimateOptions(sources: readonly DaSource[]): SyControlle
 
 export {
   SY_LINK_CODES,
+  SY_LINK_ROUTES,
   buildLinkedInputs,
   controlledCcfEstimateOptions,
   controlledCcfFactorOptions,
@@ -407,5 +428,6 @@ export {
   listSyLinkOptions,
   ownCcfFactors,
   syLinkRoots,
+  systemSafetyFunctionNames,
   type DaSource as SyDaSource,
 };

@@ -91,12 +91,6 @@ export const RcLinkedSourceTermSchema = z.object({
   fingerprint: z.number().optional(),
 });
 
-export const RcFamilyMapOverrideSchema = z.object({
-  familyId: z.string(),
-  releaseCategory: z.string().optional(),
-  reason: z.string().optional(),
-});
-
 export const ReleaseCategoryInputsSchema = z.object({
   releaseCategory: z.string(),
   sourceTerm: RcSourceTermSchema.optional(),
@@ -116,7 +110,6 @@ export const RcLinkedWorkbooksSchema = z.object({
 
 export const RcScopeSchema = z.object({
   metrics: RcConsequenceMetricsSchema.optional(),
-  metricSelectionApplicationBasis: z.string().optional(),
   evaluationDecisions: z.array(z.object({
     subElement: z.enum(["RCPA", "RCME", "RCAD", "RCDO", "RCHE", "RCEC", "RCQ"]),
     included: z.boolean(),
@@ -143,7 +136,6 @@ export const ReleaseCategoryToConsequenceAnalysisSchema = z.object({
     }),
   ]),
   releaseCategoryInputs: z.array(ReleaseCategoryInputsSchema),
-  familyMapOverrides: z.array(RcFamilyMapOverrideSchema).optional(),
   releaseCategoryAndSourceTermReviewed: z.boolean(),
   reviewBasis: z.string().optional(),
   implementsSrs: z.array(SRReferenceSchema),

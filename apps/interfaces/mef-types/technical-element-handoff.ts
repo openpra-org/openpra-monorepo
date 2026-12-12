@@ -40,7 +40,7 @@ const HANDOFF_ELEMENT_NAMES: Record<HandoffElement, string> = {
 
 const HANDOFF_SECTIONS = [
   { element: "POS", key: "operating-states", name: "Operating states", contents: "Each state with its mode, mean duration, entry frequency and time fraction.", readers: ["IE", "SC", "SY", "HRA", "DA", "ES", "ESQ", "RI"] },
-  { element: "POS", key: "sources-and-barriers", name: "Sources and barriers", contents: "Radioactive material sources with location and barriers, and radionuclide transport barriers with status, breach criteria and monitoring.", readers: ["IE", "SC", "ES", "ESQ", "MS", "RI"] },
+  { element: "POS", key: "sources-and-barriers", name: "Sources and barriers", contents: "Radioactive material sources with location and barriers, and radionuclide transport barriers with status, breach criteria and monitoring.", readers: ["SC", "ES", "ESQ", "MS", "RI"] },
   { element: "POS", key: "hazard-groups", name: "Hazard groups", contents: "Hazard group reviews.", readers: ["ESQ", "RI"] },
   { element: "POS", key: "screening", name: "Screening", contents: "State screening records with the retained decision and its justification.", readers: ["RI"] },
   { element: "POS", key: "assumptions", name: "Assumptions", contents: "Model uncertainty and pre-operational assumptions.", readers: ["ESQ"] },

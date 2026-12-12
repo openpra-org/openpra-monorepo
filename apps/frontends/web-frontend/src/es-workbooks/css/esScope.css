@@ -1,26 +1,37 @@
-.es-scope-tiles { margin-top: 4px; }
-.es-scope-lane { display: flex; width: 100%; flex-direction: column; gap: 12px; margin-top: 16px; overflow-x: auto; }
-.es-scope-link { display: flex; max-width: 420px; flex-direction: column; gap: 5px; }
-.es-scope-link .posfield__select { width: 100%; min-width: 0; }
 .es-scope-error { margin: 0; font-size: 12.5px; color: var(--color-error); }
-.es-scope-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: var(--color-text); }
-.es-scope-text { box-sizing: border-box; width: 100%; min-height: 76px; }
 .es-scope-empty { margin: 0; }
 .es-scope-edit { width: 1%; text-align: right; white-space: nowrap; }
-.es-scope-table th:nth-child(1) { width: 26%; }
 .es-scope-functions th:nth-child(1) { width: 30%; }
-.es-scope-functions th:nth-child(3) { width: 16%; }
 .es-pager { display: inline-flex; flex: none; align-items: center; gap: 10px; white-space: nowrap; }
 
-.es-scope-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 720px) { .es-scope-choices { grid-template-columns: minmax(0, 1fr); } }
-.es-scope-choice { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); font: inherit; text-align: left; color: inherit; cursor: pointer; transition: border-color .12s, box-shadow .12s; }
-.es-scope-choice:disabled { cursor: default; }
-.es-scope-choice--active { border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-primary-focus); }
-.es-scope-choice__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-label.es-scope-choice .es-scope-choice__head { justify-content: flex-start; }
-.es-scope-choice__name { font-size: 14px; font-weight: 700; color: var(--color-text); }
-.es-scope-choice__desc { font-size: 12.5px; line-height: 1.5; color: var(--color-text-muted); }
+.es-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.es-rowtable { width: 100%; }
+.es-rowtable th { white-space: nowrap; vertical-align: bottom; }
+.es-rowtable th, .es-rowtable td { padding-left: 8px; padding-right: 8px; }
+.es-rowtable td { vertical-align: middle; font-size: 12.5px; line-height: 1.4; white-space: nowrap; }
+.es-rowtable td.es-rowtable__wrap { white-space: normal; overflow-wrap: anywhere; }
+.es-rowtable__name { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--color-primary); text-align: left; cursor: pointer; }
+.es-rowtable__name:hover { text-decoration: underline; }
+.es-rowtable__name:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.es-sources td.es-sources__code { font-family: var(--font-data), ui-monospace, monospace; font-weight: 700; }
+.es-sources td.es-sources__reads { white-space: normal; overflow-wrap: normal; }
+.es-sources__reads .wbhandoff__chip { display: inline-block; margin: 2px 6px 2px 0; }
+.es-sources td.es-sources__open { text-align: right; }
+.es-sources a.posnav__btn { text-decoration: none; }
+.es-sources__error { display: block; margin-top: 4px; font-size: 11px; color: var(--color-error); white-space: normal; }
+.es-sources__confirm td { white-space: normal; background: var(--color-surface-low); }
+.es-link-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: var(--color-text); }
+
+.es-scope-window { width: 100%; table-layout: fixed; }
+.es-scope-window th:nth-child(1) { width: 38%; }
+.es-scope-window th:nth-child(2) { width: 22%; }
+.es-scope-window th:nth-child(3) { width: 40%; }
+.es-scope-window td { vertical-align: middle; line-height: 1.4; overflow-wrap: anywhere; }
+.es-scope-window td strong { font-weight: 700; }
+.es-scope-window .posfield__select, .es-scope-window .posfield__input { box-sizing: border-box; width: 100%; min-width: 0; }
+.es-scope-window__detail { display: block; margin-top: 3px; font-size: 11px; color: var(--color-text-muted); }
+.es-scope-window__error { display: block; margin-top: 4px; font-size: 11px; color: var(--color-error); }
+.es-scope-window__empty { font-size: 12px; color: var(--color-text-muted); }
 
 .es-details-modal { max-width: 680px; font: 13px/1.45 var(--font-ui), sans-serif; overflow-wrap: anywhere; }
 .es-details-modal.es-details-modal--fit { width: max-content; max-width: calc(100vw - 48px); }

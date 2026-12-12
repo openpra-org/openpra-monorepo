@@ -33,8 +33,6 @@ export function createBlankPos(name: string, owner: string): PlantOperatingState
     activeAuditIds: [],
     praScope: "",
     includesNonInternalHazardGroups: false,
-    includesAtPowerOperations: true,
-    includesLPSDOperations: true,
     plantEvolutions: [],
     plantOperatingStates: [],
     screeningRecords: [],

@@ -77,7 +77,7 @@ function buildChildren(a: PlantOperatingStatesAnalysis, final: boolean): (Paragr
       children: [new TextRun({ text: "Preliminary Plant Operating State Analysis", size: 28, color: "4C4452" })],
       spacing: { after: 120 },
     }),
-    para(`Capability category target: ${ccLabel}. Scope: ${a.praScope}`),
+    para(`Capability category target: ${ccLabel}.`),
     para(final ? "Status: final — all required items satisfied." : "Status: draft — open items flagged inline."),
   );
 
@@ -91,8 +91,6 @@ function buildChildren(a: PlantOperatingStatesAnalysis, final: boolean): (Paragr
   out.push(heading("Introduction", HeadingLevel.HEADING_1));
   out.push(heading("Purpose", HeadingLevel.HEADING_2));
   out.push(para(a.documentation.processDescription));
-  out.push(heading("Scope", HeadingLevel.HEADING_2));
-  out.push(para(a.praScope));
   out.push(heading("Relationship to other documents", HeadingLevel.HEADING_2));
   out.push(para(a.documentation.praTaskInterfaces));
   out.push(heading("Document layout", HeadingLevel.HEADING_2));
@@ -215,11 +213,10 @@ function tableLines(rowCount: number): number {
 
 function computePosReportToc(pos: PlantOperatingStatesAnalysis): TocEntry[] {
   const sections: { title: string; indent: 0 | 1; lines: number }[] = [
-    { title: "Executive summary", indent: 0, lines: 3 + paraLines(pos.praScope) },
+    { title: "Executive summary", indent: 0, lines: 3 },
 
     { title: "Introduction", indent: 0, lines: 1 },
     { title: "Purpose", indent: 1, lines: paraLines(pos.documentation.processDescription) },
-    { title: "Scope", indent: 1, lines: paraLines(pos.praScope) },
     { title: "Relationship to other documents", indent: 1, lines: paraLines(pos.documentation.praTaskInterfaces) },
     { title: "Document layout", indent: 1, lines: 3 },
     { title: "Quality assurance", indent: 1, lines: paraLines(pos.plantRepresentationAccuracy.basis) },

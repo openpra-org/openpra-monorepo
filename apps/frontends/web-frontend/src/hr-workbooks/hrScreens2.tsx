@@ -2,13 +2,15 @@ import { stringifyJson } from "interfaces-shared-types/json";
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { idAndName, readableId, recordLabel } from "../workbooks/workbookHandoff";
 import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
-import { JSX } from "react";
+import { JSX, useId } from "react";
 import { HRIcon } from "./hrIcons";
 import { Badge, HRProvenanceChip, hepText } from "./hrShared";
 import {
   ACTIVITY_SOURCES,
+  CAPABILITY_CATEGORIES,
   HFE_TIMING,
   IMPACT_LEVELS,
+  PLANT_STAGES,
   RESPONSE_TYPES,
   REVIEW_SCOPES,
   CONFIRM_METHODS,
@@ -16,6 +18,7 @@ import {
   FEASIBILITY_KEYS,
   HR_TOC,
   type CapabilityCategory,
+  type Stage,
 } from "./hrViewData";
 import { type CcScore } from "./hrSelectors";
 import { useHrWorkbook } from "./hrWorkbookContext";
@@ -633,15 +636,31 @@ function UncertScreen({ openDrawer }: { openDrawer: (ctx: HrDrawerContext) => vo
   );
 }
 
-function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
+function DraftScreen({ cc, scores, stage, setCcId, setStage, onSubmitDraft, canSubmit, documents }: {
   cc: CapabilityCategory;
   scores: CcScore;
   stage: string;
+  setCcId: (id: string) => void;
+  setStage: (s: Stage) => void;
   onSubmitDraft: (ready: boolean) => void;
   canSubmit: boolean;
+  documents: JSX.Element | null;
 }): JSX.Element {
-  const { hr } = useHrWorkbook();
+  const { hr, editable, mutateHr } = useHrWorkbook();
+  const ccFieldId = useId();
+  const stageFieldId = useId();
   const ready = scores.blocked === 0 && scores.warn === 0;
+  function onCcChange(id: string): void {
+    if (!editable) return;
+    setCcId(id);
+    mutateHr((draft) => ({ ...draft, capabilityCategory: id === "cc-i" ? "CC-I" : "CC-II" }));
+  }
+  function onStageChange(id: string): void {
+    if (!editable) return;
+    const next: Stage = id === "operational" ? "operational" : "pre_operational";
+    setStage(next);
+    mutateHr((draft) => ({ ...draft, plantStage: next === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
+  }
   function downloadJson(): void {
     const blob = new Blob([stringifyJson(hr, 2)!], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -654,43 +673,56 @@ function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
     URL.revokeObjectURL(url);
   }
   return (
-    <div className="posgen">
-      <div className="posgen__preview" aria-hidden="true">
-        <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
-        <h1>{hr.name}</h1>
-        <h2>Preliminary Human Reliability Analysis</h2>
-        <h3>Table of contents</h3>
-        <div className="posgen__preview-toc">
-          {HR_TOC.map(([t, p], i) => (<div key={i} className="posgen__preview-toc-row"><span>{t}</span><span>{p}</span></div>))}
+    <div className="hr-draft">
+      <div className="posgen">
+        <div className="posgen__preview" aria-hidden="true">
+          <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
+          <h1>{hr.name}</h1>
+          <h2>Preliminary Human Reliability Analysis</h2>
+          <h3>Table of contents</h3>
+          <div className="posgen__preview-toc">
+            {HR_TOC.map(([t, p], i) => (<div key={i} className="posgen__preview-toc-row"><span>{t}</span><span>{p}</span></div>))}
+          </div>
         </div>
-      </div>
-      <div className="posgen__side">
-        <div className="posgen__readout">
-          <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
-          <div className="posgen__bar"><span className="posgen__bar-label">Capability category</span><span style={{ fontWeight: 700 }}>{cc.name} · {cc.tag}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Plant stage</span><span style={{ fontWeight: 700 }}>{stage === "pre_operational" ? "Pre-operational" : "Operational"}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
-          {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
-          {scores.blocked > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span><span className="posmono">{scores.blocked}</span></div>}
-        </div>
-        <div className="posgen__readout">
-          <WorkbookSectionHeading title="Draft submission" level={3} className="posgen__readout-h" />
-          <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
-            {ready
-              ? <>All items pass at <strong>{cc.name}</strong>. The draft locks Steps 1 to 10 and moves to <strong>Internal Technical Review</strong>.</>
-              : <>{scores.warn} item{scores.warn === 1 ? "" : "s"} need attention. A working draft is fine, but approval waits.</>}
-          </p>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {canSubmit && (
-              <button type="button" className="posnav__btn posnav__btn--primary" onClick={() => onSubmitDraft(ready)}>
-                <HRIcon.Send /> {ready ? "Submit draft to internal review" : "Submit working draft to review"}
-              </button>
-            )}
-            <button type="button" className="posnav__btn" onClick={() => { void generateHrReport(hr, ready); }}><HRIcon.Download /> Download draft (.docx)</button>
-            <button type="button" className="posnav__btn" onClick={downloadJson}><HRIcon.Download /> Download JSON</button>
+        <div className="posgen__side">
+          <div className="posgen__readout">
+            <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
+            <div className="posgen__bar">
+              <label className="posgen__bar-label" htmlFor={ccFieldId}>Capability category</label>
+              <select id={ccFieldId} className="posfield__select hr-draft__select" value={cc.id} disabled={!editable} onChange={(e) => onCcChange(e.target.value)}>
+                {CAPABILITY_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{`${c.name} · ${c.tag}`}</option>)}
+              </select>
+            </div>
+            <div className="posgen__bar">
+              <label className="posgen__bar-label" htmlFor={stageFieldId}>Plant stage</label>
+              <select id={stageFieldId} className="posfield__select hr-draft__select" value={stage} disabled={!editable} onChange={(e) => onStageChange(e.target.value)}>
+                {PLANT_STAGES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+            <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
+            {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
+            {scores.blocked > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span><span className="posmono">{scores.blocked}</span></div>}
+          </div>
+          <div className="posgen__readout">
+            <WorkbookSectionHeading title="Draft submission" level={3} className="posgen__readout-h" />
+            <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
+              {ready
+                ? <>All items pass at <strong>{cc.name}</strong>. The draft locks Steps 1 to 10 and moves to <strong>Internal Technical Review</strong>.</>
+                : <>{scores.warn} item{scores.warn === 1 ? "" : "s"} need attention. A working draft is fine, but approval waits.</>}
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {canSubmit && (
+                <button type="button" className="posnav__btn posnav__btn--primary" onClick={() => onSubmitDraft(ready)}>
+                  <HRIcon.Send /> {ready ? "Submit draft to internal review" : "Submit working draft to review"}
+                </button>
+              )}
+              <button type="button" className="posnav__btn" onClick={() => { void generateHrReport(hr, ready); }}><HRIcon.Download /> Download draft (.docx)</button>
+              <button type="button" className="posnav__btn" onClick={downloadJson}><HRIcon.Download /> Download JSON</button>
+            </div>
           </div>
         </div>
       </div>
+      {documents}
     </div>
   );
 }

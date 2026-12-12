@@ -103,6 +103,11 @@ interface ScopeCandidate {
   label: string;
 }
 
+interface EsqScopeSummary {
+  included: string;
+  notIncluded: string;
+}
+
 type ScopeCoverage = ModelIntegration["scopeCoverage"];
 
 function rowMatches(row: ScopeCandidate, item: string): boolean {
@@ -224,6 +229,20 @@ function scopeRowsView(esq: EventSequenceQuantification, upstream: EsqUpstream, 
   });
 }
 
+function scopeSummaryOf(rows: EsqScopeRow[], nameOf: (row: EsqScopeRow) => string): EsqScopeSummary {
+  const included = rows.filter((row) => row.state === "included");
+  const others = rows.length - included.length;
+  const first = included[0];
+  const text = rows.length === 0
+    ? "None recorded"
+    : first === undefined
+      ? "None"
+      : included.length === 1
+        ? nameOf(first)
+        : included.length === rows.length ? `All ${rows.length}` : `${included.length} of ${rows.length}`;
+  return { included: text, notIncluded: others === 0 ? "None" : String(others) };
+}
+
 function withScope(esq: EventSequenceQuantification, aspect: EsqScopeAspect, included: string[], exclusions: EsqScopeExclusion[]): EventSequenceQuantification {
   return {
     ...esq,
@@ -322,7 +341,6 @@ function plural(count: number, noun: string): string {
 
 function scopeItemsToComplete(esq: EventSequenceQuantification, upstream: EsqUpstream): string[] {
   const items: string[] = [];
-  if (esq.praScope.trim().length === 0) items.push("Write the PRA scope.");
   for (const spec of ESQ_SCOPE_ASPECTS) {
     const rows = scopeRowsView(esq, upstream, spec.aspect);
     const unset = rows.filter((row) => row.state === "unset").length;
@@ -485,6 +503,7 @@ export {
   initialsOf,
   importanceLevel,
   scopeRowsView,
+  scopeSummaryOf,
   withScopeState,
   withScopeReason,
   withScopeItemAdded,
@@ -502,5 +521,6 @@ export {
   type CcScore,
   type EsqScopeRow,
   type EsqScopeState,
+  type EsqScopeSummary,
   type EsqPlanValues,
 };

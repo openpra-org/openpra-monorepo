@@ -25,6 +25,14 @@ interface HrLinkActions {
 
 const HR_LINK_CODES: readonly HrLinkCode[] = ["POS", "IE", "SC", "SY", "DA"];
 
+const HR_LINK_ROUTES: Record<HrLinkCode, string> = {
+  POS: "/pos-workbooks",
+  IE: "/ie-workbooks",
+  SC: "/sc-workbooks",
+  SY: "/sy-workbooks",
+  DA: "/da-workbooks",
+};
+
 const EXAMPLE_PREFIX = "example-";
 
 function exampleVariant(id: string): string | undefined {
@@ -97,6 +105,7 @@ async function loadHrLinkedInputs(links: HrLinkedWorkbooks): Promise<HrLinkedInp
 
 export {
   HR_LINK_CODES,
+  HR_LINK_ROUTES,
   exampleLinks,
   listHrLinkOptions,
   loadHrLinkedInputs,

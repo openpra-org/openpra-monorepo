@@ -39,8 +39,15 @@ describe("ES MEF builders", () => {
     expect((ES_ANALYSIS_HTGR.eventTrees ?? []).length).toBe(97);
     expect(ES_ANALYSIS_HTGR.eventSequences.length).toBe(620);
     expect(ES_ANALYSIS_HTGR.eventSequenceFamilies.length).toBe(5);
-    expect(ES_ANALYSIS_HTGR.scopeDefinition.initiatingEventIds).toHaveLength(21);
+    const initiators = new Set((ES_ANALYSIS_HTGR.eventTrees ?? []).map((t) => t.initiatingEventId));
+    for (let index = 1; index <= 21; index += 1) expect(initiators.has(`IEG-${String(index).padStart(2, "0")}`)).toBe(true);
     const covered = new Set((ES_ANALYSIS_HTGR.eventTrees ?? []).map((t) => t.plantOperatingStateId));
-    for (const pos of ES_ANALYSIS_HTGR.scopeDefinition.plantOperatingStateIds) expect(covered.has(pos)).toBe(true);
+    for (let index = 1; index <= 9; index += 1) expect(covered.has(`POS-${String(index).padStart(2, "0")}`)).toBe(true);
+  });
+
+  it("keeps no copies of the linked POS and IE lists in the example seeds", () => {
+    const empty = { plantOperatingStateIds: [], initiatingEventIds: [], radioactiveMaterialSources: [], radionuclideBarriers: [] };
+    expect(ES_ANALYSIS_HTGR.scopeDefinition).toEqual(empty);
+    expect(ES_ANALYSIS.scopeDefinition).toEqual(empty);
   });
 });

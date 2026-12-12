@@ -12,7 +12,7 @@ import {
 } from "docx";
 import type { WorkbookLinkedRevision } from "interfaces-shared-types/workbooks";
 import { type EventSequenceAnalysis } from "interfaces-mef-types/es/event-sequence-analysis";
-import { ES_LBE_CLASSES } from "./esViewData";
+import { ES_LBE_CLASSES, ES_SCOPE_ASPECTS } from "./esViewData";
 import { lbeView } from "./esSelectors";
 
 function heading(text: string, level: (typeof HeadingLevel)[keyof typeof HeadingLevel]): Paragraph {
@@ -81,7 +81,7 @@ function buildChildren(a: EventSequenceAnalysis, final: boolean): (Paragraph | T
   out.push(
     new Paragraph({ children: [new TextRun({ text: `${a.name} — ${stageLabel} PRA Model`, bold: true, size: 48 })], spacing: { after: 60 } }),
     new Paragraph({ children: [new TextRun({ text: "Preliminary Event Sequence Analysis", size: 28, color: "4C4452" })], spacing: { after: 120 } }),
-    para(`Capability category target: ${ccLabel}. Scope: ${a.praScope}`),
+    para(`Capability category target: ${ccLabel}.`),
     para(final ? "Status: final — all required items satisfied." : "Status: draft — open items flagged inline."),
   );
 
@@ -92,7 +92,11 @@ function buildChildren(a: EventSequenceAnalysis, final: boolean): (Paragraph | T
   out.push(heading("Purpose", HeadingLevel.HEADING_2));
   out.push(para(doc.processDescription));
   out.push(heading("Scope", HeadingLevel.HEADING_2));
-  out.push(para(a.praScope));
+  out.push(para(`Operating states: ${a.scopeDefinition.plantOperatingStateIds.length}. Initiating event groups: ${a.scopeDefinition.initiatingEventIds.length}. Radioactive material sources: ${a.scopeDefinition.radioactiveMaterialSources.length}. Radionuclide barriers: ${a.scopeDefinition.radionuclideBarriers.length}.`));
+  for (const exclusion of a.scopeDefinition.scopeExclusions ?? []) {
+    const aspect = ES_SCOPE_ASPECTS.find((entry) => entry.aspect === exclusion.aspect)?.label ?? "Item";
+    out.push(bullet(exclusion.reason.trim().length > 0 ? `${aspect}, not included: ${exclusion.item}. Reason: ${exclusion.reason}` : `${aspect}, not included: ${exclusion.item}.`));
+  }
   out.push(heading("Relationship to other documents", HeadingLevel.HEADING_2));
   out.push(para(doc.praTaskInterfaces));
   out.push(heading("Document layout", HeadingLevel.HEADING_2));

@@ -33,7 +33,6 @@ export function createBlankSy(name: string, owner: string): SystemsAnalysis {
     activeAuditIds: [],
     praScope: "",
     systemDefinitions: [],
-    systemToSafetyFunctionMappings: [],
     systemLogicModels: [],
     systemBasicEvents: [],
     plantRepresentationAccuracy: {

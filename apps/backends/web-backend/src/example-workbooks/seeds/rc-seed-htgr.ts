@@ -920,7 +920,6 @@ const BASE_ANALYSIS: RadiologicalConsequenceAnalysis = {
         basis: "The 80 km analysis radius of this bounding site. The window matches the latent cancer metric, with the 50-year long-term phase of SOARCA (NUREG-1935, Section 5.5).",
       },
     ],
-    metricSelectionApplicationBasis: "The metric set comes from the intended application, the licensing frequency-consequence target and the quantitative health objectives.",
     evaluationDecisions: [{ subElement: "RCEC", included: true }],
     protectiveActionsModellingDegree: "Evacuation, sheltering, relocation and interdiction are modeled with multiple cohorts and the EPA protective-action guides.",
     meteorologyModellingDegree: "A representative weather year is compiled from the onsite tower with the delta-T stability classification.",

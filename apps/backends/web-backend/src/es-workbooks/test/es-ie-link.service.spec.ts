@@ -57,8 +57,8 @@ describe("EsIeLinkService", () => {
     await expect(service.status("missing", { username: "alice" })).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it("links an IE workbook in the ES data and imports its group ids into the scopeDefinition", async () => {
-    const esDoc = { workbookId: "es-1", projectId: "p-1", revision: 1, mef: { scopeDefinition: { plantOperatingStateIds: ["POS-01"], initiatingEventIds: [], radioactiveMaterialSources: [], radionuclideBarriers: [] } }, linkedIeWorkbookId: null };
+  it("links an IE workbook in the ES data without copying its group ids into the scopeDefinition", async () => {
+    const esDoc = { workbookId: "es-1", projectId: "p-1", revision: 1, mef: { scopeDefinition: { plantOperatingStateIds: ["POS-01"], initiatingEventIds: ["IEG-OLD"], radioactiveMaterialSources: [], radionuclideBarriers: [] } }, linkedIeWorkbookId: null };
     esModel.findOne.mockReturnValue(query(esDoc));
     esModel.findOneAndUpdate.mockImplementation((_filter, update) => {
       Object.assign(esDoc, update.$set);
@@ -71,7 +71,7 @@ describe("EsIeLinkService", () => {
     expect(esDoc.linkedIeWorkbookId).toBeNull();
     const mef = esDoc.mef as { linkedWorkbooks: { IE?: string }; scopeDefinition: { plantOperatingStateIds: string[]; initiatingEventIds: string[] } };
     expect(mef.linkedWorkbooks.IE).toBe("ie-1");
-    expect(mef.scopeDefinition.initiatingEventIds).toEqual(["IEG-01", "IEG-02"]);
+    expect(mef.scopeDefinition.initiatingEventIds).toEqual([]);
     expect(mef.scopeDefinition.plantOperatingStateIds).toEqual(["POS-01"]);
     expect(status.groups).toHaveLength(2);
     expect(esDoc.revision).toBe(2);

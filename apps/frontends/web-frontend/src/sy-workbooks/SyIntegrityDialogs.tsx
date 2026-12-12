@@ -350,7 +350,7 @@ function DesignatorDialog({ id, onClose }: { id: string; onClose: () => void }):
           {designator.kind === "FAILURE_MODE" && (
             <div className="posfield posfield-grid--span2" role="group" aria-label="DA failure modes">
               <span className="posfield__label">DA failure modes it stands for</span>
-              {modeIds.length === 0 && strayModes.length === 0 && <span className="posmuted">Link the DA workbook in Step 01 Interfaces to pick its failure modes.</span>}
+              {modeIds.length === 0 && strayModes.length === 0 && <span className="posmuted">Link the DA workbook in Step 01 Sources to pick its failure modes.</span>}
               <div className="sy-dialog-checks">
                 {modeIds.map((modeId) => (
                   <label key={modeId} className="sy-dialog-check">

@@ -173,10 +173,10 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen }: {
   );
 }
 
-function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, stage, onChangeCategory, onClose, mobileOpen }: {
   ccId: string;
   stage: Stage;
-  onGoToScope: () => void;
+  onChangeCategory: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
@@ -198,7 +198,7 @@ function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onGoToScope}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -355,13 +355,7 @@ function ScWorkbench({
 
   function renderScreen(): JSX.Element {
     switch (stepId) {
-      case "scope":
-        return (
-          <>
-            <ScScopeScreen ccId={ccId} setCcId={setCcId} onAction={flash} stage={stage} setStage={setStage} linkActions={linkActions} />
-            {renderDocuments?.()}
-          </>
-        );
+      case "scope": return <ScScopeScreen linkActions={linkActions} />;
       case "stable": return <EndStatesScreen />;
       case "criteria": return <CriteriaScreen />;
       case "mission": return <MissionScreen />;
@@ -369,7 +363,7 @@ function ScWorkbench({
       case "passive": return <PassiveScreen />;
       case "consistency": return <ConsistencyScreen />;
       case "handoff": return <ScHandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} />;
+      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} setCcId={setCcId} setStage={setStage} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
       case "review":
       case "approval": return (
         <InternalReviewScreen
@@ -440,7 +434,7 @@ function ScWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} stage={stage} onGoToScope={() => setStepId("scope")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} stage={stage} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

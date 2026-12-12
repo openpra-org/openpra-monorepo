@@ -390,3 +390,7 @@
 /* â”€â”€â”€ ESD actor coloring (Step 02) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 /* Dynamic ESD rendered horizontally as an event tree from a dynamic-PRA run (esdNodes) */
+
+.es-draft { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+@media (min-width: 1101px) { .es-draft > .posgen { grid-template-columns: minmax(0, 1fr) 360px; } }
+.es-draft__select { width: auto; max-width: 100%; font-size: 12px; padding: 5px 26px 5px 8px; border-radius: 6px; }

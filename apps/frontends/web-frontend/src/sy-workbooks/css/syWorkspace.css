@@ -29,8 +29,6 @@
   .sy-workspace .sy-show-steps{display:none}
 }
 
-.syse{margin-left:6px;font-family:var(--font-data),ui-monospace,monospace;font-size:8.5px;font-weight:700;letter-spacing:.04em;padding:1px 6px;border-radius:5px;white-space:nowrap;background:var(--color-primary-soft);color:var(--color-primary);vertical-align:1px}
-
 .sy-details-modal{font:13px/1.45 var(--font-ui),sans-serif;overflow-wrap:anywhere;max-width:680px}
 .sy-details-modal .posfield:has(select){max-width:none}
 .sy-details-modal .posnav__btn{align-self:flex-start;white-space:nowrap}

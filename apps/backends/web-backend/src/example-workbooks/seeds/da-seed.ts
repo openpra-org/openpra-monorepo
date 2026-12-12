@@ -3466,7 +3466,6 @@ export const DA_ANALYSIS: DataAnalysis = {
     freezeDate: "2026-05-01",
     dataWindowStart: "2024-05-01",
     dataWindowEnd: "2026-05-01",
-    modulesPerPlant: { value: 1, link: { element: "IE", workbookId: "example-ie-sfr", field: "numberOfModules" } },
   },
   parameters,
   failureModes,

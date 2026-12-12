@@ -13,8 +13,8 @@ function query<T>(value: T): { exec: jest.Mock } {
 const POS_MEF = {
   workflowState: "FINAL",
   plantOperatingStates: [
-    { uuid: "POS-01", name: "Full power", operatingMode: "POWER", meanDurationHours: 7000, meanEntryFrequency: 1, radioactiveMaterialSources: [{ uuid: "SRC-1", name: "In-core fuel", location: "IN_CORE", barriers: ["Cladding", "Containment"] }] },
-    { uuid: "POS-02", name: "Hot standby", operatingMode: "STARTUP", meanDurationHours: 200, meanEntryFrequency: { value: 0.5 }, radioactiveMaterialSources: [] },
+    { uuid: "POS-01", name: "Full power", operatingMode: "POWER", meanDurationHours: 7000, meanEntryFrequency: 1, radioactiveMaterialSources: [{ uuid: "SRC-1", name: "In-core fuel", location: "IN_CORE", barriers: ["Cladding", "Containment"] }], radionuclideTransportBarriers: [{ uuid: "BAR-1", name: "Cladding" }, { uuid: "BAR-2", name: "Containment" }] },
+    { uuid: "POS-02", name: "Hot standby", operatingMode: "STARTUP", meanDurationHours: 200, meanEntryFrequency: { value: 0.5 }, radioactiveMaterialSources: [], radionuclideTransportBarriers: [{ uuid: "BAR-3", name: "Cladding" }, { uuid: "BAR-4", name: "Primary boundary" }] },
   ],
 };
 
@@ -53,8 +53,9 @@ describe("EsPosLinkService", () => {
     await expect(service.status("missing", { username: "alice" })).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it("links a POS workbook and imports its state ids into the ES scopeDefinition", async () => {
-    const esDoc = { workbookId: "es-1", projectId: "p-1", revision: 1, mef: { scopeDefinition: { plantOperatingStateIds: [], initiatingEventIds: ["IE-01"], radioactiveMaterialSources: [], radionuclideBarriers: [] } }, linkedPosWorkbookId: null };
+  it("links a POS workbook without copying its lists into the ES scopeDefinition", async () => {
+    const exclusions = [{ aspect: "SOURCE", item: "In-core fuel", reason: "Covered by the core damage sequences" }];
+    const esDoc = { workbookId: "es-1", projectId: "p-1", revision: 1, mef: { scopeDefinition: { plantOperatingStateIds: ["POS-OLD"], initiatingEventIds: ["IE-01"], radioactiveMaterialSources: ["Old source"], radionuclideBarriers: ["Old barrier"], scopeExclusions: exclusions } }, linkedPosWorkbookId: null };
     esModel.findOne.mockReturnValue(query(esDoc));
     esModel.findOneAndUpdate.mockImplementation((filter, update) => {
       expect(filter).toEqual({
@@ -70,12 +71,15 @@ describe("EsPosLinkService", () => {
     const status = await service.link("es-1", "pos-1", { username: "alice" });
     expect(esDoc.linkedPosWorkbookId).toBeNull();
     expect((esDoc.mef as { linkedWorkbooks: { POS?: string } }).linkedWorkbooks.POS).toBe("pos-1");
-    const scope = (esDoc.mef as { scopeDefinition: { plantOperatingStateIds: string[]; initiatingEventIds: string[]; radionuclideBarriers: string[] } }).scopeDefinition;
-    expect(scope.plantOperatingStateIds).toEqual(["POS-01", "POS-02"]);
+    const scope = (esDoc.mef as { scopeDefinition: { plantOperatingStateIds: string[]; initiatingEventIds: string[]; radioactiveMaterialSources: string[]; radionuclideBarriers: string[]; scopeExclusions: { aspect: string; item: string; reason: string }[] } }).scopeDefinition;
+    expect(scope.plantOperatingStateIds).toEqual([]);
     expect(scope.initiatingEventIds).toEqual(["IE-01"]);
-    expect(scope.radionuclideBarriers).toEqual(["Cladding", "Containment"]);
+    expect(scope.radioactiveMaterialSources).toEqual([]);
+    expect(scope.radionuclideBarriers).toEqual([]);
+    expect(scope.scopeExclusions).toEqual(exclusions);
     expect(status.states).toHaveLength(2);
     expect(status.sources).toHaveLength(1);
+    expect(status.barriers).toEqual(["Cladding", "Containment", "Primary boundary"]);
     expect(esDoc.revision).toBe(2);
     expect(esModel.findOneAndUpdate).toHaveBeenCalledWith(
       expect.any(Object),

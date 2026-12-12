@@ -511,7 +511,6 @@ const SY_ANALYSIS_HCL: SystemsAnalysis = {
   },
   praScope: "Twenty-two top-event fault trees used by the dissertation HCL demonstration.",
   systemDefinitions,
-  systemToSafetyFunctionMappings: systemDefinitions.map((system) => ({ uuid: `MAP-${system.uuid}`, systemReference: system.uuid, safetyFunctions: [system.name], eventSequences: [], implementsSrs: [] })),
   systemLogicModels,
   systemBasicEvents,
   humanFailureEventIntegrations: [],
@@ -1484,7 +1483,6 @@ const RC_ANALYSIS_HCL: RadiologicalConsequenceAnalysis = {
       criterion: "No acceptance criterion. The index only verifies the connected HCL quantification through Risk Integration.",
       basis: "Temporary verification measure of the HCL example, not an offsite-consequence model.",
     }],
-    metricSelectionApplicationBasis: "A dimensionless verification measure keeps the temporary example focused on the connected quantification workflow.",
   },
   releaseCategoryToConsequence: {
     ...rcBase.releaseCategoryToConsequence,

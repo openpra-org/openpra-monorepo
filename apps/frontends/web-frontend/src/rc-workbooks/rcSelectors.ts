@@ -142,7 +142,7 @@ function stepsForPersona(persona: RcPersona): RcStep[] {
 
 function stepsFromMef(rc: RadiologicalConsequenceAnalysis, persona: RcPersona, checks: RcStepChecks): RcStep[] {
   const base = stepsForPersona(persona);
-  const scopeComplete = rc.praScope.length > 0 && rc.releaseCategoryToConsequence.releaseCategoryInputs.length > 0 && checks.RCRE.length === 0;
+  const scopeComplete = rc.releaseCategoryToConsequence.releaseCategoryInputs.length > 0 && checks.RCRE.length === 0;
   const protectiveComplete = protectiveStepComplete(rc.protectiveActionParameters, rcProtectiveActionsNeeded(rc.scope.metrics));
   const weatherComplete = weatherQualityIssues(rc.meteorologicalData).length === 0
     && weatherIsReviewed(rc.meteorologicalData.weatherInputs, rc.protectiveActionParameters.siteAndReceptors?.settings ?? {}, rc.protectiveActionParameters.siteAndReceptors?.geometry);

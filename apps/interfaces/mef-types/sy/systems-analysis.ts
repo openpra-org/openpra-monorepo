@@ -17,7 +17,6 @@ export type SystemReference = string;
 export type HumanActionReference = string;
 export type PlantOperatingStateReference = string;
 export type EventSequenceReference = string;
-export type SafetyFunctionReference = string;
 
 export enum DependencyType {
   FUNCTIONAL = "FUNCTIONAL",
@@ -508,13 +507,6 @@ export interface NomenclatureDesignator extends Unique {
   eventType?: NomenclatureEventType;
 }
 
-export interface SystemToSafetyFunctionMapping extends Unique {
-  systemReference: SystemReference;
-  safetyFunctions: SafetyFunctionReference[];
-  eventSequences: EventSequenceReference[];
-  implementsSrs: SRReference[];
-}
-
 export interface LPSDSystemConfiguration extends Unique {
   systemReference: SystemReference;
   description: string;
@@ -599,7 +591,6 @@ export interface SystemsAnalysis extends TechnicalElement<TechnicalElementTypes.
   linkedWorkbooks?: SyLinkedWorkbooks;
 
   systemDefinitions: SystemDefinition[];
-  systemToSafetyFunctionMappings: SystemToSafetyFunctionMapping[];
   systemLogicModels: SystemLogicModel[];
   systemBasicEvents: SystemBasicEvent[];
 

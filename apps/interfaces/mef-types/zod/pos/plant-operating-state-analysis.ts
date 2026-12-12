@@ -549,9 +549,6 @@ export const PlantOperatingStatesAnalysisSchema = z.object({
   ...technicalElementSchema(TechnicalElementTypes.PLANT_OPERATING_STATES_ANALYSIS).shape,
   praScope: z.string(),
   includesNonInternalHazardGroups: z.boolean(),
-  includesAtPowerOperations: z.boolean(),
-  // Additional
-  includesLPSDOperations: z.boolean().optional(),
   linkedWorkbooks: PosLinkedWorkbooksSchema.optional(),
   plantEvolutions: z.array(PlantEvolutionSchema),
   plantOperatingStates: z.array(PlantOperatingStateSchema),

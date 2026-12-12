@@ -16,9 +16,8 @@ jest.mock("../../auth/AuthContext", () => ({
   useAuth: () => ({ user: { username: "analyst", roles: [] } }),
 }));
 
-it("uses later step data for treatment and saves explicit scope decisions", () => {
+it("shows one row per aspect with no treatment column and saves explicit scope decisions", () => {
   const initial = createBlankRc("RC scope test", "analyst");
-  initial.scope.protectiveActionsModellingDegree = "Old manual treatment text";
   let current: RadiologicalConsequenceAnalysis = initial;
 
   function Harness() {
@@ -27,32 +26,23 @@ it("uses later step data for treatment and saves explicit scope decisions", () =
       current = change(previous);
       return current;
     })}>
-      <ScopeScreen ccId="cc-ii" setCcId={jest.fn()} site="actual_site" setSite={jest.fn()} openDrawer={jest.fn()} />
-      <button type="button" onClick={() => setRc((previous) => ({
-        ...previous,
-        protectiveActionParameters: {
-          ...previous.protectiveActionParameters,
-          protectiveActionsIncluded: [{ action: "EVACUATION", included: true }],
-        },
-      }))}>Record evacuation</button>
+      <ScopeScreen openDrawer={jest.fn()} />
     </RcWorkbookProvider>;
   }
 
   render(<Harness />);
   const table = screen.getByRole("table", { name: "Evaluation by aspect" });
   expect(within(table).getAllByRole("row")).toHaveLength(8);
+  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Aspect", "Included?", "Reason for exclusion"]);
   expect(within(table).getByText("Consequence quantification")).toBeInTheDocument();
-  expect(within(table).queryByText("Old manual treatment text")).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "PRA scope" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Capability category")).not.toBeInTheDocument();
+  expect(screen.queryByText("Plant stage")).not.toBeInTheDocument();
+  expect(screen.queryByText("Site fork")).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Record evacuation" }));
-  expect(within(table).getByText("evacuation")).toBeInTheDocument();
-
-  const protectiveRow = within(table).getByText("Protective actions and site").closest("tr") as HTMLTableRowElement;
   fireEvent.change(screen.getByRole("combobox", { name: "Protective actions and site inclusion" }), { target: { value: "excluded" } });
-  expect(within(protectiveRow).queryByText("evacuation")).not.toBeInTheDocument();
   expect(stepsFromMef(current, "preparer", noChecks).find((step) => step.id === "protective")?.excluded).toBe(true);
   fireEvent.change(screen.getByRole("combobox", { name: "Protective actions and site inclusion" }), { target: { value: "included" } });
-  expect(within(protectiveRow).getByText("evacuation")).toBeInTheDocument();
   expect(stepsFromMef(current, "preparer", noChecks).find((step) => step.id === "protective")?.excluded).toBeUndefined();
 
   fireEvent.change(screen.getByRole("combobox", { name: "Economic factors inclusion" }), { target: { value: "excluded" } });
@@ -63,7 +53,7 @@ it("uses later step data for treatment and saves explicit scope decisions", () =
   expect(RadiologicalConsequenceAnalysisSchema.safeParse(current).success).toBe(true);
 });
 
-it("lets the metrics decide the required aspects and default the rest to excluded", () => {
+it("leaves out the aspects the metrics need and defaults the rest to excluded", () => {
   const initial = createBlankRc("RC metric scope test", "analyst");
   initial.scope.metrics = [{ id: "RCM-01", ...rcMetricPresets[0].metric }];
   initial.scope.evaluationDecisions = [{ subElement: "RCAD", included: false, exclusionReason: "Stale choice" }];
@@ -74,16 +64,13 @@ it("lets the metrics decide the required aspects and default the rest to exclude
       current = change(previous);
       return current;
     })}>
-      <ScopeScreen ccId="cc-ii" setCcId={jest.fn()} site="actual_site" setSite={jest.fn()} openDrawer={jest.fn()} />
+      <ScopeScreen openDrawer={jest.fn()} />
     </RcWorkbookProvider>;
   }
   render(<Harness />);
   const table = screen.getByRole("table", { name: "Evaluation by aspect" });
-  const dispersion = within(table).getByText("Atmospheric dispersion").closest("tr") as HTMLTableRowElement;
-  expect(dispersion).toHaveTextContent("RequiredNeeded by RCM-01");
-  expect(within(dispersion).queryByRole("combobox")).not.toBeInTheDocument();
-  const site = within(table).getByText("Protective actions and site").closest("tr") as HTMLTableRowElement;
-  expect(site).toHaveTextContent("No metric credits protective actions");
+  expect(within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent)).toEqual(["Health effects", "Economic factors"]);
+  expect(table).not.toHaveTextContent("Required");
   expect(screen.getByRole("combobox", { name: "Health effects inclusion" })).toHaveValue("excluded");
   expect(screen.getByRole("textbox", { name: "Health effects exclusion reason" })).toHaveValue("No selected metric needs it.");
   expect(within(screen.getByRole("combobox", { name: "Health effects inclusion" })).queryByRole("option", { name: "Not set" })).not.toBeInTheDocument();

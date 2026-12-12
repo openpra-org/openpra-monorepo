@@ -34,7 +34,7 @@ interface StepHeader {
 
 function headersFor(stepId: string): StepHeader {
   switch (stepId) {
-    case "scope": return { eyebrow: "Step 01 · ES-A", title: "Scope" };
+    case "scope": return { eyebrow: "Step 01", title: "Scope" };
     case "sequences": return { eyebrow: "Step 02 · ES-A", title: "Event Sequences" };
     case "timing": return { eyebrow: "Step 03", title: "Timing, phenomena & repair" };
     case "dynamic": return { eyebrow: "Step 04", title: "Dynamic PRA" };
@@ -177,10 +177,10 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
   );
 }
 
-function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, stage, onChangeCategory, onClose, mobileOpen }: {
   ccId: string;
   stage: Stage;
-  onGoToScope: () => void;
+  onChangeCategory: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
@@ -202,7 +202,7 @@ function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onGoToScope}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -253,7 +253,7 @@ interface EsWorkbenchActions {
 const DEFAULT_PERSONAS: EsPersona[] = ["preparer", "reviewer", "approver"];
 
 function EsWorkbench({
-  data, persona, setPersona, showPersonaPicker, availablePersonas = DEFAULT_PERSONAS, onOpenRoles, onLoadExample, onUnloadExample, links, onStageChange, actions, headerMeta, renderApprovalTable, renderSignCard, renderRoster, renderDocuments,
+  data, persona, setPersona, showPersonaPicker, availablePersonas = DEFAULT_PERSONAS, onOpenRoles, onLoadExample, onUnloadExample, links, actions, headerMeta, renderApprovalTable, renderSignCard, renderRoster, renderDocuments,
 }: {
   data: EsWorkbookData;
   persona: EsPersona;
@@ -264,7 +264,6 @@ function EsWorkbench({
   onLoadExample?: () => void;
   onUnloadExample?: () => void;
   links?: EsLinkActions;
-  onStageChange?: (s: Stage) => void;
   actions?: EsWorkbenchActions;
   headerMeta: HeaderMeta;
   renderApprovalTable?: () => JSX.Element | null;
@@ -280,14 +279,9 @@ function EsWorkbench({
   const mefCcId = data.es.capabilityCategory === "CC-I" ? "cc-i" : "cc-ii";
   const mefStage: Stage = data.es.plantStage === "OPERATIONAL" ? "operational" : "pre_operational";
   const [ccId, setCcId] = useState<string>(mefCcId);
-  const [stage, setStageState] = useState<Stage>(mefStage);
+  const [stage, setStage] = useState<Stage>(mefStage);
   useEffect(() => { setCcId(mefCcId); }, [mefCcId]);
-  useEffect(() => { setStageState(mefStage); }, [mefStage]);
-
-  function setStage(s: Stage): void {
-    setStageState(s);
-    onStageChange?.(s);
-  }
+  useEffect(() => { setStage(mefStage); }, [mefStage]);
 
   const [stepId, setStepIdState] = useState<string>(visibleSteps[0]?.id ?? "scope");
   const [treeId, setTreeId] = useState<string>("");
@@ -363,25 +357,13 @@ function EsWorkbench({
 
   function renderScreen(): JSX.Element {
     switch (stepId) {
-      case "scope":
-        return (
-          <>
-            <EsScopeScreen
-              ccId={ccId}
-              setCcId={setCcId}
-              stage={stage}
-              setStage={setStage}
-              links={links}
-            />
-            {renderDocuments?.()}
-          </>
-        );
+      case "scope": return <EsScopeScreen links={links} />;
       case "sequences": return <SequencesScreen treeId={treeId} setTreeId={setTreeId} tab={sequenceTab} setTab={setSequenceTab} />;
       case "timing": return <EsTimingScreen treeId={treeId} setTreeId={setTreeId} />;
       case "dynamic": return <EsDynamicPraScreen treeId={treeId} />;
       case "uncertainty": return <EsUncertaintyScreen />;
       case "handoff": return <EsHandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} />;
+      case "draft": return <DraftScreen cc={cc} scores={scores} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
       case "review":
       case "approval": return (
         <InternalReviewScreen
@@ -462,7 +444,7 @@ function EsWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} stage={stage} onGoToScope={() => setStepId("scope")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} stage={stage} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

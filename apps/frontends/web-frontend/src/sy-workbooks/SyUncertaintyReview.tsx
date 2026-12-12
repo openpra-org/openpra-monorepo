@@ -135,7 +135,7 @@ function UncertaintyScreen({ sysId, setSysId, openDrawer, onOpenSystems }: {
         <div className="sy-review">
           <section className="sy-review-section" aria-label="Input values">
             <ReviewTitle title="Input values" sr="SY-A32 · DA" />
-            {rows.some((row) => row.issues.some((item) => item.code === "SOURCE_MISSING")) && controlledParameters.length === 0 && <p className="sy-review-empty">Link the DA workbook in Step 01 Interfaces to see the DA estimates.</p>}
+            {rows.some((row) => row.issues.some((item) => item.code === "SOURCE_MISSING")) && controlledParameters.length === 0 && <p className="sy-review-empty">Link the DA workbook in Step 01 Sources to see the DA estimates.</p>}
             {rows.length === 0 ? <p className="sy-review-empty">{inputsEmpty}</p> : (
               <table className="sy-review-table syunc-inputs" aria-label="Input values">
                 <thead><tr><th scope="col">Basic event</th><th scope="col">Value</th><th scope="col">Point</th><th scope="col" className="sy-review-edit" aria-label="Actions" /></tr></thead>

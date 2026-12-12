@@ -27,7 +27,6 @@ const shown = (value: number | undefined): number | string =>
   value === undefined || !Number.isFinite(value) ? "" : value !== 0 && (Math.abs(value) >= 1e6 || Math.abs(value) < 1e-3) ? value.toExponential() : value;
 const number = (value: string) => value.trim() === "" ? Number.NaN : Number(value);
 
-/** The approved Step 01 review layout, rendered only inside the MS interface. */
 export function RcSourceTermReview({ category, values, active, disabled, dirty, error, canSave, importControl, edit, onEnter, onSave, onDiscard, onError }: SourceReviewProps): JSX.Element {
   const { editable: workbookEditable, sourceTerms } = useRcWorkbook();
   const editable = workbookEditable && !rcSourceIsLinked(category);
@@ -67,17 +66,17 @@ export function RcSourceTermReview({ category, values, active, disabled, dirty, 
   </table>;
   const midpoint = Math.ceil(values.groups.length / 2);
   return <div className="st-review">
-    <section className="st-source" aria-label="Source term file">
-      <div className="st-source-info"><span className="st-label">{source?.msSource ? "Source term" : "Source term file"}</span>
-        <strong>{source?.msSource ? `MS ${source.msSource.sourceTermId} · ${source.msSource.inventoryIds.join(", ")}` : source?.originalFile?.filename ?? (source ? "Manually entered source term" : "No source-term file")}</strong>
-        <span className="st-caption">{source?.msSource ? "Linked MS workbook" : ".inp · .txt · .dat"}</span>
+    {!source?.msSource && <section className="st-source" aria-label="Source term file">
+      <div className="st-source-info"><span className="st-label">Source term file</span>
+        <strong>{source?.originalFile?.filename ?? (source ? "Manually entered source term" : "No source-term file")}</strong>
+        <span className="st-caption">.inp · .txt · .dat</span>
       </div>
       <div className="st-file-actions">{importControl}
         {source?.originalFile && <button type="button" className="posnav__btn posnav__btn--sm" disabled={!sourceTerms} onClick={() => {
           void sourceTerms?.downloadOriginal(source.originalFile!.documentId).catch(failure => onError(failure instanceof Error ? failure.message : "Could not open the source file"));
         }}><RCIcon.Eye /> View file</button>}
       </div>
-    </section>
+    </section>}
     {!active ? <div className="st-empty">
       {editable && sourceTerms && <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => { setManage(true); onEnter(); }}>Enter source data</button>}
     </div> : <>
@@ -140,11 +139,11 @@ export function RcSourceTermReview({ category, values, active, disabled, dirty, 
       </div>
       {!!missing && <p className="st-caption" role="status">{missing} missing segment values.</p>}
       {!!issues.length && <ul className="st-errors" role="alert">{[...new Set(issues)].slice(0, 4).map(issue => <li key={issue}>{issue}</li>)}</ul>}
-      <footer className="st-footer">{dirty && <span className="st-caption" role="status">Unsaved changes</span>}
+      {(editable || dirty) && <footer className="st-footer">{dirty && <span className="st-caption" role="status">Unsaved changes</span>}
         {editable && <div className="st-file-actions">{dirty && <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--ghost" disabled={disabled} onClick={onDiscard}>Discard edits</button>}
           <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" disabled={!canSave || !!issues.length} onClick={onSave}>Save source data</button>
         </div>}
-      </footer>
+      </footer>}
     </>}
     {error && <p className="st-errors" role="alert">{error}</p>}
   </div>;

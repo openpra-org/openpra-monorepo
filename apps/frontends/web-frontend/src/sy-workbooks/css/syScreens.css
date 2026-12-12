@@ -66,6 +66,8 @@
 
 .synom { border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); padding: 15px 17px; }
 
+.posfield__select.sy-draft__select { width: auto; max-width: 100%; font-size: 12px; padding: 5px 26px 5px 8px; border-radius: 6px; }
+
 .syoc { display: flex; flex-direction: column; gap: 10px; }
 .syoc__row { display: flex; align-items: center; gap: 14px; border: 1px solid var(--color-border); border-radius: 11px; background: var(--color-surface); padding: 13px 16px; font: inherit; color: inherit; }
 .syoc__sys { font-weight: 700; font-size: 13px; color: var(--color-text); }

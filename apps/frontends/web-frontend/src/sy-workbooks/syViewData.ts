@@ -9,22 +9,21 @@ interface SyStep {
   label: string;
   sub: string;
   status: StepStatus;
-  badges: string[];
   terminal?: boolean;
 }
 
 const SY_STEPS: SyStep[] = [
-  { id: "scope", num: "01", label: "Scope", sub: "Systems · interfaces · setup", status: "idle", badges: ["SY-A"] },
-  { id: "models", num: "02", label: "System Models", sub: "Description · fault tree · quantification", status: "idle", badges: ["SY-A"] },
-  { id: "failures", num: "03", label: "Failure Modes", sub: "Modes · screening · events", status: "idle", badges: ["SY-A"] },
-  { id: "ccf", num: "04", label: "Common Cause", sub: "Groups · shared causes", status: "idle", badges: ["SY-B"] },
-  { id: "deps", num: "05", label: "Dependencies", sub: "Support · space · inventory", status: "idle", badges: ["SY-B"] },
-  { id: "integrity", num: "06", label: "Model Integrity", sub: "Fidelity · detail · naming", status: "idle", badges: ["SY-A"] },
-  { id: "uncert", num: "07", label: "Uncertainty analysis", sub: "DA inputs · assumptions · results", status: "idle", badges: ["SY-A", "SY-B"] },
-  { id: "handoff", num: "08", label: "Technical Element Handoff", sub: "Exported sections", status: "idle", badges: [] },
-  { id: "draft", num: "09", label: "Draft", sub: "Produce SY report", status: "idle", badges: ["SY-C"], terminal: true },
-  { id: "review", num: "10", label: "Review", sub: "Reviewer comments", status: "idle", badges: [], terminal: true },
-  { id: "approval", num: "11", label: "Approval", sub: "Everyone signs", status: "idle", badges: [], terminal: true },
+  { id: "scope", num: "01", label: "Scope", sub: "Systems · interfaces · setup", status: "idle" },
+  { id: "models", num: "02", label: "System Models", sub: "Description · fault tree · quantification", status: "idle" },
+  { id: "failures", num: "03", label: "Failure Modes", sub: "Modes · screening · events", status: "idle" },
+  { id: "ccf", num: "04", label: "Common Cause", sub: "Groups · shared causes", status: "idle" },
+  { id: "deps", num: "05", label: "Dependencies", sub: "Support · space · inventory", status: "idle" },
+  { id: "integrity", num: "06", label: "Model Integrity", sub: "Fidelity · detail · naming", status: "idle" },
+  { id: "uncert", num: "07", label: "Uncertainty analysis", sub: "DA inputs · assumptions · results", status: "idle" },
+  { id: "handoff", num: "08", label: "Technical Element Handoff", sub: "Exported sections", status: "idle" },
+  { id: "draft", num: "09", label: "Draft", sub: "Produce SY report", status: "idle", terminal: true },
+  { id: "review", num: "10", label: "Review", sub: "Reviewer comments", status: "idle", terminal: true },
+  { id: "approval", num: "11", label: "Approval", sub: "Everyone signs", status: "idle", terminal: true },
 ];
 
 type SyPersona = "preparer" | "reviewer" | "approver";
@@ -53,15 +52,20 @@ interface CapabilityCategory {
   id: string;
   name: string;
   tag: string;
-  description: string;
 }
 
 const CAPABILITY_CATEGORIES: CapabilityCategory[] = [
-  { id: "cc-i", name: "CC-I", tag: "Screened", description: "Less detailed models where justified. CCF and support failures may be argued away as non-risk-significant." },
-  { id: "cc-ii", name: "CC-II", tag: "Detailed", description: "Detailed models for risk-significant systems. CCF, support and software dependencies modeled with supporting data." },
+  { id: "cc-i", name: "CC-I", tag: "Screened" },
+  { id: "cc-ii", name: "CC-II", tag: "Detailed" },
 ];
 
 type Stage = "pre_operational" | "operational";
+
+const PLANT_STAGES: { id: Stage; name: string }[] = [
+  { id: "pre_operational", name: "Pre-operational" },
+  { id: "operational", name: "Operational" },
+];
+
 type ConformanceStatus = "ok" | "warn" | "blocked" | "na";
 
 interface ConformanceItem {
@@ -277,7 +281,6 @@ const SY_METHODOLOGY_TOC: [string, string][] = [
   ["Executive summary", "5"],
   ["Introduction", "6"],
   ["    Purpose", "6"],
-  ["    Scope", "6"],
   ["    Relationship to other documents", "6"],
   ["    Document layout", "6"],
   ["    Quality assurance", "6"],
@@ -301,7 +304,6 @@ const SY_SYSTEM_TOC: [string, string][] = [
   ["Executive summary", "5"],
   ["Introduction", "6"],
   ["    Purpose", "6"],
-  ["    Scope", "6"],
   ["    Relationship to other documents", "6"],
   ["    Document layout", "6"],
   ["    Quality assurance", "6"],
@@ -361,6 +363,7 @@ export {
   SY_PERSONAS,
   SY_PERSONA_STEPS,
   CAPABILITY_CATEGORIES,
+  PLANT_STAGES,
   CONFORMANCE_ITEMS,
   FAILURE_MODE_TYPES,
   CCF_MODELS,

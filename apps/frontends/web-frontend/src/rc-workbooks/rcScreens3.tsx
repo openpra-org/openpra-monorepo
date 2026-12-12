@@ -13,6 +13,7 @@ import { useRcWorkbook } from "./rcWorkbookContext";
 import { generateRcReport } from "./rcDocx";
 import { useLinkedRevisionsReader } from "../workbooks/useLinkedRevisionsReader";
 import {
+  CAPABILITY_CATEGORIES,
   MU_SR,
   BS_SR,
   SS_SR,
@@ -23,12 +24,10 @@ import {
 } from "./rcViewData";
 import { type CcScore } from "./rcSelectors";
 import { type RcDrawerContext } from "./rcScreens";
-import { RcSourceTermEditor } from "./rcSourceTerm";
+import { RcCategoryWindow } from "./rcMsSourceTerm";
 import { RcMetricDrawer } from "./rcMetrics";
 import { RcRiFeedbackCard } from "./rcRiFeedback";
 import { RcFamilyConsequences } from "./rcFamilyConsequences";
-import { rcFamilyReferenceMatches } from "interfaces-shared-types/rc-workbooks/step-checks";
-import { rcCategoryIsListed, rcSourceIsLinked } from "interfaces-shared-types/rc-workbooks/linked-data";
 import { rcConsequenceMatchesFamily } from "interfaces-shared-types/rc-workbooks/family-consequences";
 import {
   DrawerHead,
@@ -365,16 +364,22 @@ function LognormalEditor({ distribution, disabled, onApply }: { distribution?: P
 }
 
 // ─── 09 — Draft (the report template) ──────────────────────────────────────
-function DraftScreen({ cc, scores, site, conformance, onSubmitDraft, canSubmit }: {
+function DraftScreen({ cc, scores, site, conformance, onSubmitDraft, canSubmit, documents }: {
   cc: CapabilityCategory;
   scores: CcScore;
   site: SiteBasis;
   conformance: ConformanceItem[];
   onSubmitDraft: () => void;
   canSubmit: boolean;
+  documents: JSX.Element | null;
 }): JSX.Element {
-  const { rc } = useRcWorkbook();
+  const { rc, editable, mutateRc } = useRcWorkbook();
   const readLinked = useLinkedRevisionsReader();
+  const ccFieldId = useId();
+  function onCcChange(id: string): void {
+    if (!editable) return;
+    mutateRc((draft) => ({ ...draft, capabilityCategory: id === "cc-i" ? "CC-I" : "CC-II" }));
+  }
   function downloadJson(): void {
     const blob = new Blob([JSON.stringify(rc, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -387,45 +392,53 @@ function DraftScreen({ cc, scores, site, conformance, onSubmitDraft, canSubmit }
     URL.revokeObjectURL(url);
   }
   return (
-    <div className="posgen">
-      <div className="posgen__preview" aria-hidden="true">
-        <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
-        <h1>{rc.name}</h1>
-        <h2>Preliminary Radiological Consequence Analysis</h2>
-        <h3>Table of contents</h3>
-        <div className="posgen__preview-toc">
-          {RC_TOC.map(([tt, p], i) => (
-            <div key={i} className="posgen__preview-toc-row"><span>{tt}</span><span>{p}</span></div>
-          ))}
-        </div>
-      </div>
-
-      <div className="posgen__side">
-        <div className="posgen__readout">
-          <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
-          <div className="posgen__bar"><span className="posgen__bar-label">Capability category</span><span style={{ fontWeight: 700 }}>{cc.name} · {cc.tag}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Site basis</span><span style={{ fontWeight: 700 }}>{site === "actual_site" ? "Identified site" : "Bounding site"}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
-          {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
-          {scores.na > 0 && <div className="posgen__bar"><span className="posgen__bar-label">Not applicable, site</span><span className="posmono">{scores.na}</span></div>}
+    <div className="rc-draft">
+      <div className="posgen">
+        <div className="posgen__preview" aria-hidden="true">
+          <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
+          <h1>{rc.name}</h1>
+          <h2>Preliminary Radiological Consequence Analysis</h2>
+          <h3>Table of contents</h3>
+          <div className="posgen__preview-toc">
+            {RC_TOC.map(([tt, p], i) => (
+              <div key={i} className="posgen__preview-toc-row"><span>{tt}</span><span>{p}</span></div>
+            ))}
+          </div>
         </div>
 
-        <div className="posgen__readout">
-          <WorkbookSectionHeading title="Draft submission" level={3} className="posgen__readout-h" />
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {canSubmit && <button type="button" className="posnav__btn posnav__btn--primary" onClick={onSubmitDraft}><RCIcon.Send /> Submit draft to internal review</button>}
-            <button type="button" className="posnav__btn" onClick={() => { void readLinked().then((linked) => generateRcReport(rc, false, conformance, linked)); }}><RCIcon.Download /> Download draft (.docx)</button>
-            <button type="button" className="posnav__btn" onClick={downloadJson}><RCIcon.Download /> Download JSON</button>
+        <div className="posgen__side">
+          <div className="posgen__readout">
+            <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
+            <div className="posgen__bar rc-draft__field">
+              <label className="posgen__bar-label" htmlFor={ccFieldId}>Capability category</label>
+              <select id={ccFieldId} className="posfield__select rc-draft__select" value={cc.id} disabled={!editable} onChange={(e) => onCcChange(e.target.value)}>
+                {CAPABILITY_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.tag}</option>)}
+              </select>
+            </div>
+            <div className="posgen__bar"><span className="posgen__bar-label">Site basis</span><span style={{ fontWeight: 700 }}>{site === "actual_site" ? "Identified site" : "Bounding site"}</span></div>
+            <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
+            {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
+            {scores.na > 0 && <div className="posgen__bar"><span className="posgen__bar-label">Not applicable, site</span><span className="posmono">{scores.na}</span></div>}
+          </div>
+
+          <div className="posgen__readout">
+            <WorkbookSectionHeading title="Draft submission" level={3} className="posgen__readout-h" />
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {canSubmit && <button type="button" className="posnav__btn posnav__btn--primary" onClick={onSubmitDraft}><RCIcon.Send /> Submit draft to internal review</button>}
+              <button type="button" className="posnav__btn" onClick={() => { void readLinked().then((linked) => generateRcReport(rc, false, conformance, linked)); }}><RCIcon.Download /> Download draft (.docx)</button>
+              <button type="button" className="posnav__btn" onClick={downloadJson}><RCIcon.Download /> Download JSON</button>
+            </div>
           </div>
         </div>
       </div>
+      {documents}
     </div>
   );
 }
 
 // ─── Drawer content — every editable RC entity ─────────────────────────────
 function DrawerContent({ context, onClose, centered = false }: { context: RcDrawerContext; onClose: () => void; centered?: boolean }): JSX.Element | null {
-  const { rc, editable, mutateRc, sourceTermDrafts, setSourceTermDraft, links, linked } = useRcWorkbook();
+  const { rc, editable, mutateRc, links, linked } = useRcWorkbook();
   const dis = !editable;
   const rcc = rc.releaseCategoryToConsequence;
   const pa = rc.protectiveActionParameters;
@@ -434,37 +447,7 @@ function DrawerContent({ context, onClose, centered = false }: { context: RcDraw
 
   if (context.kind === "metric") return <RcMetricDrawer key={context.id} id={context.id} onClose={onClose} centered={centered} />;
 
-  if (context.kind === "category") {
-    const c = rcc.releaseCategoryInputs.find((x) => x.releaseCategory === context.id);
-    if (c === undefined) return null;
-    const patch = (next: Partial<typeof c>): void => mutateRc((d) => ({ ...d, releaseCategoryToConsequence: { ...d.releaseCategoryToConsequence, releaseCategoryInputs: d.releaseCategoryToConsequence.releaseCategoryInputs.map((x) => (x.releaseCategory === c.releaseCategory ? { ...x, ...next } : x)) } }));
-    const bounding = c.boundingMember ?? { sequenceId: "", basis: "" };
-    const esId = rc.linkedWorkbooks?.ES;
-    const members = esId && links.es ? links.es.eventSequenceFamilies.filter((family) => (c.eventSequenceFamilyReferences ?? []).some((reference) => rcFamilyReferenceMatches(reference, esId, family.uuid))) : [];
-    const remove = (): void => { setSourceTermDraft(c.releaseCategory, undefined); mutateRc((d) => ({ ...d, releaseCategoryToConsequence: { ...d.releaseCategoryToConsequence, releaseCategoryInputs: d.releaseCategoryToConsequence.releaseCategoryInputs.filter((x) => x.releaseCategory !== c.releaseCategory) } })); onClose(); };
-    const listedByEs = rcCategoryIsListed(c.releaseCategory, linked);
-    return (
-      <>
-        <DrawerHead cap="Release category" title={c.releaseCategory} onClose={onClose} centered />
-        <div className="modal__body">
-          <div className="posfield-grid rc-category-main-fields">
-            <RcTextField label="Category ID" value={c.releaseCategory} onChange={(v) => patch({ releaseCategory: v })} disabled={dis || listedByEs || Boolean(c.sourceTerm) || Boolean(Object.prototype.hasOwnProperty.call(sourceTermDrafts, c.releaseCategory) && sourceTermDrafts[c.releaseCategory])} />
-            <RcTextField label="Source-term reference" value={c.sourceTermDefinitionRef ?? ""} onChange={(v) => patch({ sourceTermDefinitionRef: v })} disabled={dis || rcSourceIsLinked(c)} />
-            {editable && !listedByEs && <button type="button" className="posnav__btn posnav__btn--sm rcbtn-danger rc-category-remove" onClick={remove}>Remove category</button>}
-          </div>
-          <div className="posfield-grid">
-            {members.length ? <RcSelectField label="Bounding sequence" value={bounding.sequenceId} disabled={dis}
-              options={[["", "Choose a sequence"], ...(bounding.sequenceId && !members.some((family) => family.memberSequenceIds.includes(bounding.sequenceId)) ? [[bounding.sequenceId, bounding.sequenceId] as [string, string]] : []),
-                ...members.flatMap((family) => family.memberSequenceIds.map((id): [string, string] => [id, `${id} · ${family.uuid}`]))]}
-              onChange={(v) => patch({ boundingMember: { ...bounding, sequenceId: v } })} />
-              : <RcTextField label="Bounding sequence" value={bounding.sequenceId} onChange={(v) => patch({ boundingMember: { ...bounding, sequenceId: v } })} disabled={dis} />}
-          </div>
-          <RcAreaField label="Screening basis" value={bounding.basis} rows={2} disabled={dis} onChange={(v) => patch({ boundingMember: { ...bounding, basis: v } })} />
-          <RcSourceTermEditor key={c.releaseCategory} category={c} />
-        </div>
-      </>
-    );
-  }
+  if (context.kind === "category") return <RcCategoryWindow key={context.id} id={context.id} onClose={onClose} />;
 
   if (context.kind === "site") {
     if (!rcc.siteInformation.isBounding) return null;

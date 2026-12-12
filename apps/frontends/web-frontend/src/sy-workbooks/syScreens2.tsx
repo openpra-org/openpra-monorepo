@@ -1,7 +1,7 @@
 import { stringifyJson } from "interfaces-shared-types/json";
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
-import { JSX } from "react";
+import { JSX, useId } from "react";
 import { SYIcon } from "./syIcons";
 import { DialogHead } from "./syShared";
 import { SystemDialogContent, isSystemDialogKind } from "./SySystemDialogs";
@@ -13,8 +13,11 @@ import { DependencyDialogContent, isDependencyDialogKind } from "./SyDependencyD
 import { IntegrityDialogContent, isIntegrityDialogKind } from "./SyIntegrityDialogs";
 import { UncertaintyDialogContent, isUncertaintyDialogKind } from "./SyUncertaintyDialogs";
 import {
+  CAPABILITY_CATEGORIES,
+  PLANT_STAGES,
   SY_METHODOLOGY_TOC,
   type CapabilityCategory,
+  type Stage,
 } from "./syViewData";
 import { type CcScore } from "./sySelectors";
 import { useSyWorkbook } from "./syWorkbookContext";
@@ -25,12 +28,28 @@ import { ImportanceLevel } from "interfaces-mef-types/core/shared-patterns";
 function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
   cc: CapabilityCategory;
   scores: CcScore;
-  stage: string;
+  stage: Stage;
   onSubmitDraft: (ready: boolean) => void;
   canSubmit: boolean;
 }): JSX.Element {
-  const { sy, runtime, links, controlledParameters, controlledComponentBoundaries, controlledCcfVectors, controlledCcfFactors } = useSyWorkbook();
+  const { sy, editable, mutateSy, runtime, links, controlledParameters, controlledComponentBoundaries, controlledCcfVectors, controlledCcfFactors } = useSyWorkbook();
+  const ccFieldId = useId();
+  const stageFieldId = useId();
   const ready = scores.blocked === 0 && scores.warn === 0;
+  function onCcChange(id: string): void {
+    if (!editable) return;
+    mutateSy((draft) => ({ ...draft, capabilityCategory: id === "cc-i" ? "CC-I" : "CC-II" }));
+  }
+  function onStageChange(id: string): void {
+    if (!editable) return;
+    const operational = id === "operational";
+    const informationBasis = operational ? "as-built-as-operated" : "as-designed-as-intended";
+    mutateSy((draft) => ({
+      ...draft,
+      plantStage: operational ? "OPERATIONAL" : "PRE_OPERATIONAL",
+      systemDefinitions: draft.systemDefinitions.map((def) => ({ ...def, informationBasis })),
+    }));
+  }
   function downloadJson(): void {
     const blob = new Blob([stringifyJson(sy, 2)!], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -56,8 +75,18 @@ function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
       <div className="posgen__side">
         <div className="posgen__readout">
           <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
-          <div className="posgen__bar"><span className="posgen__bar-label">Capability category</span><span style={{ fontWeight: 700 }}>{cc.name} · {cc.tag}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Plant stage</span><span style={{ fontWeight: 700 }}>{stage === "pre_operational" ? "Pre-operational" : "Operational"}</span></div>
+          <div className="posgen__bar">
+            <label className="posgen__bar-label" htmlFor={ccFieldId}>Capability category</label>
+            <select id={ccFieldId} className="posfield__select sy-draft__select" value={cc.id} disabled={!editable} onChange={(event) => onCcChange(event.target.value)}>
+              {CAPABILITY_CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.name} · {category.tag}</option>)}
+            </select>
+          </div>
+          <div className="posgen__bar">
+            <label className="posgen__bar-label" htmlFor={stageFieldId}>Plant stage</label>
+            <select id={stageFieldId} className="posfield__select sy-draft__select" value={stage} disabled={!editable} onChange={(event) => onStageChange(event.target.value)}>
+              {PLANT_STAGES.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+            </select>
+          </div>
           <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
           {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
           {scores.blocked > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span><span className="posmono">{scores.blocked}</span></div>}
@@ -75,7 +104,7 @@ function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
                 <SYIcon.Send /> Submit draft to internal review
               </button>
             )}
-            <button type="button" className="posnav__btn" onClick={() => { void generateSyReport(sy, "methodology", "", ready, runtime.workbookId, runtime.revision, { parameters: controlledParameters, boundaries: controlledComponentBoundaries, missionTimes: links, ccf: { vectors: controlledCcfVectors, factors: controlledCcfFactors } }); }}><SYIcon.Download /> Download draft (.docx)</button>
+            <button type="button" className="posnav__btn" onClick={() => { void generateSyReport(sy, "methodology", "", ready, runtime.workbookId, runtime.revision, { parameters: controlledParameters, boundaries: controlledComponentBoundaries, missionTimes: links, safetyFunctions: links?.esSafetyFunctions ?? [], ccf: { vectors: controlledCcfVectors, factors: controlledCcfFactors } }); }}><SYIcon.Download /> Download draft (.docx)</button>
             <button type="button" className="posnav__btn" onClick={downloadJson}><SYIcon.Download /> Download JSON</button>
           </div>
         </div>

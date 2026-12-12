@@ -1,4 +1,4 @@
-import { JSX, useCallback, useEffect, useState } from "react";
+import { JSX, useCallback, useEffect, useMemo, useState } from "react";
 import { type EventSequenceAnalysis } from "interfaces-mef-types/es/event-sequence-analysis";
 import { type PlantOperatingStatesAnalysis } from "interfaces-mef-types/pos/plant-operating-state-analysis";
 import { type InitiatingEventsAnalysis } from "interfaces-mef-types/ie/initiating-event-analysis";
@@ -8,6 +8,7 @@ import { EsWorkbench } from "./esWorkbench";
 import { EsWorkbookProvider, type EsWorkbookData } from "./esWorkbookContext";
 import { EsDocumentsCard } from "./esDocumentsCard";
 import { type EsPosLinkStatus, type EsIeLinkStatus } from "./esWorkbookApi";
+import { esWithLinkedScope, esWithoutLinkedScope } from "./esSelectors";
 import { type EsPersona } from "./esViewData";
 
 interface EsExampleResponse {
@@ -44,9 +45,13 @@ function buildDemoPosLink(pos: PlantOperatingStatesAnalysis): EsPosLinkStatus {
     meanEntryFrequency: typeof s.meanEntryFrequency === "number" ? s.meanEntryFrequency : s.meanEntryFrequency.value,
   }));
   const sourceById = new Map<string, { id: string; name: string; location: string; barriers: string[] }>();
+  const barriers: string[] = [];
   for (const s of pos.plantOperatingStates) {
     for (const src of s.radioactiveMaterialSources) {
       if (!sourceById.has(src.uuid)) sourceById.set(src.uuid, { id: src.uuid, name: src.name, location: src.location, barriers: src.barriers });
+    }
+    for (const barrier of s.radionuclideTransportBarriers) {
+      if (!barriers.includes(barrier.name)) barriers.push(barrier.name);
     }
   }
   return {
@@ -54,6 +59,7 @@ function buildDemoPosLink(pos: PlantOperatingStatesAnalysis): EsPosLinkStatus {
     linkedName: `${pos.metadata.plantIdentity?.name ?? "Generic SFR"} POS Workbook`,
     states,
     sources: Array.from(sourceById.values()),
+    barriers,
   };
 }
 
@@ -65,7 +71,7 @@ function buildDemoIeLink(ie: InitiatingEventsAnalysis): EsIeLinkStatus {
   };
 }
 
-const EMPTY_POS_LINK: EsPosLinkStatus = { linkedPosWorkbookId: null, linkedName: null, states: [], sources: [] };
+const EMPTY_POS_LINK: EsPosLinkStatus = { linkedPosWorkbookId: null, linkedName: null, states: [], sources: [], barriers: [] };
 const EMPTY_IE_LINK: EsIeLinkStatus = { linkedIeWorkbookId: null, linkedName: null, groups: [] };
 
 function EsDemoPage(): JSX.Element {
@@ -107,27 +113,29 @@ function EsDemoPage(): JSX.Element {
   }, []);
 
   const mutateEs = useCallback((mutator: (es: EventSequenceAnalysis) => EventSequenceAnalysis): void => {
-    setData((prev) => (prev === null ? prev : { ...prev, es: mutator(prev.es) }));
+    setData((prev) => (prev === null ? prev : { ...prev, es: esWithoutLinkedScope(mutator(esWithLinkedScope(prev.es, prev.posLink, prev.ieLink)), prev.posLink, prev.ieLink) }));
   }, []);
+
+  const viewData = useMemo<EsWorkbookData | null>(() => (data === null ? null : { ...data, es: esWithLinkedScope(data.es, data.posLink, data.ieLink) }), [data]);
 
   if (error !== null) {
     return <div className="posw"><main className="posmain"><p className="pws-status pws-status--error">{error}</p></main></div>;
   }
-  if (data === null) {
+  if (viewData === null) {
     return <div className="posw"><main className="posmain"><p className="pws-status">Loading example workbook…</p></main></div>;
   }
 
   return (
-    <EsWorkbookProvider data={data} editable={persona === "preparer"} mutateEs={mutateEs}>
+    <EsWorkbookProvider data={viewData} editable={persona === "preparer"} mutateEs={mutateEs}>
       <EsWorkbench
-        data={data}
+        data={viewData}
         persona={persona}
         setPersona={setPersona}
         showPersonaPicker={true}
         headerMeta={{
           projectName: "Generic SFR Pre-operational PRA",
-          workbookName: data.es.name,
-          workbookVersion: data.es.version,
+          workbookName: viewData.es.name,
+          workbookVersion: viewData.es.version,
         }}
         renderDocuments={() => <EsDocumentsCard canEdit={false} />}
       />

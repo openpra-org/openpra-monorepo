@@ -129,14 +129,13 @@ export class EsIeLinkService {
     const ie = await this.ieWorkbookModel.findOne({ workbookId: ieWorkbookId }).exec();
     if (!ie) throw new NotFoundException("IE workbook not found");
     if (ie.projectId !== es.projectId) throw new BadRequestException("IE workbook is in a different project");
-    const groups = this.collectImported(ie.mef as IeMefShape);
     const currentMef = es.mef as EsScopeShape;
     const nextMef = {
       ...currentMef,
       linkedWorkbooks: withEsLink(currentMef.linkedWorkbooks, "IE", ieWorkbookId),
       scopeDefinition: {
         ...currentMef.scopeDefinition,
-        initiatingEventIds: groups.map((group) => group.id),
+        initiatingEventIds: [],
       },
     };
     const updated = await this.esWorkbookModel

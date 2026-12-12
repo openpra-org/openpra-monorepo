@@ -38,6 +38,7 @@ import {
 import { EsWorkbench, type EsWorkbenchActions } from "./esWorkbench";
 import { EsWorkbookProvider, type EsUnavailableLink, type EsWorkbookData } from "./esWorkbookContext";
 import { esShowsSavedCopies, esWithLinkedTiming, esWithTypedWindowsReplaced, esWithoutLinkedTiming, loadEsLinkedSources } from "./esLinkedTiming";
+import { esWithLinkedScope, esWithoutLinkedScope } from "./esSelectors";
 import { useEsMefPatch } from "./useEsMefPatch";
 import { type EsLinkActions } from "./EsScope";
 import { LoadExampleModal, UnloadExampleModal } from "../workbooks/exampleWorkbookModal";
@@ -85,7 +86,7 @@ function EsWorkbookPage(): JSX.Element {
     let cancelled = false;
     Promise.all([
       getEsWorkbook(id),
-      getEsPosLink(id).catch((): EsPosLinkStatus => ({ linkedPosWorkbookId: null, linkedName: null, states: [], sources: [] })),
+      getEsPosLink(id).catch((): EsPosLinkStatus => ({ linkedPosWorkbookId: null, linkedName: null, states: [], sources: [], barriers: [] })),
       getEsIeLink(id).catch((): EsIeLinkStatus => ({ linkedIeWorkbookId: null, linkedName: null, groups: [] })),
     ])
       .then(async ([workbook, posLink, ieLink]) => {
@@ -149,11 +150,13 @@ function EsWorkbookPage(): JSX.Element {
     handleSaveResync,
   );
   const upstream = data?.upstream;
+  const posLink = data?.posLink;
+  const ieLink = data?.ieLink;
   const mutateEs = useCallback((mutator: (es: EventSequenceAnalysis) => EventSequenceAnalysis): void => {
-    const saved = (current: EventSequenceAnalysis): EventSequenceAnalysis => esWithoutLinkedTiming(mutator(esWithLinkedTiming(current, upstream)), upstream);
+    const saved = (current: EventSequenceAnalysis): EventSequenceAnalysis => esWithoutLinkedScope(esWithoutLinkedTiming(mutator(esWithLinkedTiming(esWithLinkedScope(current, posLink, ieLink), upstream)), upstream), posLink, ieLink);
     setData((prev) => (prev === null ? prev : { ...prev, es: saved(prev.es) }));
     void patch(saved);
-  }, [patch, upstream]);
+  }, [patch, upstream, posLink, ieLink]);
 
   const refreshLinks = useCallback(async (): Promise<void> => {
     if (id === undefined) return;
@@ -289,7 +292,7 @@ function EsWorkbookPage(): JSX.Element {
   const savedEs = data?.es;
   const viewData = useMemo<EsWorkbookData | null>(() => {
     if (data === null || savedEs === undefined) return null;
-    return esShowsSavedCopies(savedEs) ? data : { ...data, es: esWithLinkedTiming(savedEs, upstream) };
+    return esShowsSavedCopies(savedEs) ? data : { ...data, es: esWithLinkedScope(esWithLinkedTiming(savedEs, upstream), data.posLink, data.ieLink) };
   }, [data, savedEs, upstream]);
 
   const [persona, setPersona] = useState<EsPersona>("preparer");

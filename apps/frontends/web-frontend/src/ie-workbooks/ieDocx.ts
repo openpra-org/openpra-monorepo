@@ -122,7 +122,7 @@ function buildChildren(a: InitiatingEventsAnalysis, final: boolean, options: rea
       children: [new TextRun({ text: "Preliminary Initiating Event Analysis", size: 28, color: "4C4452" })],
       spacing: { after: 120 },
     }),
-    para(`Capability category target: ${ccLabel}. Scope: ${a.praScope}`),
+    para(`Capability category target: ${ccLabel}.`),
     para(final ? "Status: final — all required items satisfied." : "Status: draft — open items flagged inline."),
   );
 
@@ -137,8 +137,6 @@ function buildChildren(a: InitiatingEventsAnalysis, final: boolean, options: rea
   out.push(heading("Introduction", HeadingLevel.HEADING_1));
   out.push(heading("Purpose", HeadingLevel.HEADING_2));
   out.push(para(a.documentation.processDescription));
-  out.push(heading("Scope", HeadingLevel.HEADING_2));
-  out.push(para(a.praScope));
   out.push(heading("Relationship to other documents", HeadingLevel.HEADING_2));
   out.push(para(a.documentation.praTaskInterfaces));
   out.push(heading("Document layout", HeadingLevel.HEADING_2));
@@ -261,7 +259,6 @@ function computeIeReportToc(ie: InitiatingEventsAnalysis): TocEntry[] {
 
     { title: "Introduction", indent: 0, lines: 1 },
     { title: "Purpose", indent: 1, lines: paraLines(ie.documentation.processDescription) },
-    { title: "Scope", indent: 1, lines: paraLines(ie.praScope) },
     { title: "Relationship to other documents", indent: 1, lines: paraLines(ie.documentation.praTaskInterfaces) },
     { title: "Document layout", indent: 1, lines: 3 },
     { title: "Quality assurance", indent: 1, lines: paraLines(ie.plantRepresentationAccuracy.basis) },

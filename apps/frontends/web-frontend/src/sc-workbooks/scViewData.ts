@@ -52,12 +52,11 @@ interface CapabilityCategory {
   id: string;
   name: string;
   tag: string;
-  description: string;
 }
 
 const CAPABILITY_CATEGORIES: CapabilityCategory[] = [
-  { id: "cc-i", name: "CC-I", tag: "Generic", description: "Criteria from generic analyses that apply to the reactor type, with conservative barrier and mission-time treatment." },
-  { id: "cc-ii", name: "CC-II", tag: "Design-specific", description: "Realistic, design-specific criteria for risk-significant sequences, with explicit margin and uncertainty assessment." },
+  { id: "cc-i", name: "CC-I", tag: "Generic" },
+  { id: "cc-ii", name: "CC-II", tag: "Design-specific" },
 ];
 
 type Tone = "ok" | "warn" | "block";
@@ -83,6 +82,11 @@ const SC_RC_TONES: Record<string, Tone> = {
 
 type ConformanceStatus = "ok" | "warn" | "blocked" | "na";
 type Stage = "pre_operational" | "operational";
+
+const PLANT_STAGES: { id: Stage; name: string }[] = [
+  { id: "pre_operational", name: "Pre-operational" },
+  { id: "operational", name: "Operational" },
+];
 
 interface ConformanceItem {
   id: string;
@@ -171,6 +175,7 @@ export {
   SC_PERSONAS,
   SC_PERSONA_STEPS,
   CAPABILITY_CATEGORIES,
+  PLANT_STAGES,
   CONFORMANCE_ITEMS,
   SC_ANALYSIS_TYPES,
   SC_RC_TONES,

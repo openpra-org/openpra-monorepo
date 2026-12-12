@@ -1,12 +1,13 @@
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
 import { Fragment, JSX, ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { HANDOFF_ELEMENT_NAMES } from "interfaces-mef-types/technical-element-handoff";
-import { HandoffImports, idAndName } from "../workbooks/workbookHandoff";
+import { HANDOFF_ELEMENT_CODES, importedSections } from "interfaces-mef-types/technical-element-handoff";
+import { idAndName } from "../workbooks/workbookHandoff";
 import { SCIcon } from "./scIcons";
 import { Badge, SCProvenanceChip, type BadgeKind } from "./scShared";
 import {
   CAPABILITY_CATEGORIES,
+  PLANT_STAGES,
   SC_ANALYSIS_TYPES,
   SC_RC_TONES,
   SC_END_STATE_NAMES,
@@ -14,7 +15,7 @@ import {
   type Stage,
   type Tone,
 } from "./scViewData";
-import { ccScore, type CcScore } from "./scSelectors";
+import { type CcScore } from "./scSelectors";
 import { type RadionuclideBarrierCriterion, type SystemSuccessCriteriaDefinition, type SharedResourceDefinition, type ComponentMissionTimeDefinition, type ComputerCodeValidation, type ExpertJudgment } from "interfaces-mef-types/sc/success-criteria-development";
 import { ImportanceLevel, type SensitivityStudy } from "interfaces-mef-types/core/shared-patterns";
 import { type PreOperationalAssumption } from "interfaces-mef-types/core/documentation";
@@ -22,7 +23,7 @@ import { useScWorkbook } from "./scWorkbookContext";
 import { generateScReport } from "./scDocx";
 import { ExpressionEditor, defaultExpression } from "../newly-developed-methods/shared/uncertainEditor";
 import { hoursPoint, hoursText, useHoursPoints } from "./scMissionTimePoints";
-import { SC_LINK_CODES, choiceLabel, scChoices, supportingSystems, type ScChoice, type ScLinkActions, type ScLinkCode, type ScLinkOption } from "./scLinks";
+import { SC_LINK_CODES, SC_LINK_ROUTES, choiceLabel, scChoices, supportingSystems, type ScChoice, type ScLinkActions, type ScLinkCode, type ScLinkOption } from "./scLinks";
 
 function csvList(value: string): string[] {
   return value.split(",").map((x) => x.trim()).filter((x) => x.length > 0);
@@ -53,16 +54,11 @@ function ChoiceInput({ label, value, choices, onCommit, mono = false }: {
   );
 }
 
-function ScInterfaces({ linkActions }: { linkActions?: ScLinkActions }): JSX.Element {
+function ScSourcesCard({ linkActions }: { linkActions?: ScLinkActions }): JSX.Element {
   const { sc, editable } = useScWorkbook();
-  const [selected, setSelected] = useState<ScLinkCode | null>("POS");
   const [options, setOptions] = useState<Partial<Record<ScLinkCode, ScLinkOption[]>>>({});
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Partial<Record<ScLinkCode, string>>>({});
   const requested = useRef(new Set<ScLinkCode>());
-  const selectId = useId();
-  const linkedId = selected === null ? null : sc.linkedWorkbooks?.[selected] ?? null;
-  const choices = selected === null ? undefined : options[selected];
-  const linked = choices?.find((option) => option.workbookId === linkedId);
 
   useEffect(() => {
     if (linkActions === undefined) return;
@@ -71,47 +67,53 @@ function ScInterfaces({ linkActions }: { linkActions?: ScLinkActions }): JSX.Ele
       requested.current.add(code);
       linkActions.available(code)
         .then((found) => setOptions((current) => ({ ...current, [code]: found })))
-        .catch((failure: Error) => setError(failure.message));
+        .catch((failure: Error) => setErrors((current) => ({ ...current, [code]: failure.message })));
     }
   }, [linkActions]);
 
   return (
-    <>
-      <div className="poshandoff__grid sc-scope-tiles">
-        {SC_LINK_CODES.map((code) => (
-          <button
-            key={code}
-            type="button"
-            className={`poshandoff__tile${selected === code ? " poshandoff__tile--active" : ""}`}
-            aria-pressed={selected === code}
-            onClick={() => { setSelected(selected === code ? null : code); setError(null); }}
-          >
-            <span className="poshandoff__tile-code">{code}</span>
-            <span className="poshandoff__tile-name">{HANDOFF_ELEMENT_NAMES[code]}</span>
-          </button>
-        ))}
-      </div>
-      {selected !== null && (
-        <div className="sc-scope-lane">
-          <div className="sc-scope-link">
-            <label className="posfield__label" htmlFor={selectId}>Source workbook</label>
-            <select
-              id={selectId}
-              className="posfield__select"
-              value={linkedId ?? ""}
-              disabled={!editable || linkActions === undefined || choices === undefined}
-              onChange={(event) => linkActions?.setLink(selected, event.target.value.length === 0 ? null : event.target.value)}
-            >
-              <option value="">{choices !== undefined && choices.length === 0 && linkedId === null ? `No ${selected} workbooks in this project` : "Not linked"}</option>
-              {(choices ?? []).map((option) => <option key={option.workbookId} value={option.workbookId}>{option.name}</option>)}
-              {linkedId !== null && linked === undefined && <option value={linkedId}>{linkedId.startsWith("example") ? `Example ${selected} workbook` : choices === undefined ? "" : `${selected} workbook not in this project`}</option>}
-            </select>
-          </div>
-          <HandoffImports consumer="SC" producer={selected} />
-          {error !== null && <p className="sc-scope-error" role="alert">{error}</p>}
-        </div>
-      )}
-    </>
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Sources" level={3} /></div>
+      <table className="postable sc-sources" aria-label="Sources">
+        <thead>
+          <tr><th>Element</th><th>Workbook</th><th>SC reads</th><th><span className="sc-sources__sr-only">Open</span></th></tr>
+        </thead>
+        <tbody>
+          {SC_LINK_CODES.map((code) => {
+            const element = HANDOFF_ELEMENT_CODES[code];
+            const linkedId = sc.linkedWorkbooks?.[code] ?? null;
+            const choices = options[code];
+            const linked = choices?.find((option) => option.workbookId === linkedId);
+            const error = errors[code];
+            return (
+              <tr key={code}>
+                <td className="sc-sources__code">{element}</td>
+                <td>
+                  <select
+                    className="posfield__select"
+                    aria-label={`${element} workbook`}
+                    value={linkedId ?? ""}
+                    disabled={!editable || linkActions === undefined || choices === undefined}
+                    onChange={(event) => linkActions?.setLink(code, event.target.value.length === 0 ? null : event.target.value)}
+                  >
+                    <option value="">{choices !== undefined && choices.length === 0 && linkedId === null ? `No ${element} workbooks in this project` : "Not linked"}</option>
+                    {(choices ?? []).map((option) => <option key={option.workbookId} value={option.workbookId}>{option.name}</option>)}
+                    {linkedId !== null && linked === undefined && <option value={linkedId}>{linkedId.startsWith("example") ? `Example ${element} workbook` : choices === undefined ? "" : `${element} workbook not in this project`}</option>}
+                  </select>
+                  {error !== undefined && <span className="sc-sources__error" role="alert">{error}</span>}
+                </td>
+                <td className="sc-sources__reads">
+                  {importedSections("SC", code).map((section) => <span key={section.key} className="wbhandoff__chip posmono">{section.name}</span>)}
+                </td>
+                <td className="sc-sources__open">
+                  {linked !== undefined && <a className="posnav__btn posnav__btn--sm" href={`${SC_LINK_ROUTES[code]}/${linked.workbookId}`} target="_blank" rel="noopener noreferrer">Open</a>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -124,14 +126,7 @@ function Drawer({ onClose, children }: { onClose: () => void; children: ReactNod
   );
 }
 
-function ScScopeScreen({ ccId, setCcId, stage, setStage, linkActions }: {
-  ccId: string;
-  setCcId: (id: string) => void;
-  stage: Stage;
-  setStage: (s: Stage) => void;
-  onAction: (msg: string) => void;
-  linkActions?: ScLinkActions;
-}): JSX.Element {
+function ScScopeScreen({ linkActions }: { linkActions?: ScLinkActions }): JSX.Element {
   const { sc, links, editable, mutateSc } = useScWorkbook();
   const barriers = sc.radionuclideBarrierCriteria;
   const choices = useMemo(() => scChoices(sc, links), [sc, links]);
@@ -165,36 +160,17 @@ function ScScopeScreen({ ccId, setCcId, stage, setStage, linkActions }: {
   }
   const openBarrier = barriers.find((b) => b.uuid === openBarrierId) ?? null;
 
-  function onCcChange(newCcId: string): void {
-    if (!editable) return;
-    setCcId(newCcId);
-    mutateSc((draft) => ({ ...draft, capabilityCategory: newCcId === "cc-i" ? "CC-I" : "CC-II" }));
-  }
-  function onStageChange(newStage: Stage): void {
-    if (!editable) return;
-    setStage(newStage);
-    mutateSc((draft) => ({ ...draft, plantStage: newStage === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
-  }
-
   return (
     <>
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Interfaces" level={3} /></div>
-        <p className="poscard__sub">Links are optional. Linked workbooks fill the state, barrier, initiator and safety function choices, which you can also type by hand.</p>
-        <ScInterfaces linkActions={linkActions} />
-      </div>
+      <ScSourcesCard linkActions={linkActions} />
 
       <div className="poscard">
         <div className="poscard__head">
           <WorkbookSectionHeading title="Radionuclide transport barriers" level={3} />
-          <div className="posrow" style={{ gap: 8, alignItems: "center" }}>
-            <SCProvenanceChip kind="sc">SC-A4</SCProvenanceChip>
-            {editable && <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addBarrier}><SCIcon.Plus /> Add barrier</button>}
-          </div>
+          {editable && <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addBarrier}><SCIcon.Plus /> Add barrier</button>}
         </div>
-        <p className="poscard__sub">A parameter and a protecting criterion per barrier. Click a barrier to edit it.</p>
         <table className="postable">
-          <thead><tr><th>Barrier</th><th>Parameter</th><th>Criterion</th><th>Method</th></tr></thead>
+          <thead><tr><th>Barrier</th><th>Parameter</th><th>Criterion</th></tr></thead>
           <tbody>
             {barriers.map((b) => {
               const pp = b.protectionParameters[0];
@@ -205,7 +181,6 @@ function ScScopeScreen({ ccId, setCcId, stage, setStage, linkActions }: {
                   </td>
                   <td>{pp !== undefined && pp.parameter.length > 0 ? pp.parameter : "—"}</td>
                   <td>{pp !== undefined && pp.criterion.length > 0 ? pp.criterion : "—"}</td>
-                  <td><span className={`scbar__method scbar__method--${b.effectivenessEvaluationMethod.toLowerCase()}`}>{b.effectivenessEvaluationMethod === "REALISTIC" ? "Realistic" : "Conservative"}</span></td>
                 </tr>
               );
             })}
@@ -222,7 +197,7 @@ function ScScopeScreen({ ccId, setCcId, stage, setStage, linkActions }: {
           <Drawer onClose={() => setOpenBarrierId(null)}>
             <div className="scdrawer__head" style={{ borderBottom: "none" }}>
               <div>
-                <div className="scdrawer__cap">Radionuclide barrier · SC-A4</div>
+                <div className="scdrawer__cap">Radionuclide barrier</div>
                 <h2 className="scdrawer__title">{choiceLabel(choices.barriers, b.barrierId)}</h2>
               </div>
               <button type="button" className="scdrawer__close" onClick={() => setOpenBarrierId(null)}><SCIcon.Close /></button>
@@ -245,46 +220,6 @@ function ScScopeScreen({ ccId, setCcId, stage, setStage, linkActions }: {
                   </div>
                 </div>
               </div>
-              <div>
-                <div className="poscard__head"><WorkbookSectionHeading title="Capacity and method" level={3} /></div>
-                <div className="posfield-grid">
-                  <div className="posfield"><label className="posfield__label">Evaluation method</label>
-                    {editable
-                      ? <select className="posfield__select" value={b.effectivenessEvaluationMethod} onChange={(e) => patchBarrier(b.uuid, { effectivenessEvaluationMethod: e.target.value === "REALISTIC" ? "REALISTIC" : "CONSERVATIVE" })}>
-                          <option value="CONSERVATIVE">Conservative</option>
-                          <option value="REALISTIC">Realistic</option>
-                        </select>
-                      : <div>{b.effectivenessEvaluationMethod === "REALISTIC" ? "Realistic" : "Conservative"}</div>}
-                  </div>
-                  <div className="posfield"><label className="posfield__label">Capacity parameters (comma separated)</label>
-                    {editable ? <WorkbookInput className="posfield__input" value={b.capacityParameters.join(", ")} onChange={(e) => patchBarrier(b.uuid, { capacityParameters: csvList(e.target.value) })} /> : <div>{b.capacityParameters.join(", ")}</div>}
-                  </div>
-                  <div className="posfield posfield-grid--span2"><label className="posfield__label">Uncertainty assessment</label>
-                    {editable
-                      ? <WorkbookTextarea className="posfield__textarea" rows={2} style={{ resize: "vertical" }} value={b.uncertaintyAssessment ?? ""} onChange={(e) => patchBarrier(b.uuid, { uncertaintyAssessment: e.target.value.length === 0 ? undefined : e.target.value })} />
-                      : <div>{b.uncertaintyAssessment ?? "—"}</div>}
-                  </div>
-                </div>
-              </div>
-              <div>
-                <div className="poscard__head"><WorkbookSectionHeading title="Challenge loads" level={3} /></div>
-                {b.challengeLoads.length > 0 ? b.challengeLoads.map((load, i) => (
-                  <div key={i} className="posfield-grid" style={{ marginBottom: 8 }}>
-                    <div className="posfield"><label className="posfield__label">Sequence</label>
-                      {editable ? <WorkbookInput className="posfield__input posmono" value={load.eventSequenceReference ?? ""} onChange={(e) => patchBarrier(b.uuid, { challengeLoads: b.challengeLoads.map((x, j) => (j === i ? { ...x, eventSequenceReference: e.target.value.length === 0 ? undefined : e.target.value } : x)) })} /> : <div className="posmono">{load.eventSequenceReference ?? "—"}</div>}
-                    </div>
-                    <div className="posfield"><label className="posfield__label">Attributes (comma separated)</label>
-                      {editable ? <WorkbookInput className="posfield__input" value={load.physicalAttributes.join(", ")} onChange={(e) => patchBarrier(b.uuid, { challengeLoads: b.challengeLoads.map((x, j) => (j === i ? { ...x, physicalAttributes: csvList(e.target.value) } : x)) })} /> : <div>{load.physicalAttributes.join(", ")}</div>}
-                    </div>
-                    <div className="posfield posfield-grid--span2"><label className="posfield__label">Load</label>
-                      {editable ? <WorkbookInput className="posfield__input" value={load.loadDescription} onChange={(e) => patchBarrier(b.uuid, { challengeLoads: b.challengeLoads.map((x, j) => (j === i ? { ...x, loadDescription: e.target.value } : x)) })} /> : <div>{load.loadDescription}</div>}
-                    </div>
-                  </div>
-                )) : <p className="possubtle" style={{ margin: 0, fontSize: 12.5 }}>No challenge loads recorded yet.</p>}
-                {editable && (
-                  <button type="button" className="posnav__btn posnav__btn--sm" style={{ marginTop: 8 }} onClick={() => patchBarrier(b.uuid, { challengeLoads: [...b.challengeLoads, { loadDescription: "", physicalAttributes: [] }] })}><SCIcon.Plus /> Add load</button>
-                )}
-              </div>
               {editable && (
                 <div className="posrow" style={{ justifyContent: "flex-end" }}>
                   <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => removeBarrier(b.uuid)}><SCIcon.Close /> Remove barrier</button>
@@ -294,52 +229,6 @@ function ScScopeScreen({ ccId, setCcId, stage, setStage, linkActions }: {
           </Drawer>
         );
       })()}
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Capability category" level={3} />
-          <Badge kind="progress">{(CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0]).tag}</Badge>
-        </div>
-        <p className="poscard__sub">Generic analyses, or realistic design-specific ones.</p>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 4 }}>
-          {CAPABILITY_CATEGORIES.map((c) => {
-            const active = c.id === ccId;
-            const score = ccScore(sc, c.id, stage);
-            return (
-              <button key={c.id} type="button" className="poscard" onClick={() => onCcChange(c.id)}
-                style={{ textAlign: "left", cursor: "pointer", borderColor: active ? "var(--color-primary)" : undefined, boxShadow: active ? "0 0 0 3px var(--color-primary-focus)" : undefined, padding: 14 }}>
-                <div className="posrow" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>{c.name}</span>
-                  <Badge kind={active ? "progress" : undefined}>{c.tag}</Badge>
-                </div>
-                <p className="possubtle" style={{ fontSize: 12, lineHeight: 1.5, margin: 0 }}>{c.description}</p>
-                <div className="possubtle" style={{ fontSize: 11.5, marginTop: 8 }}>{score.met} of {score.applicable} SRs ready</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Plant stage" level={3} /></div>
-        <p className="poscard__sub">Mostly a design question, so plant stage matters little here.</p>
-        <div className="posrow posrow--wrap" style={{ gap: 12 }}>
-          {([
-            ["pre_operational", "Pre-operational", "Criteria rest on design analyses, with three pre-operational SRs logging the design gaps."],
-            ["operational", "Operational", "As-built data and procedures can confirm the criteria and close the design-gap SRs."],
-          ] as [Stage, string, string][]).map(([val, title, body]) => (
-            <label key={val} className="poscard poscard--ghost" style={{ flex: 1, minWidth: 280, cursor: "pointer", borderColor: stage === val ? "var(--color-primary)" : undefined }}>
-              <div className="posrow" style={{ alignItems: "flex-start", gap: 12 }}>
-                <WorkbookInput type="radio" name="sc-stage" value={val} checked={stage === val} onChange={() => onStageChange(val)} />
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>{title}</div>
-                  <div className="possubtle" style={{ fontSize: 12, lineHeight: 1.5, marginTop: 3 }}>{body}</div>
-                </div>
-              </div>
-            </label>
-          ))}
-        </div>
-      </div>
     </>
   );
 }
@@ -2238,7 +2127,6 @@ const SC_TOC_ITEMS: [string, string][] = [
   ["Executive summary", "5"],
   ["Introduction", "6"],
   ["    Purpose", "6"],
-  ["    Scope", "6"],
   ["    Relationship to other documents", "6"],
   ["    Document layout", "6"],
   ["    Quality assurance", "6"],
@@ -2261,15 +2149,31 @@ const SC_TOC_ITEMS: [string, string][] = [
   ["References", "11"],
 ];
 
-function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
+function DraftScreen({ cc, scores, stage, setCcId, setStage, onSubmitDraft, canSubmit, documents }: {
   cc: CapabilityCategory;
   scores: CcScore;
-  stage: string;
+  stage: Stage;
+  setCcId: (id: string) => void;
+  setStage: (s: Stage) => void;
   onSubmitDraft: (ready: boolean) => void;
   canSubmit: boolean;
+  documents: JSX.Element | null;
 }): JSX.Element {
-  const { sc } = useScWorkbook();
+  const { sc, editable, mutateSc } = useScWorkbook();
+  const ccFieldId = useId();
+  const stageFieldId = useId();
   const ready = scores.blocked === 0;
+  function onCcChange(newCcId: string): void {
+    if (!editable) return;
+    setCcId(newCcId);
+    mutateSc((draft) => ({ ...draft, capabilityCategory: newCcId === "cc-i" ? "CC-I" : "CC-II" }));
+  }
+  function onStageChange(id: string): void {
+    if (!editable) return;
+    const newStage: Stage = id === "operational" ? "operational" : "pre_operational";
+    setStage(newStage);
+    mutateSc((draft) => ({ ...draft, plantStage: newStage === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
+  }
   function downloadJson(): void {
     const blob = new Blob([JSON.stringify(sc, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -2282,43 +2186,56 @@ function DraftScreen({ cc, scores, stage, onSubmitDraft, canSubmit }: {
     URL.revokeObjectURL(url);
   }
   return (
-    <div className="posgen">
-      <div className="posgen__preview" aria-hidden="true">
-        <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
-        <h1>{sc.name}</h1>
-        <h2>Preliminary Success Criteria Development</h2>
-        <h3>Table of contents</h3>
-        <div className="posgen__preview-toc">
-          {SC_TOC_ITEMS.map(([t, p], i) => (<div key={i} className="posgen__preview-toc-row"><span>{t}</span><span>{p}</span></div>))}
+    <div className="sc-draft">
+      <div className="posgen">
+        <div className="posgen__preview" aria-hidden="true">
+          <div className="posgen__preview-eyebrow">Generated preview · Word output</div>
+          <h1>{sc.name}</h1>
+          <h2>Preliminary Success Criteria Development</h2>
+          <h3>Table of contents</h3>
+          <div className="posgen__preview-toc">
+            {SC_TOC_ITEMS.map(([t, p], i) => (<div key={i} className="posgen__preview-toc-row"><span>{t}</span><span>{p}</span></div>))}
+          </div>
         </div>
-      </div>
-      <div className="posgen__side">
-        <div className="posgen__readout">
-          <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
-          <div className="posgen__bar"><span className="posgen__bar-label">Capability category</span><span style={{ fontWeight: 700 }}>{cc.name} · {cc.tag}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Plant stage</span><span style={{ fontWeight: 700 }}>{stage === "pre_operational" ? "Pre-operational" : "Operational"}</span></div>
-          <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
-          {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
-          {scores.blocked > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span><span className="posmono">{scores.blocked}</span></div>}
-        </div>
-        <div className="posgen__readout">
-          <WorkbookSectionHeading title="Draft submission" level={3} className="posgen__readout-h" />
-          <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
-            {ready
-              ? <>All items pass at <strong>{cc.name}</strong>. Producing the draft locks Steps 1–8 and advances the workbook to <strong>Internal Technical Review</strong>.</>
-              : <>{scores.warn} item{scores.warn === 1 ? "" : "s"} need{scores.warn === 1 ? "s" : ""} attention. You may produce a working draft, but approval is gated until they are resolved.</>}
-          </p>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {canSubmit && (
-              <button type="button" className="posnav__btn posnav__btn--primary" onClick={() => onSubmitDraft(ready)}>
-                <SCIcon.Send /> {ready ? "Submit draft to internal review" : "Submit working draft to review"}
-              </button>
-            )}
-            <button type="button" className="posnav__btn" onClick={() => { void generateScReport(sc, ready); }}><SCIcon.Download /> Download draft (.docx)</button>
-            <button type="button" className="posnav__btn" onClick={downloadJson}><SCIcon.Download /> Download JSON</button>
+        <div className="posgen__side">
+          <div className="posgen__readout">
+            <WorkbookSectionHeading title="Conformance check" level={3} className="posgen__readout-h" />
+            <div className="posgen__bar">
+              <label className="posgen__bar-label" htmlFor={ccFieldId}>Capability category</label>
+              <select id={ccFieldId} className="posfield__select sc-draft__select" value={cc.id} disabled={!editable} onChange={(e) => onCcChange(e.target.value)}>
+                {CAPABILITY_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.tag}</option>)}
+              </select>
+            </div>
+            <div className="posgen__bar">
+              <label className="posgen__bar-label" htmlFor={stageFieldId}>Plant stage</label>
+              <select id={stageFieldId} className="posfield__select sc-draft__select" value={stage} disabled={!editable} onChange={(e) => onStageChange(e.target.value)}>
+                {PLANT_STAGES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+            <div className="posgen__bar"><span className="posgen__bar-label">Items satisfied</span><span className="posmono">{scores.met} / {scores.applicable}</span></div>
+            {scores.warn > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "var(--color-warning)" }}>Needs attention</span><span className="posmono">{scores.warn}</span></div>}
+            {scores.blocked > 0 && <div className="posgen__bar"><span className="posgen__bar-label" style={{ color: "#b73b3b" }}>Blocked</span><span className="posmono">{scores.blocked}</span></div>}
+          </div>
+          <div className="posgen__readout">
+            <WorkbookSectionHeading title="Draft submission" level={3} className="posgen__readout-h" />
+            <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--color-text-muted)", lineHeight: 1.5 }}>
+              {ready
+                ? <>All items pass at <strong>{cc.name}</strong>. Producing the draft locks Steps 1–8 and advances the workbook to <strong>Internal Technical Review</strong>.</>
+                : <>{scores.warn} item{scores.warn === 1 ? "" : "s"} need{scores.warn === 1 ? "s" : ""} attention. You may produce a working draft, but approval is gated until they are resolved.</>}
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {canSubmit && (
+                <button type="button" className="posnav__btn posnav__btn--primary" onClick={() => onSubmitDraft(ready)}>
+                  <SCIcon.Send /> {ready ? "Submit draft to internal review" : "Submit working draft to review"}
+                </button>
+              )}
+              <button type="button" className="posnav__btn" onClick={() => { void generateScReport(sc, ready); }}><SCIcon.Download /> Download draft (.docx)</button>
+              <button type="button" className="posnav__btn" onClick={downloadJson}><SCIcon.Download /> Download JSON</button>
+            </div>
           </div>
         </div>
       </div>
+      {documents}
     </div>
   );
 }

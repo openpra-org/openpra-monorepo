@@ -5,12 +5,9 @@ import {
   nextRcMetricId,
   rcMetricIssues,
   rcMetricNumberList,
-  rcMetricOpenRcSupport,
   rcMetricPresets,
   rcMetricQuantityLabels,
   rcMetricReceptorLabels,
-  rcMetricReceptorText,
-  rcMetricStatisticsText,
   rcMetricUnit,
   rcMetricWindowStartLabels,
   rcMetricWindowText,
@@ -19,10 +16,10 @@ import {
   rcMetricWindowValue,
   type RcMetricWindowUnit,
 } from "interfaces-shared-types/rc-workbooks/metrics";
-import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
+import { WorkbookInput } from "../workbooks/commitOnDeactivateFields";
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { useRcWorkbook } from "./rcWorkbookContext";
-import { DrawerHead, RcAreaField, RcOptionalNumberField, RcSelectField, RcTextField, RemoveBtn } from "./rcFields";
+import { DrawerHead, RcAreaField, RcOptionalNumberField, RcSelectField, RcTextField } from "./rcFields";
 import { RCIcon } from "./rcIcons";
 import "./css/rcMetrics.css";
 
@@ -30,7 +27,6 @@ const CUSTOM = "custom";
 const quantityOptions = Object.entries(rcMetricQuantityLabels) as [RcMetricQuantity, string][];
 const receptorOptions = Object.entries(rcMetricReceptorLabels) as [RcMetricReceptor["kind"], string][];
 const startOptions = Object.entries(rcMetricWindowStartLabels) as [RcMetricWindowStart, string][];
-const supportText = { YES: "Yes", NO: "Not yet", UNKNOWN: "Not assessed" } as const;
 
 function receptorFor(kind: RcMetricReceptor["kind"], current: RcMetricReceptor): RcMetricReceptor {
   const distance = current.kind === "AVERAGE_BEYOND_EAB" ? current.distanceKm : current.kind === "WITHIN_RADIUS" ? current.radiusKm : undefined;
@@ -62,21 +58,16 @@ export function RcMetricsCard({ openDrawer }: { openDrawer: (context: { kind: st
       {metrics.length === 0 ? <p className="rc-metrics__empty">No consequence metrics yet.</p> : (
         <div className="rc-metrics__table-wrap">
           <table className="postable rc-metrics__table" aria-label="Consequence metrics">
-            <thead><tr><th>Metric</th><th>Receptors</th><th>Exposure window</th><th>Protective actions</th><th>Statistics</th><th>OpenRC</th></tr></thead>
+            <thead><tr><th>Metric</th><th>Exposure window</th></tr></thead>
             <tbody>{metrics.map((metric) => {
-              const issues = rcMetricIssues(metric), support = rcMetricOpenRcSupport(metric), unit = rcMetricUnit(metric);
+              const issues = rcMetricIssues(metric);
               return (
                 <tr key={metric.id}>
                   <td>
                     <button type="button" className="rc-metrics__name" onClick={() => openDrawer({ kind: "metric", id: metric.id })}>{metric.name.trim() || "Unnamed metric"}</button>
-                    <span className="rc-metrics__note">{metric.id} · {rcMetricQuantityLabels[metric.quantity]}{unit ? ` · ${unit}` : ""}</span>
                     {issues.length > 0 && <span className="rc-metrics__issues">{issues.length} {issues.length === 1 ? "item" : "items"} to complete</span>}
                   </td>
-                  <td>{rcMetricReceptorText(metric.receptor)}</td>
                   <td>{rcMetricWindowText(metric.window)}</td>
-                  <td>{metric.protectiveActionsCredited ? "Credited" : "Not credited"}</td>
-                  <td>{rcMetricStatisticsText(metric)}</td>
-                  <td>{supportText[support.status]}<span className="rc-metrics__note">{support.reason}</span></td>
                 </tr>
               );
             })}</tbody>
@@ -93,11 +84,6 @@ export function RcMetricsCard({ openDrawer }: { openDrawer: (context: { kind: st
           <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" disabled={choice !== CUSTOM && presetTaken(choice)} onClick={add}><RCIcon.Plus /> Add metric</button>
         </div>
       )}
-      <div className="posfield rc-metrics__basis">
-        <label className="posfield__label" htmlFor={`${addId}-basis`}>Metric selection basis</label>
-        <WorkbookTextarea id={`${addId}-basis`} className="posfield__textarea" rows={2} value={rc.scope.metricSelectionApplicationBasis ?? ""} disabled={!editable}
-          onChange={(event) => mutateRc((draft) => ({ ...draft, scope: { ...draft.scope, metricSelectionApplicationBasis: event.target.value } }))} />
-      </div>
     </div>
   );
 }
@@ -164,7 +150,7 @@ export function RcMetricDrawer({ id, onClose, centered }: { id: string; onClose:
           onChange={(text) => patch({ statistics: { ...metric.statistics, exceedanceThresholds: rcMetricNumberList(text, (value) => value > 0) } })} />
         <RcAreaField label="Criterion or use" value={metric.criterion} rows={3} disabled={dis} onChange={(criterion) => patch({ criterion })} />
         <RcAreaField label="Basis" value={metric.basis} rows={3} disabled={dis} onChange={(basis) => patch({ basis })} />
-        {editable && <RemoveBtn label="Remove metric" onClick={remove} />}
+        {editable && <button type="button" className="posnav__btn posnav__btn--sm rcbtn-remove" onClick={remove}>Remove metric</button>}
       </div>
     </>
   );

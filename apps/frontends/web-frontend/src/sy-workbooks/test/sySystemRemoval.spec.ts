@@ -47,7 +47,6 @@ function makeAnalysis(): SystemsAnalysis {
     systemDefinitions: ["SYS-A", "SYS-B", "SYS-C"].map((uuid) => ({
       uuid, name: uuid, boundaries: [], successCriteriaIds: [], modeledComponentsAndFailures: {}, informationBasis: "as-designed-as-intended" as const, implementsSrs: [],
     })),
-    systemToSafetyFunctionMappings: [{ uuid: "map-a", systemReference: "SYS-A", safetyFunctions: ["SF-1"], eventSequences: [], implementsSrs: [] }],
     systemLogicModels: [
       tree("FT-A", "SYS-A", [
         { id: "a1", kind: "BASIC_EVENT_REFERENCE", basicEventId: "BE-A1" },
@@ -136,7 +135,6 @@ describe("SY system removal", () => {
   it("removes the system, its fault tree and its own basic events but keeps shared ones", () => {
     const { analysis, faultTrees, basicEvents } = withoutSystem(makeAnalysis(), "SYS-A");
     expect(analysis.systemDefinitions.map(({ uuid }) => uuid)).toEqual(["SYS-B", "SYS-C"]);
-    expect(analysis.systemToSafetyFunctionMappings).toEqual([]);
     expect(analysis.systemLogicModels.map(({ uuid }) => uuid)).toEqual(["FT-B", "FT-C"]);
     expect(analysis.systemBasicEvents.map(({ uuid }) => uuid)).toEqual(["BE-SHARED", "BE-B1", "BE-C1", "BE-DRAFT"]);
     expect(faultTrees).toBe(1);

@@ -49,6 +49,7 @@ export interface EsPosLinkStatus {
   linkedName: string | null;
   states: ImportedPosState[];
   sources: ImportedPosSource[];
+  barriers: string[];
 }
 
 interface PosMefShape {
@@ -60,6 +61,7 @@ interface PosMefShape {
     meanDurationHours: number;
     meanEntryFrequency: number | { value: number };
     radioactiveMaterialSources?: { uuid: string; name: string; location: string; barriers: string[] }[];
+    radionuclideTransportBarriers?: { name: string }[];
   }[];
 }
 
@@ -116,7 +118,7 @@ export class EsPosLinkService {
     return out;
   }
 
-  private collectImported(mef: PosMefShape): { states: ImportedPosState[]; sources: ImportedPosSource[] } {
+  private collectImported(mef: PosMefShape): { states: ImportedPosState[]; sources: ImportedPosSource[]; barriers: string[] } {
     const states: ImportedPosState[] = (mef.plantOperatingStates ?? []).map((s) => ({
       id: s.uuid,
       name: s.name,
@@ -125,33 +127,37 @@ export class EsPosLinkService {
       meanEntryFrequency: this.freqValue(s.meanEntryFrequency),
     }));
     const sourceById = new Map<string, ImportedPosSource>();
+    const barriers: string[] = [];
     for (const s of mef.plantOperatingStates ?? []) {
       for (const src of s.radioactiveMaterialSources ?? []) {
         if (!sourceById.has(src.uuid)) {
           sourceById.set(src.uuid, { id: src.uuid, name: src.name, location: src.location, barriers: src.barriers });
         }
       }
+      for (const barrier of s.radionuclideTransportBarriers ?? []) {
+        if (!barriers.includes(barrier.name)) barriers.push(barrier.name);
+      }
     }
-    return { states, sources: Array.from(sourceById.values()) };
+    return { states, sources: Array.from(sourceById.values()), barriers };
   }
 
   async status(workbookId: string, acting: ActingUser): Promise<EsPosLinkStatus> {
     const es = await this.requireEs(workbookId, acting);
     const linkedId = esDocumentLink(es, "POS");
     if (linkedId === null) {
-      return { linkedPosWorkbookId: null, linkedName: null, states: [], sources: [] };
+      return { linkedPosWorkbookId: null, linkedName: null, states: [], sources: [], barriers: [] };
     }
     if (linkedId === EXAMPLE_SENTINEL) {
       const variant = es.exampleVariant === "htgr" ? "htgr" : "sfr";
       const bundle = await this.exampleWorkbooksService.getPosBundle(variant);
-      const { states, sources } = this.collectImported(bundle.pos.mef as PosMefShape);
-      return { linkedPosWorkbookId: EXAMPLE_SENTINEL, linkedName: variant === "htgr" ? "Generic HTGR POS Workbook" : "Generic SFR POS Workbook", states, sources };
+      const { states, sources, barriers } = this.collectImported(bundle.pos.mef as PosMefShape);
+      return { linkedPosWorkbookId: EXAMPLE_SENTINEL, linkedName: variant === "htgr" ? "Generic HTGR POS Workbook" : "Generic SFR POS Workbook", states, sources, barriers };
     }
     const pos = await this.posWorkbookModel.findOne({ workbookId: linkedId }).exec();
-    if (!pos) return { linkedPosWorkbookId: linkedId, linkedName: null, states: [], sources: [] };
+    if (!pos) return { linkedPosWorkbookId: linkedId, linkedName: null, states: [], sources: [], barriers: [] };
     const reg = isValidObjectId(linkedId) ? await this.workbookModel.findById(linkedId).exec() : null;
-    const { states, sources } = this.collectImported(pos.mef as PosMefShape);
-    return { linkedPosWorkbookId: linkedId, linkedName: reg?.name ?? null, states, sources };
+    const { states, sources, barriers } = this.collectImported(pos.mef as PosMefShape);
+    return { linkedPosWorkbookId: linkedId, linkedName: reg?.name ?? null, states, sources, barriers };
   }
 
   async link(workbookId: string, posWorkbookId: string, acting: ActingUser): Promise<EsPosLinkStatus> {
@@ -162,18 +168,15 @@ export class EsPosLinkService {
     const pos = await this.posWorkbookModel.findOne({ workbookId: posWorkbookId }).exec();
     if (!pos) throw new NotFoundException("POS workbook not found");
     if (pos.projectId !== es.projectId) throw new BadRequestException("POS workbook is in a different project");
-    const mef = pos.mef as PosMefShape;
-    const { states, sources } = this.collectImported(mef);
-    const barriers = Array.from(new Set(sources.flatMap((src) => src.barriers)));
     const currentMef = es.mef as EsScopeShape;
     const nextMef = {
       ...currentMef,
       linkedWorkbooks: withEsLink(currentMef.linkedWorkbooks, "POS", posWorkbookId),
       scopeDefinition: {
         ...currentMef.scopeDefinition,
-        plantOperatingStateIds: states.map((s) => s.id),
-        radioactiveMaterialSources: sources.map((s) => s.name),
-        radionuclideBarriers: barriers,
+        plantOperatingStateIds: [],
+        radioactiveMaterialSources: [],
+        radionuclideBarriers: [],
       },
     };
     const updated = await this.esWorkbookModel
@@ -223,6 +226,6 @@ export class EsPosLinkService {
       )
       .exec();
     if (!updated) throw workbookRevisionConflict(expectedRevision);
-    return { linkedPosWorkbookId: null, linkedName: null, states: [], sources: [] };
+    return { linkedPosWorkbookId: null, linkedName: null, states: [], sources: [], barriers: [] };
   }
 }

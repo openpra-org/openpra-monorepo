@@ -150,7 +150,8 @@ function stepsForPersona(persona: IePersona): IeStep[] {
 
 function stepsFromMef(ie: InitiatingEventsAnalysis, persona: IePersona): IeStep[] {
   const base = stepsForPersona(persona);
-  const scopeComplete = ie.praScope.length > 0;
+  const modules = ie.metadata.plantIdentity?.numberOfModules;
+  const scopeComplete = modules !== undefined && modules >= 1;
   const methodsComplete = (ie.searchMethods ?? []).length > 0;
   const identifyComplete = ie.initiators.length > 0;
   const groupingComplete = ie.initiatingEventGroups.length > 0;

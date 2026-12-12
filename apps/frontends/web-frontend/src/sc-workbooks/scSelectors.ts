@@ -130,7 +130,7 @@ function stepsForPersona(persona: ScPersona): ScStep[] {
 
 function stepsFromMef(sc: SuccessCriteriaDevelopment, persona: ScPersona): ScStep[] {
   const base = stepsForPersona(persona);
-  const scopeComplete = sc.praScope.length > 0 || sc.radionuclideBarrierCriteria.length > 0;
+  const scopeComplete = sc.radionuclideBarrierCriteria.length > 0;
   const stableComplete = sc.safeStableStateDefinition.definition.length > 0 || sc.endStateDefinitions.length > 0;
   const criteriaComplete = sc.safetyFunctionSuccessCriteria.length > 0;
   const missionComplete = sc.missionTimes.length > 0;

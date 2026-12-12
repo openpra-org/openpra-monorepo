@@ -100,23 +100,32 @@
 .rcgrid--2 { display: grid; grid-template-columns: 1fr; gap: 12px; }
 @media (min-width: 860px) { .rcgrid--2 { grid-template-columns: 1fr 1fr; } }
 
-.rc-handoff__interface-tiles { width: 100%; }
 .rc-handoff__wide-card { box-sizing: border-box; width: 100%; max-width: 1120px; }
-.rc-handoff__wide-card:has(.rc-ms-source) { max-width: 900px; }
-.rc-link-lane { width: 100%; min-width: 0; margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
-.rc-link-select { display: flex; flex-direction: column; gap: 5px; max-width: 420px; }
-.rc-link-select .posfield__select { width: 100%; min-width: 0; }
-.rc-link-note { margin: 0; font-size: 13px; }
 .rc-link-table { width: 100%; overflow-x: auto; }
 .rc-link-table .postable { min-width: 560px; }
 .rc-link-table .posfield__select, .rc-link-table .posfield__input { box-sizing: border-box; width: 100%; min-width: 0; }
-.rc-link-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
-.rc-link-lane .rcscope__title { margin: 4px 0 0; }
 .rc-link-actions { display: flex; align-items: center; gap: 8px; }
 .rc-link-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: var(--color-text); }
-.rc-link-error { margin: 0; font-size: 12.5px; color: var(--color-error); }
-.rc-family-table th:nth-child(1) { width: 36%; }
-.rc-family-table th:nth-child(2) { width: 28%; }
+.rc-sources th, .rc-sources td, .rc-measures th, .rc-measures td { padding-left: 8px; padding-right: 8px; }
+.rc-sources td { vertical-align: middle; }
+.rc-sources td.rc-sources__code { font-family: var(--font-data), ui-monospace, monospace; font-weight: 700; }
+.rc-sources td.rc-sources__reads { white-space: normal; overflow-wrap: normal; }
+.rc-sources__reads .wbhandoff__chip { display: inline-block; margin: 2px 6px 2px 0; }
+.rc-sources td.rc-sources__open { text-align: right; }
+.rc-sources a.posnav__btn { text-decoration: none; }
+.rc-sources .posfield__select { width: auto; max-width: 100%; font-size: 12px; line-height: 1.35; padding: 5px 26px 5px 8px; border-radius: 6px; background-position: right 8px center; }
+.rc-sources__error { display: block; margin-top: 4px; font-size: 11px; color: var(--color-error); white-space: normal; }
+.rc-sources__confirm td { white-space: normal; background: var(--color-surface-low); }
+.rc-sources__sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.rc-measures { width: 100%; table-layout: fixed; }
+.rc-measures th:nth-child(1) { width: 45%; }
+.rc-measures .posfield__select { box-sizing: border-box; width: 100%; min-width: 0; }
+.rc-measures .rc-link-actions .posnav__btn { flex: none; white-space: nowrap; }
+.rc-draft { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+@media (min-width: 1101px) { .rc-draft > .posgen { grid-template-columns: minmax(0, 1fr) 360px; } }
+.rc-draft__field { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.rc-draft__field .posgen__bar-label { white-space: nowrap; }
+.rc-draft__select { margin-left: auto; width: auto; max-width: 100%; font-size: 12px; padding: 5px 26px 5px 8px; border-radius: 6px; }
 .rc-rifeedback__text { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; }
 .rc-rifeedback__table { margin-top: 10px; }
 .rcscope__title.rc-rifeedback__record { margin-top: 18px; }
@@ -125,9 +134,6 @@
 .rc-rifeedback__label { font-weight: 700; }
 .rc-rifeedback__chips { gap: 6px; }
 .rc-rifeedback__actions { gap: 10px; }
-.rc-bounding-table th:nth-child(1) { width: 18%; }
-.rc-bounding-table th:nth-child(2) { width: 30%; }
-.rc-handoff__scope > .posfield__textarea { box-sizing: border-box; width: 100%; min-height: 76px; }
 .rc-handoff__compact-card { box-sizing: border-box; width: 100%; max-width: 960px; }
 .rc-step02-card { box-sizing: border-box; width: 100%; max-width: 960px; }
 .rc-step02-total { margin: 12px 0 0; font-size: 12px; color: var(--color-text-muted); }
@@ -148,38 +154,17 @@
 .rc-step02-timing-source { display: block; max-width: 688px; margin-top: 14px; }
 .rc-step02-derived { max-width: 688px; margin-top: 12px; }
 @media (max-width: 620px) { .rc-step02-actions, .rc-step02-timing { grid-template-columns: minmax(0, 1fr); } }
-.rc-handoff__choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 4px; }
-@media (max-width: 720px) { .rc-handoff__choices { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 520px) { .rc-handoff__interface-tiles { grid-template-columns: minmax(0, 1fr); } }
 
-.rcscope { margin-top: 18px; }
 .rcscope__title { margin: 0 0 10px; font-family: var(--font-ui), sans-serif; font-size: 13px; font-weight: 700; color: var(--color-text); }
-.rcscope__table-wrap { max-width: 1080px; overflow-x: auto; }
-.rcscope__table { width: 100%; min-width: 730px; table-layout: fixed; }
-.rcscope__table th:nth-child(1) { width: 23%; }
-.rcscope__table th:nth-child(2) { width: 17%; }
-.rcscope__table th:nth-child(3) { width: 34%; }
-.rcscope__table th:nth-child(4) { width: 26%; }
-.rcscope__table td:nth-child(3) { vertical-align: middle; }
+.rcscope__table { width: 100%; table-layout: fixed; }
+.rcscope__table th:nth-child(1) { width: 34%; }
+.rcscope__table th:nth-child(2) { width: 28%; }
 .rcscope__table td { vertical-align: top; line-height: 1.4; overflow-wrap: anywhere; }
 .rcscope__table td strong { font-weight: 700; }
-.rcscope__step { display: block; margin-top: 3px; font-size: 11px; color: var(--color-text-muted); }
 .rcscope__table .posfield__select, .rcscope__table .posfield__input { width: 100%; min-width: 0; font-size: 12px; }
 .rcscope__error { display: block; margin-top: 4px; font-size: 11px; color: var(--color-error); }
 .posrail__step--excluded { opacity: 0.55; cursor: not-allowed; }
 .posrail__step--excluded:hover { background: none; }
-
-/* â”€â”€â”€ Sub-element badge (RC is a composite of eight) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-.rcse {
-  font-family: var(--font-data), ui-monospace, monospace; font-size: 8.5px; font-weight: 700;
-  letter-spacing: 0.04em; padding: 1px 6px; border-radius: 5px; white-space: nowrap;
-  background: var(--color-surface-low); color: var(--color-text-subtle); border: 1px solid var(--color-border);
-}
-.rcse--atmos { background: rgba(45,127,184,0.12); color: var(--rc-atmos-ink); border-color: transparent; }
-.rcse--site { background: rgba(191,122,69,0.12); color: var(--rc-site-ink); border-color: transparent; }
-.rcse--health { background: rgba(47,138,122,0.12); color: var(--rc-health-ink); border-color: transparent; }
-.rcse--credit { background: rgb(179 38 30 / 0.12); color: var(--rc-credit-ink); border-color: transparent; }
-.rcse--primary { background: var(--color-primary-soft); color: var(--color-primary); border-color: transparent; }
 
 /* â”€â”€â”€ The pipeline overview (eight sub-elements in formation) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .rcpipe {
@@ -242,6 +227,7 @@
   text-align: left; font: inherit; color: inherit;
 }
 .rcsite__opt--active { border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-primary-focus); }
+.rcsite__edit { margin-top: 12px; }
 .rcsite__opt-head { display: flex; align-items: center; gap: 10px; }
 .rcsite__opt-icon { width: 32px; height: 32px; flex-shrink: 0; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; background: rgba(191,122,69,0.12); color: var(--rc-site-ink); }
 .rcsite__opt-icon svg { width: 17px; height: 17px; }
@@ -315,6 +301,8 @@
 .rcnum { flex-shrink: 0; min-width: 20px; font-family: var(--font-data), ui-monospace, monospace; font-size: 12.5px; font-weight: 700; color: var(--color-text-subtle); }
 .rcbtn-danger { color: var(--rc-credit-ink); border-color: rgb(179 38 30 / 0.45); }
 .rcbtn-danger:hover { background: rgb(179 38 30 / 0.09); border-color: var(--rc-credit); }
+.posnav__btn.rcbtn-remove { align-self: start; justify-self: start; color: var(--color-error); border-color: var(--color-error-border); background: var(--color-error-soft); }
+.posnav__btn.rcbtn-remove:hover:not(:disabled) { color: var(--color-error); border-color: var(--color-error); background: var(--color-error-soft); }
 
 /* â”€â”€â”€ Evacuation delay chain (RCPA-A9, the six-link chain) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .rcdelay { display: flex; flex-direction: column; gap: 0; }
@@ -505,7 +493,6 @@
 .rc-workspace .rh-card,
 .rc-workspace .re-card,
 .rc-workspace .rc-step08{width:100%;max-width:none}
-.rc-workspace .rcscope__table-wrap{max-width:none}
 @media(max-width:1100px) and (min-width:769px){
   .rc-workspace .posw__shell,
   .rc-workspace .posw__shell--dock-closed{grid-template-columns:220px minmax(0,1fr)}

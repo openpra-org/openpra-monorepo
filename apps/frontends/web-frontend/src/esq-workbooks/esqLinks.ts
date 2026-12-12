@@ -21,7 +21,7 @@ import { getRiWorkbook } from "../ri-workbooks/riWorkbookApi";
 import { getScWorkbook } from "../sc-workbooks/scWorkbookApi";
 import { getSyWorkbook } from "../sy-workbooks/syWorkbookApi";
 import { type ScMissionTimeSource } from "../sc-workbooks/scMissionTimeSources";
-import { ESQ_LINK_TILES, exampleLinkVariant } from "./esqViewData";
+import { ESQ_LINK_SOURCES, exampleLinkVariant } from "./esqViewData";
 
 interface EsqLinkedDa {
   mef: DataAnalysis;
@@ -123,9 +123,9 @@ async function loadLinkedRi(id: string): Promise<RiskIntegration> {
 function withLinkedWorkbook(esq: EventSequenceQuantification, code: EsqLinkCode, id: string): EventSequenceQuantification {
   const current: EsqLinkedWorkbooks = esq.linkedWorkbooks ?? {};
   const next: EsqLinkedWorkbooks = {};
-  for (const tile of ESQ_LINK_TILES) {
-    const value = tile.code === code ? id : current[tile.code];
-    if (value !== undefined && value.length > 0) next[tile.code] = value;
+  for (const source of ESQ_LINK_SOURCES) {
+    const value = source.code === code ? id : current[source.code];
+    if (value !== undefined && value.length > 0) next[source.code] = value;
   }
   return { ...esq, linkedWorkbooks: next };
 }

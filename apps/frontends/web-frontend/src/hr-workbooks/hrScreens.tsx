@@ -1,23 +1,19 @@
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
-import { WorkbookInput } from "../workbooks/commitOnDeactivateFields";
-import { JSX, useEffect, useId, useRef, useState } from "react";
-import { HANDOFF_ELEMENT_NAMES } from "interfaces-mef-types/technical-element-handoff";
-import { HandoffImports, readableId } from "../workbooks/workbookHandoff";
+import { JSX, useEffect, useRef, useState } from "react";
+import { HANDOFF_ELEMENT_CODES, importedSections } from "interfaces-mef-types/technical-element-handoff";
+import { readableId } from "../workbooks/workbookHandoff";
 import { HRIcon } from "./hrIcons";
 import { Badge, HRProvenanceChip, hepText } from "./hrShared";
 import { quantificationHepText } from "./hrDaLinks";
 import {
-  CAPABILITY_CATEGORIES,
   ACTIVITY_TYPES,
   ACTIVITY_SOURCES,
   IMPACT_LEVELS,
   RECOVERY_CREDIT_LABELS,
   DEPENDENCE_LEVELS,
-  type Stage,
 } from "./hrViewData";
-import { ccScore } from "./hrSelectors";
 import { useHrWorkbook } from "./hrWorkbookContext";
-import { HR_LINK_CODES, type HrLinkActions, type HrLinkCode, type HrLinkOption } from "./hrLinks";
+import { HR_LINK_CODES, HR_LINK_ROUTES, type HrLinkActions, type HrLinkCode, type HrLinkOption } from "./hrLinks";
 
 interface HrDrawerContext {
   kind: "activity" | "contribution" | "prescreen" | "prehfe" | "prequant" | "precredit" | "respreview" | "respconfirm" | "posthfe" | "respquant" | "jointfloor" | "consistency" | "uncertsource" | "relatedassumption" | "reasonablealt" | "preopassum" | "sensitivity" | "efc" | "dependence" | "recovery";
@@ -38,16 +34,11 @@ function exposureLabel(hours: number | undefined): string {
   return `${hours} h`;
 }
 
-function HrInterfaces({ linkActions }: { linkActions?: HrLinkActions }): JSX.Element {
+function HrSourcesCard({ linkActions }: { linkActions?: HrLinkActions }): JSX.Element {
   const { hr, editable } = useHrWorkbook();
-  const [selected, setSelected] = useState<HrLinkCode | null>("POS");
   const [options, setOptions] = useState<Partial<Record<HrLinkCode, HrLinkOption[]>>>({});
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Partial<Record<HrLinkCode, string>>>({});
   const requested = useRef(new Set<HrLinkCode>());
-  const selectId = useId();
-  const linkedId = selected === null ? null : hr.linkedWorkbooks?.[selected] ?? null;
-  const choices = selected === null ? undefined : options[selected];
-  const linked = choices?.find((option) => option.workbookId === linkedId);
 
   useEffect(() => {
     if (linkActions === undefined) return;
@@ -56,126 +47,58 @@ function HrInterfaces({ linkActions }: { linkActions?: HrLinkActions }): JSX.Ele
       requested.current.add(code);
       linkActions.available(code)
         .then((found) => setOptions((current) => ({ ...current, [code]: found })))
-        .catch((failure: Error) => setError(failure.message));
+        .catch((failure: Error) => setFailed((current) => ({ ...current, [code]: failure.message })));
     }
   }, [linkActions]);
 
   return (
-    <>
-      <div className="poshandoff__grid hr-scope-tiles">
-        {HR_LINK_CODES.map((code) => (
-          <button
-            key={code}
-            type="button"
-            className={`poshandoff__tile${selected === code ? " poshandoff__tile--active" : ""}`}
-            aria-pressed={selected === code}
-            onClick={() => { setSelected(selected === code ? null : code); setError(null); }}
-          >
-            <span className="poshandoff__tile-code">{code}</span>
-            <span className="poshandoff__tile-name">{HANDOFF_ELEMENT_NAMES[code]}</span>
-          </button>
-        ))}
-      </div>
-      {selected !== null && (
-        <div className="hr-scope-lane">
-          <div className="hr-scope-link">
-            <label className="posfield__label" htmlFor={selectId}>Source workbook</label>
-            <select
-              id={selectId}
-              className="posfield__select"
-              value={linkedId ?? ""}
-              disabled={!editable || linkActions === undefined || choices === undefined}
-              onChange={(event) => linkActions?.setLink(selected, event.target.value.length === 0 ? null : event.target.value)}
-            >
-              <option value="">{choices !== undefined && choices.length === 0 && linkedId === null ? `No ${selected} workbooks in this project` : "Not linked"}</option>
-              {(choices ?? []).map((option) => <option key={option.workbookId} value={option.workbookId}>{option.name}</option>)}
-              {linkedId !== null && linked === undefined && <option value={linkedId}>{linkedId.startsWith("example") ? `Example ${selected} workbook` : choices === undefined ? "" : `${selected} workbook not in this project`}</option>}
-            </select>
-          </div>
-          <HandoffImports consumer="HRA" producer={selected} />
-          {error !== null && <p className="hr-scope-error" role="alert">{error}</p>}
-        </div>
-      )}
-    </>
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Sources" level={3} /></div>
+      <table className="postable hr-sources" aria-label="Sources">
+        <thead>
+          <tr><th>Element</th><th>Workbook</th><th>HR reads</th><th><span className="hr-sources__sr-only">Open</span></th></tr>
+        </thead>
+        <tbody>
+          {HR_LINK_CODES.map((code) => {
+            const elementCode = HANDOFF_ELEMENT_CODES[code];
+            const linkedId = hr.linkedWorkbooks?.[code] ?? null;
+            const choices = options[code];
+            const linked = choices?.find((option) => option.workbookId === linkedId);
+            const failure = failed[code];
+            return (
+              <tr key={code}>
+                <td className="hr-sources__code">{elementCode}</td>
+                <td>
+                  <select
+                    className="posfield__select"
+                    aria-label={`${elementCode} workbook`}
+                    value={linkedId ?? ""}
+                    disabled={!editable || linkActions === undefined || choices === undefined}
+                    onChange={(event) => linkActions?.setLink(code, event.target.value.length === 0 ? null : event.target.value)}
+                  >
+                    <option value="">{choices !== undefined && choices.length === 0 && linkedId === null ? `No ${elementCode} workbooks in this project` : "Not linked"}</option>
+                    {(choices ?? []).map((option) => <option key={option.workbookId} value={option.workbookId}>{option.name}</option>)}
+                    {linkedId !== null && linked === undefined && <option value={linkedId}>{linkedId.startsWith("example") ? `Example ${elementCode} workbook` : choices === undefined ? "" : `${elementCode} workbook not in this project`}</option>}
+                  </select>
+                  {failure !== undefined && <span className="hr-sources__error" role="alert">{failure}</span>}
+                </td>
+                <td className="hr-sources__reads">
+                  {importedSections("HRA", code).map((section) => <span key={section.key} className="wbhandoff__chip posmono">{section.name}</span>)}
+                </td>
+                <td className="hr-sources__open">
+                  {linked !== undefined && <a className="posnav__btn posnav__btn--sm" href={`${HR_LINK_ROUTES[code]}/${linked.workbookId}`} target="_blank" rel="noopener noreferrer">Open</a>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-function ScopeScreen({ ccId, setCcId, stage, setStage, linkActions }: {
-  ccId: string;
-  setCcId: (id: string) => void;
-  stage: Stage;
-  setStage: (s: Stage) => void;
-  onAction: (msg: string) => void;
-  linkActions?: HrLinkActions;
-}): JSX.Element {
-  const { hr, editable, mutateHr } = useHrWorkbook();
-  const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-  function onCcChange(newCcId: string): void {
-    if (!editable) return;
-    setCcId(newCcId);
-    mutateHr((draft) => ({ ...draft, capabilityCategory: newCcId === "cc-i" ? "CC-I" : "CC-II" }));
-  }
-  function onStageChange(newStage: Stage): void {
-    if (!editable) return;
-    setStage(newStage);
-    mutateHr((draft) => ({ ...draft, plantStage: newStage === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
-  }
-
-  return (
-    <>
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Interfaces" level={3} /></div>
-        <p className="poscard__sub">Links are optional. Linked workbooks supply the initiator choices, the DA HEPs, and the state, criterion and system names.</p>
-        <HrInterfaces linkActions={linkActions} />
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Capability category" level={3} />
-          <Badge kind="progress">{cc.tag}</Badge>
-        </div>
-        <p className="poscard__sub">Conservative values where justified, or detailed assessments for risk-significant human failure events.</p>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 4 }}>
-          {CAPABILITY_CATEGORIES.map((c) => {
-            const active = c.id === ccId;
-            const score = ccScore(hr, c.id, stage);
-            return (
-              <button key={c.id} type="button" className="poscard" onClick={() => onCcChange(c.id)}
-                style={{ textAlign: "left", cursor: "pointer", borderColor: active ? "var(--color-primary)" : undefined, boxShadow: active ? "0 0 0 3px var(--color-primary-focus)" : undefined, padding: 14 }}>
-                <div className="posrow" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>{c.name}</span>
-                  <Badge kind={active ? "progress" : undefined}>{c.tag}</Badge>
-                </div>
-                <p className="possubtle" style={{ fontSize: 12, lineHeight: 1.5, margin: 0 }}>{c.description}</p>
-                <div className="possubtle" style={{ fontSize: 11.5, marginTop: 8 }}>{score.ready} of {score.total} SRs ready</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Plant stage" level={3} /></div>
-        <p className="poscard__sub">HR has the widest pre-operational fork, since it depends most on how crews run the plant with its procedures.</p>
-        <div className="posrow posrow--wrap" style={{ gap: 12 }}>
-          {([
-            ["pre_operational", "Pre-operational", "Activities and actions rest on planned procedures and borrowed experience, with the gaps logged."],
-            ["operational", "Operational", "Talk-throughs, simulator runs and operating history confirm the analysis and close the design-gap SRs."],
-          ] as [Stage, string, string][]).map(([val, title, body]) => (
-            <label key={val} className="poscard poscard--ghost" style={{ flex: 1, minWidth: 280, cursor: "pointer", borderColor: stage === val ? "var(--color-primary)" : undefined }}>
-              <div className="posrow" style={{ alignItems: "flex-start", gap: 12 }}>
-                <WorkbookInput type="radio" name="hr-stage" value={val} checked={stage === val} onChange={() => onStageChange(val)} />
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>{title}</div>
-                  <div className="possubtle" style={{ fontSize: 12, lineHeight: 1.5, marginTop: 3 }}>{body}</div>
-                </div>
-              </div>
-            </label>
-          ))}
-        </div>
-      </div>
-    </>
-  );
+function ScopeScreen({ linkActions }: { linkActions?: HrLinkActions }): JSX.Element {
+  return <HrSourcesCard linkActions={linkActions} />;
 }
 
 function PreIdentifyScreen({ openDrawer }: { openDrawer: (ctx: HrDrawerContext) => void }): JSX.Element {

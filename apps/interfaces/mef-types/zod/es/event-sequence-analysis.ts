@@ -484,6 +484,12 @@ export const EsLinkedWorkbooksSchema = z.object({
   HRA: z.string().optional(),
 });
 
+export const EsScopeExclusionSchema = z.object({
+  aspect: z.enum(["OPERATING_STATE", "INITIATOR_GROUP", "SOURCE", "BARRIER"]),
+  item: z.string(),
+  reason: z.string(),
+});
+
 export const EventSequenceAnalysisSchema = z.object({
   ...technicalElementSchema(TechnicalElementTypes.EVENT_SEQUENCE_ANALYSIS).shape,
   praScope: z.string(),
@@ -493,6 +499,7 @@ export const EventSequenceAnalysisSchema = z.object({
     initiatingEventIds: z.array(z.string()),
     radioactiveMaterialSources: z.array(z.string()),
     radionuclideBarriers: z.array(z.string()),
+    scopeExclusions: z.array(EsScopeExclusionSchema).optional(),
   }),
   keySafetyFunctions: z.array(z.object({
     id: z.string(),

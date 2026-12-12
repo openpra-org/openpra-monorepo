@@ -1,4 +1,4 @@
-import { ES_SR_CATALOG } from "interfaces-mef-types/es/event-sequence-analysis";
+import { ES_SR_CATALOG, type EsScopeAspect } from "interfaces-mef-types/es/event-sequence-analysis";
 
 type StepStatus = "complete" | "in-progress" | "idle";
 
@@ -226,6 +226,18 @@ const FEASIBILITY_CRITERIA: FeasibilityCriterion[] = [
 type ConformanceStatus = "ok" | "warn" | "blocked" | "na";
 type Stage = "pre_operational" | "operational";
 
+const PLANT_STAGES: { id: Stage; name: string }[] = [
+  { id: "pre_operational", name: "Pre-operational" },
+  { id: "operational", name: "Operational" },
+];
+
+const ES_SCOPE_ASPECTS: { aspect: EsScopeAspect; label: string }[] = [
+  { aspect: "OPERATING_STATE", label: "Operating states" },
+  { aspect: "INITIATOR_GROUP", label: "Initiating event groups" },
+  { aspect: "SOURCE", label: "Radioactive material sources" },
+  { aspect: "BARRIER", label: "Radionuclide barriers" },
+];
+
 interface ConformanceItem {
   id: string;
   section: string;
@@ -329,6 +341,8 @@ export {
   ES_PERSONAS,
   ES_PERSONA_STEPS,
   CAPABILITY_CATEGORIES,
+  PLANT_STAGES,
+  ES_SCOPE_ASPECTS,
   CONFORMANCE_ITEMS,
   ES_END_STATES,
   ES_RELEASE_CATEGORIES,

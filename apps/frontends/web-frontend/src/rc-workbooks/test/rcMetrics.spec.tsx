@@ -27,20 +27,19 @@ it("adds published metrics, edits them in the drawer and keeps the workbook vali
 
   fireEvent.click(screen.getByRole("button", { name: "Add metric" }));
   const table = screen.getByRole("table", { name: "Consequence metrics" });
+  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Metric", "Exposure window"]);
   const lmpRow = within(table).getByRole("button", { name: "30-day dose at the EAB" }).closest("tr") as HTMLTableRowElement;
-  expect(lmpRow).toHaveTextContent("Highest value on the EAB");
   expect(lmpRow).toHaveTextContent("30 days from release onset");
-  expect(lmpRow).toHaveTextContent("Not credited");
-  expect(lmpRow).toHaveTextContent("Chance of exceeding 0.001 Sv (100 mrem)");
-  expect(lmpRow).toHaveTextContent("YesOpenRC returns TEDE per weather trial at each receptor.");
+  expect(lmpRow).not.toHaveTextContent("Highest value on the EAB");
+  expect(lmpRow).not.toHaveTextContent("Not credited");
+  expect(lmpRow).not.toHaveTextContent("Chance of exceeding 0.001 Sv (100 mrem)");
   expect(screen.getByRole("option", { name: "30-day dose at the EAB (NEI 18-04 F-C Target)" })).toBeDisabled();
   expect(screen.getByDisplayValue("30-day dose at the EAB")).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("Metric to add"), { target: { value: "qho-early" } });
   fireEvent.click(screen.getByRole("button", { name: "Add metric" }));
   const earlyRow = within(table).getByRole("button", { name: "Early fatality risk within 1 mile of the EAB" }).closest("tr") as HTMLTableRowElement;
-  expect(earlyRow).toHaveTextContent("Average individual within 1.609 km (1 mi) of the EAB");
-  expect(earlyRow).toHaveTextContent("Not yetOpenRC has no health-effect model yet.");
+  expect(earlyRow).not.toHaveTextContent("Average individual within 1.609 km (1 mi) of the EAB");
   expect(current.scope.metrics?.map((metric) => metric.id)).toEqual(["RCM-01", "RCM-02"]);
 
   const percentiles = screen.getByDisplayValue("5, 50, 95");

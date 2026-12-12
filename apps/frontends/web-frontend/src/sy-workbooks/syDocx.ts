@@ -27,7 +27,8 @@ import {
 } from "./syDependencyLinks";
 import { TREATMENT_LABELS, integrationFor, systemOutages, systemTree } from "./syFailureRecords";
 import { BOUNDARY_STATUS_LABELS, DESIGNATOR_KIND_LABELS, EVENT_TYPE_LABELS, boundaryRows, confirmationRecords, detailRecords } from "./syIntegrityChecks";
-import type { SyControlledComponentBoundaryOption, SyControlledParameterOption, SyLinkedInputs } from "./syWorkbookContext";
+import type { SyControlledComponentBoundaryOption, SyControlledParameterOption, SyLinkedInputs, SyLinkedSafetyFunction } from "./syWorkbookContext";
+import { systemSafetyFunctionNames } from "./syLinks";
 import { AnalysisRunDetailsSchema, AnalysisRunProvenanceListSchema } from "interfaces-shared-types/newly-developed-methods/shared";
 import { FaultTreeAnalysisResultSchema } from "interfaces-shared-types/newly-developed-methods/fault-tree";
 import { fetchJson } from "../api/client";
@@ -44,6 +45,7 @@ interface ReportLinks {
   parameters: readonly SyControlledParameterOption[];
   boundaries: readonly SyControlledComponentBoundaryOption[];
   missionTimes: Pick<SyLinkedInputs, "scMissionTimeOptions" | "scMissionTimeTable"> | null;
+  safetyFunctions: readonly SyLinkedSafetyFunction[];
   ccf?: SyCcfSources;
 }
 type Heading = (typeof HeadingLevel)[keyof typeof HeadingLevel];
@@ -165,8 +167,6 @@ function introSection(a: SystemsAnalysis, stageLabel: string): (Paragraph | Tabl
     heading("Introduction", HeadingLevel.HEADING_1),
     heading("Purpose", HeadingLevel.HEADING_2),
     para(doc.processDescription),
-    heading("Scope", HeadingLevel.HEADING_2),
-    para(a.praScope),
     heading("Relationship to other documents", HeadingLevel.HEADING_2),
     para(doc.praTaskInterfaces),
     heading("Document layout", HeadingLevel.HEADING_2),
@@ -529,7 +529,7 @@ function buildMethodology(a: SystemsAnalysis, final: boolean, summaries: Uncerta
   out.push(
     new Paragraph({ children: [new TextRun({ text: `${a.name} — Systems Analysis Methodology`, bold: true, size: 48 })], spacing: { after: 60 } }),
     new Paragraph({ children: [new TextRun({ text: `${stageLabel} PRA Model`, size: 28, color: "4C4452" })], spacing: { after: 120 } }),
-    para(`Capability category target: ${ccLabel}. Scope: ${a.praScope}`),
+    para(`Capability category target: ${ccLabel}.`),
     para(final ? "Status: final — all required items satisfied." : "Status: draft — open items flagged inline."),
   );
 
@@ -545,7 +545,7 @@ function buildMethodology(a: SystemsAnalysis, final: boolean, summaries: Uncerta
     ["System", "Safety functions", "Model", "Mission time"],
     a.systemDefinitions.map((s) => [
       s.name,
-      (a.systemToSafetyFunctionMappings.find((mapping) => mapping.systemReference === s.uuid)?.safetyFunctions ?? []).join(", ") || "—",
+      systemSafetyFunctionNames(s, links.safetyFunctions).join(", ") || "—",
       modelLabel(a, s.uuid),
       hours.get(s.uuid) ?? "Not set",
     ]),
@@ -663,7 +663,7 @@ function buildSystemReport(a: SystemsAnalysis, systemId: string, final: boolean,
   return out;
 }
 
-async function generateSyReport(sy: SystemsAnalysis, report: ReportKind, systemId: string, final: boolean, workbookId: string | null = null, revision: number | null = null, links: ReportLinks = { parameters: [], boundaries: [], missionTimes: null }): Promise<void> {
+async function generateSyReport(sy: SystemsAnalysis, report: ReportKind, systemId: string, final: boolean, workbookId: string | null = null, revision: number | null = null, links: ReportLinks = { parameters: [], boundaries: [], missionTimes: null, safetyFunctions: [] }): Promise<void> {
   const summaries = await currentUncertaintySummaries(workbookId, revision);
   const reportedSystem = sy.systemDefinitions.find((system) => system.uuid === systemId) ?? sy.systemDefinitions[0];
   const logic = sy.systemLogicModels.find((model) => model.systemReference === reportedSystem?.uuid);

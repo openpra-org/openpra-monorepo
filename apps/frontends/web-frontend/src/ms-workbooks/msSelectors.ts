@@ -9,6 +9,7 @@ import {
   type MsStep,
   type Stage,
 } from "./msViewData";
+import { MS_LINK_CODES } from "./msLinks";
 
 interface CommentView {
   id: string;
@@ -182,7 +183,7 @@ function stepsForPersona(persona: MsPersona): MsStep[] {
 
 function stepsFromMef(ms: MechanisticSourceTermAnalysis, persona: MsPersona): MsStep[] {
   const base = stepsForPersona(persona);
-  const scopeComplete = ms.praScope.length > 0;
+  const scopeComplete = MS_LINK_CODES.some((code) => (ms.linkedWorkbooks?.[code] ?? "").length > 0);
   const categoriesComplete = ms.releaseCategories.length > 0;
   const sourcesComplete = ms.sourceInventories.length > 0 || ms.transportBarrierAssessments.length > 0;
   const transportComplete = ms.transportPhenomenaAssessments.length > 0;

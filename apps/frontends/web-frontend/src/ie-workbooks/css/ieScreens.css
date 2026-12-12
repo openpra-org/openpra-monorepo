@@ -167,66 +167,8 @@
 .ie-savebar { position: fixed; bottom: 18px; right: 18px; z-index: 80; display: flex; align-items: center; gap: 12px; max-width: 420px; padding: 11px 14px; border-radius: 10px; background: var(--color-surface); border: 1px solid var(--color-error); color: var(--color-error); font-size: 13px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16); }
 .ie-savebar__dismiss { border: 1px solid var(--color-error); background: transparent; color: var(--color-error); border-radius: 7px; padding: 4px 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 
-/* â”€â”€ Scope form fields â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-.iefield-grid { display: grid; gap: 14px 16px; }
-.iefield-grid--3 { grid-template-columns: repeat(3, 1fr); }
-.iefield-grid--span2 { grid-column: span 2; }
-
-.iefield { display: flex; flex-direction: column; gap: 6px; }
-.iefield-grid--3 > .iefield { justify-content: flex-end; }
-.iefield__labelrow { display: flex; align-items: center; gap: 10px; }
-.iefield__label { font-size: 13px; font-weight: 600; color: var(--color-text); }
-.iefield__hint { font-size: 11.5px; color: var(--color-text-muted); }
-
-.iefield__input {
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  font-size: 13.5px;
-  color: var(--color-text);
-  background: var(--color-surface);
-  outline: none;
-  box-sizing: border-box;
-}
-.iefield__input:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-primary-focus); }
-.iefield__input--locked { background: var(--color-surface-low); color: var(--color-text-muted); cursor: default; }
-.iefield__input--locked:focus { border-color: var(--color-border); box-shadow: none; }
-
-.iefield__select {
-  width: 100%;
-  padding: 8px 30px 8px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  font-size: 13.5px;
-  color: var(--color-text);
-  background: var(--color-surface);
-  outline: none;
-  cursor: pointer;
-  box-sizing: border-box;
-  -webkit-appearance: none;
-  appearance: none;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237a7388' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-}
-.iefield__select:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-primary-focus); }
-
-/* POS / Manual toggle â€” matches reference .possrc / .possrc__btn */
-.iefield-toggle {
-  display: inline-flex; align-items: center; gap: 0; padding: 2px; flex-shrink: 0;
-  border: 1px solid var(--color-border); border-radius: 7px;
-  background: var(--color-surface-low);
-}
-.iefield-toggle__btn {
-  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px;
-  font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em;
-  color: var(--color-text-subtle); background: transparent; border: none; border-radius: 5px;
-  cursor: pointer; white-space: nowrap; transition: background 0.14s, color 0.14s;
-}
-.iefield-toggle__btn svg { width: 10px; height: 10px; }
-.iefield-toggle__btn.is-on { background: var(--color-primary); color: #fff; }
-.iefield-toggle__btn:not(.is-on):hover { color: var(--color-text); }
+.posfield.ie-plant__field { max-width: 260px; }
+.posfield__select.ie-draft__select { width: auto; max-width: 100%; font-size: 12px; padding: 5px 26px 5px 8px; border-radius: 6px; }
 
 /* Operating modes â€” matches reference .iemode */
 .iemodes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -259,11 +201,6 @@
 }
 .iechip-x:hover { opacity: 1; }
 .iechip-x svg { width: 11px; height: 11px; }
-
-@media (max-width: 768px) {
-  .iefield-grid--3 { grid-template-columns: 1fr; }
-  .iefield-grid--span2 { grid-column: span 1; }
-}
 
 /* Method cards â€” enriched */
 .iemethod__scope { font-size: 11.5px; color: var(--color-text-subtle); margin: 0 0 6px; line-height: 1.4; }
@@ -316,41 +253,6 @@ button.iegroup__check:disabled { cursor: default; opacity: 1; }
 
 @media (max-width: 900px) { .iesource-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 600px) { .iesource-grid { grid-template-columns: 1fr; } }
-
-/* Source table â€” matches reference .iesrc-table / .iesrc__* */
-.iesrc-table { width: 100%; table-layout: fixed; }
-.iesrc-table th { vertical-align: bottom; white-space: normal; }
-.iesrc-table th:nth-child(1) { width: 42%; }
-.iesrc-table th:nth-child(2) { width: 33%; }
-.iesrc-table th:nth-child(3) { width: 25%; }
-.iesrc-table td { vertical-align: top; }
-.iesrc-th { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.iesrc__name {
-  display: flex; align-items: center; gap: 9px;
-  font-family: var(--font-display), serif; font-weight: 700; font-size: 14px; color: var(--color-text);
-}
-.iesrc__icon {
-  display: inline-flex; width: 26px; height: 26px; padding: 5px; border-radius: 7px; flex-shrink: 0;
-  color: var(--color-primary); background: var(--color-primary-soft);
-}
-.iesrc__icon svg { width: 100%; height: 100%; }
-.iesrc__sub { margin-top: 5px; font-size: 12px; color: var(--color-text-muted); line-height: 1.45; }
-.iesrc__chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.iesrc__mech-n { font-family: var(--font-display), serif; font-weight: 700; font-size: 20px; color: var(--color-text); }
-.iesrc__mech-cap { font-size: 12px; color: var(--color-text-subtle); }
-
-/* Provenance chips â€” matches reference .ieprov */
-.ieprov {
-  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px;
-  border-radius: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
-  text-transform: uppercase; color: var(--color-primary);
-  background: var(--color-primary-soft); border: 1px solid var(--color-primary-focus);
-}
-.ieprov--sm { padding: 1px 5px; font-size: 9.5px; }
-.ieprov--ie {
-  color: var(--color-text-subtle); background: var(--color-surface-low);
-  border-color: var(--color-border);
-}
 
 /* open-editor link on a method card */
 .iemethod__open-row { margin-top: 4px; }

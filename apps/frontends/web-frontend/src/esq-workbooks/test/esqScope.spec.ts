@@ -48,7 +48,6 @@ function withCoverage(esq: EventSequenceQuantification, coverage: Partial<EventS
 function completeEsq(): EventSequenceQuantification {
   const base = withCoverage({
     ...blankEsq(),
-    praScope: "Internal events at all operating states.",
     linkedWorkbooks: { ES: "example-es-htgr", IE: "example-ie-htgr", POS: "example-pos-htgr" },
     quantificationPlan: { modulesPerPlant: { value: 1 } },
   }, {
@@ -183,7 +182,6 @@ describe("ESQ quantification plan", () => {
 describe("ESQ scope completion", () => {
   it("lists what a blank workbook still needs", () => {
     expect(scopeItemsToComplete(blankEsq(), EMPTY_UPSTREAM)).toEqual([
-      "Write the PRA scope.",
       "Include at least one hazard group.",
       "Set Included or Excluded for 7 hazard groups.",
       "Include at least one operating state.",

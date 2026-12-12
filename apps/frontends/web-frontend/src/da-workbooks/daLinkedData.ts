@@ -1,8 +1,10 @@
 import type {
   CcfParameterEstimation,
   DaDataNeeds,
+  DaDataPlan,
   DaImportance,
   DaInitiatorNeed,
+  DaLinkedNumber,
   DaNeedElement,
   DaNeedList,
   DaNeedSource,
@@ -10,6 +12,7 @@ import type {
   DataAnalysis,
   DataAnalysisParameter,
 } from "interfaces-mef-types/da/data-analysis";
+import type { InitiatingEventsAnalysis } from "interfaces-mef-types/ie/initiating-event-analysis";
 import { canonicalJson } from "interfaces-mef-types/core/uncertainty";
 import {
   NEED_ELEMENTS,
@@ -275,12 +278,41 @@ function canonicalById<T extends { uuid: string }>(items: readonly T[], ids: rea
   return new Map(items.filter((item) => wanted.has(item.uuid)).map((item) => [item.uuid, canonicalJson(item)]));
 }
 
+function daIeModules(ie: Pick<InitiatingEventsAnalysis, "metadata"> | undefined): number | undefined {
+  const modules = ie?.metadata.plantIdentity?.numberOfModules;
+  return modules !== undefined && Number.isInteger(modules) && modules >= 1 ? modules : undefined;
+}
+
+function modulesView(saved: DataAnalysis, upstream: DaUpstream): DaLinkedNumber | undefined {
+  const typed = saved.dataPlan?.modulesPerPlant;
+  if (typed !== undefined && typed.link === undefined) return typed;
+  const workbookId = saved.linkedWorkbooks?.IE;
+  const modules = workbookId === undefined ? undefined : daIeModules(upstream.ie);
+  if (workbookId === undefined || modules === undefined) return undefined;
+  return { value: modules, link: { element: "IE", workbookId, field: "numberOfModules" } };
+}
+
+function withModulesView(saved: DataAnalysis, upstream: DaUpstream): DataAnalysis {
+  const shown = modulesView(saved, upstream);
+  if (shown === saved.dataPlan?.modulesPerPlant) return saved;
+  const plan: DaDataPlan = saved.dataPlan ?? {};
+  const { modulesPerPlant: _saved, ...rest } = plan;
+  return { ...saved, dataPlan: shown === undefined ? rest : { ...rest, modulesPerPlant: shown } };
+}
+
+function planSaved(plan: DaDataPlan | undefined): DaDataPlan | undefined {
+  if (plan === undefined || plan.modulesPerPlant?.link === undefined) return plan;
+  const { modulesPerPlant: _linked, ...rest } = plan;
+  return Object.keys(rest).length === 0 ? undefined : rest;
+}
+
 function daViewOf(saved: DataAnalysis, upstream: DaUpstream): DataAnalysis {
   if (daShowsSavedCopies(saved)) return saved;
   const derived: DaViewDerived = { mapping: new Map(), parameters: new Map(), estimates: new Map(), significance: new Set(), importance: new Map() };
   const linked = daNeedsLinked(saved).length > 0;
   const needs = linked || saved.dataNeeds !== undefined ? daNeedsView(saved.dataNeeds, daNeedRows(saved, upstream), needSources(saved, upstream)) : undefined;
-  const withNeeds: DataAnalysis = needs === undefined ? saved : { ...saved, dataNeeds: needs };
+  const planned = withModulesView(saved, upstream);
+  const withNeeds: DataAnalysis = needs === undefined ? planned : { ...planned, dataNeeds: needs };
   const mapped = withMappingView(withNeeds, true);
   const synced = daWithLinkedValues(mapped.da);
   const frequencies = withFrequencyParameters(synced, true);
@@ -311,13 +343,15 @@ function daSavedOf(next: DataAnalysis, before: DataAnalysis, upstream: DaUpstrea
   const estimates = next.ccfParameterEstimations
     ?.filter((estimate) => !untouched(derived?.estimates, estimate.uuid, estimate))
     .map((estimate) => rankedSaved("E", estimate, shownEstimates, derived));
-  const { dataNeeds: _needs, ccfParameterEstimations: _estimates, ...rest } = next;
+  const { dataNeeds: _needs, ccfParameterEstimations: _estimates, dataPlan: _plan, ...rest } = next;
   const keepEstimates = estimates !== undefined && (estimates.length > 0 || (next.ccfParameterEstimations?.length ?? 0) === 0);
+  const plan = planSaved(next.dataPlan);
   return {
     ...rest,
     parameters,
     ...(needs === undefined ? {} : { dataNeeds: needs }),
     ...(keepEstimates ? { ccfParameterEstimations: estimates } : {}),
+    ...(plan === undefined ? {} : { dataPlan: plan }),
   };
 }
 
@@ -325,4 +359,4 @@ function daMappedView(da: DataAnalysis): DataAnalysis {
   return daWithLinkedValues(withMappingView(da, true).da);
 }
 
-export { daMappedView, daSavedOf, daViewOf, newEstimate };
+export { daIeModules, daMappedView, daSavedOf, daViewOf, newEstimate };

@@ -124,7 +124,6 @@ function withoutSystem(sy: SystemsAnalysis, systemId: string): SystemRemoval {
   const analysis: SystemsAnalysis = {
     ...sy,
     systemDefinitions: sy.systemDefinitions.filter((item) => item.uuid !== systemId),
-    systemToSafetyFunctionMappings: sy.systemToSafetyFunctionMappings.filter((item) => item.systemReference !== systemId),
     systemLogicModels,
     systemBasicEvents: sy.systemBasicEvents.filter((item) => !removedEventIds.has(item.uuid)),
     variableSuccessCriteria: kept(sy.variableSuccessCriteria, (item) => item.systemReference !== systemId),

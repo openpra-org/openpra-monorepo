@@ -1,14 +1,11 @@
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
-import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
-import { JSX, useId, useState } from "react";
-import { HANDOFF_ELEMENT_NAMES } from "interfaces-mef-types/technical-element-handoff";
-import { HandoffImports } from "../workbooks/workbookHandoff";
+import { JSX } from "react";
+import { HANDOFF_ELEMENT_CODES, importedSections } from "interfaces-mef-types/technical-element-handoff";
 import { MSIcon } from "./msIcons";
-import { Badge, MsProvenanceChip, valText, fracText, pctText } from "./msShared";
+import { MsProvenanceChip, valText, fracText, pctText } from "./msShared";
 import { useMsWorkbook } from "./msWorkbookContext";
-import { MS_LINK_CODES, withMsLink, type MsLinkCode } from "./msLinks";
+import { MS_LINK_CODES, MS_LINK_ROUTES, withMsLink, type MsLinkCode } from "./msLinks";
 import {
-  CAPABILITY_CATEGORIES,
   MS_METHODS,
   TIMING_LABELS,
   MAGNITUDE_LABELS,
@@ -16,7 +13,6 @@ import {
   CALC_BASIS_LABELS,
   RELEASE_FORM_LABELS,
   TRANSPORT_PHENOMENON_LABELS,
-  type Stage,
 } from "./msViewData";
 import { categoryIsRiskSignificant, categoryIsWarn, assignedFamilies, headlineReleaseDetail, barrierPassFraction, barriersForCategory, retentionChainNet } from "./msSelectors";
 
@@ -38,13 +34,8 @@ function MethodChips({ ids, label }: { ids: string[]; label?: string }): JSX.Ele
   );
 }
 
-function MsInterfaces(): JSX.Element {
+function MsSourcesCard(): JSX.Element {
   const { ms, editable, mutateMs, upstream } = useMsWorkbook();
-  const [selected, setSelected] = useState<MsLinkCode | null>("POS");
-  const selectId = useId();
-  const options = selected === null ? [] : upstream.options[selected];
-  const linkedId = selected === null ? undefined : ms.linkedWorkbooks?.[selected];
-  const listed = options.some((workbook) => workbook.id === linkedId);
 
   function onLink(code: MsLinkCode, workbookId: string): void {
     if (!editable) return;
@@ -52,118 +43,51 @@ function MsInterfaces(): JSX.Element {
   }
 
   return (
-    <>
-      <div className="poshandoff__grid">
-        {MS_LINK_CODES.map((code) => (
-          <button key={code} type="button" aria-pressed={selected === code}
-            className={`poshandoff__tile${selected === code ? " poshandoff__tile--active" : ""}`}
-            onClick={() => setSelected(selected === code ? null : code)}>
-            <span className="poshandoff__tile-code">{code}</span>
-            <span className="poshandoff__tile-name">{HANDOFF_ELEMENT_NAMES[code]}</span>
-          </button>
-        ))}
-      </div>
-      {selected !== null && (
-        <div className="ms-link-lane">
-          <div className="ms-link-select">
-            <label className="posfield__label" htmlFor={selectId}>Source workbook</label>
-            <select id={selectId} className="posfield__select" value={linkedId ?? ""} disabled={!editable || (options.length === 0 && linkedId === undefined)} onChange={(event) => onLink(selected, event.target.value)}>
-              <option value="">{options.length === 0 && linkedId === undefined ? `No ${selected} workbooks in this project` : "Not linked"}</option>
-              {options.map((workbook) => <option key={workbook.id} value={workbook.id}>{workbook.name}</option>)}
-              {linkedId !== undefined && !listed && <option value={linkedId}>{`${selected} workbook not in this project`}</option>}
-            </select>
-          </div>
-          <HandoffImports consumer="MS" producer={selected} />
-        </div>
-      )}
-    </>
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Sources" level={3} /></div>
+      <table className="postable ms-sources" aria-label="Sources">
+        <thead>
+          <tr><th>Element</th><th>Workbook</th><th>MS reads</th><th><span className="ms-sources__sr-only">Open</span></th></tr>
+        </thead>
+        <tbody>
+          {MS_LINK_CODES.map((code) => {
+            const elementCode = HANDOFF_ELEMENT_CODES[code];
+            const options = upstream.options[code];
+            const linkedId = ms.linkedWorkbooks?.[code];
+            const linked = options.find((workbook) => workbook.id === linkedId);
+            return (
+              <tr key={code}>
+                <td className="ms-sources__code">{elementCode}</td>
+                <td>
+                  <select
+                    className="posfield__select"
+                    aria-label={`${elementCode} workbook`}
+                    value={linkedId ?? ""}
+                    disabled={!editable || (options.length === 0 && linkedId === undefined)}
+                    onChange={(event) => onLink(code, event.target.value)}
+                  >
+                    <option value="">{options.length === 0 && linkedId === undefined ? `No ${elementCode} workbooks in this project` : "Not linked"}</option>
+                    {options.map((workbook) => <option key={workbook.id} value={workbook.id}>{workbook.name}</option>)}
+                    {linkedId !== undefined && linked === undefined && <option value={linkedId}>{`${elementCode} workbook not in this project`}</option>}
+                  </select>
+                </td>
+                <td className="ms-sources__reads">
+                  {importedSections("MS", code).map((section) => <span key={section.key} className="wbhandoff__chip posmono">{section.name}</span>)}
+                </td>
+                <td className="ms-sources__open">
+                  {linked !== undefined && <a className="posnav__btn posnav__btn--sm" href={`${MS_LINK_ROUTES[code]}/${linked.id}`} target="_blank" rel="noopener noreferrer">Open</a>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-function ScopeScreen({ ccId, setCcId, stage, setStage }: { ccId: string; setCcId: (id: string) => void; onAction: (msg: string) => void; stage: Stage; setStage: (s: Stage) => void }): JSX.Element {
-  const { ms, editable, mutateMs } = useMsWorkbook();
-  const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-
-  function onScopeChange(value: string): void {
-    if (!editable) return;
-    mutateMs((draft) => ({ ...draft, praScope: value }));
-  }
-  function onCcChange(newCcId: string): void {
-    if (!editable) return;
-    setCcId(newCcId);
-    mutateMs((draft) => ({ ...draft, capabilityCategory: newCcId === "cc-i" ? "CC-I" : "CC-II" }));
-  }
-  function onStageChange(newStage: Stage): void {
-    if (!editable) return;
-    setStage(newStage);
-    mutateMs((draft) => ({ ...draft, plantStage: newStage === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
-  }
-
-  return (
-    <>
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Interfaces" level={3} /></div>
-        <MsInterfaces />
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="PRA scope" level={3} /></div>
-        <p className="poscard__sub">Describe what this mechanistic source-term analysis covers and what it excludes.</p>
-        <WorkbookTextarea
-          className="posfield__textarea"
-          placeholder="State the in-scope release categories, sources of radioactive material, and explicit exclusions."
-          rows={4}
-          value={ms.praScope}
-          disabled={!editable}
-          onChange={(e) => onScopeChange(e.target.value)}
-        />
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Capability category" level={3} />
-          <Badge kind="progress">{cc.tag}</Badge>
-        </div>
-        <p className="poscard__sub">Applicable generic source terms with the uncertainty characterized, or plant-specific mechanistic calculations with the phenomena uncertainty propagated.</p>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 4 }}>
-          {CAPABILITY_CATEGORIES.map((c) => {
-            const active = c.id === ccId;
-            return (
-              <button key={c.id} type="button" className="poscard" onClick={() => onCcChange(c.id)} disabled={!editable}
-                style={{ textAlign: "left", cursor: editable ? "pointer" : "default", opacity: !editable && !active ? 0.6 : 1, borderColor: active ? "var(--color-primary)" : undefined, boxShadow: active ? "0 0 0 3px var(--color-primary-focus)" : undefined, padding: 14 }}>
-                <div className="posrow" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>{c.name}</span>
-                  <Badge kind={active ? "progress" : undefined}>{c.tag}</Badge>
-                </div>
-                <p className="possubtle" style={{ fontSize: 12, lineHeight: 1.5, margin: 0 }}>{c.description}</p>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Plant stage" level={3} /></div>
-        <p className="poscard__sub">MS has a light pre-operational fork, since the source-term physics is design-driven and the as-built gap enters only through the inputs.</p>
-        <div className="posrow posrow--wrap" style={{ gap: 12 }}>
-          {([
-            ["pre_operational", "Pre-operational", "Pre-operational assumptions are logged where the source term rests on design values, and nothing else forks."],
-            ["operational", "Operational", "The pre-operational assumptions close, and the as-built inventories and barrier details replace the design values."],
-          ] as [Stage, string, string][]).map(([val, title, body]) => (
-            <label key={val} className="poscard poscard--ghost" style={{ flex: 1, minWidth: 280, cursor: editable ? "pointer" : "default", opacity: !editable && stage !== val ? 0.6 : 1, borderColor: stage === val ? "var(--color-primary)" : undefined }}>
-              <div className="posrow" style={{ alignItems: "flex-start", gap: 12 }}>
-                <WorkbookInput type="radio" name="ms-stage" value={val} checked={stage === val} disabled={!editable} onChange={() => onStageChange(val)} />
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>{title}</div>
-                  <div className="possubtle" style={{ fontSize: 12, lineHeight: 1.5, marginTop: 3 }}>{body}</div>
-                </div>
-              </div>
-            </label>
-          ))}
-        </div>
-      </div>
-    </>
-  );
+function ScopeScreen(): JSX.Element {
+  return <MsSourcesCard />;
 }
 
 // ─── 02 — Release Categories (HLR-A) ───────────────────────────────────────

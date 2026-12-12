@@ -7,22 +7,21 @@ interface DaStep {
   num: string;
   label: string;
   sub: string;
-  hlr?: string;
   status: StepStatus;
   terminal?: boolean;
 }
 
 const DA_STEPS: DaStep[] = [
-  { id: "scope", num: "01", label: "Scope", sub: "Links · scope · data plan", hlr: "DA-A", status: "idle" },
-  { id: "needs", num: "02", label: "Data needs", sub: "Events · initiators · HEPs", hlr: "DA-A", status: "idle" },
-  { id: "define", num: "03", label: "Parameters", sub: "Models · map · populations", hlr: "DA-A", status: "idle" },
-  { id: "generic", num: "04", label: "Sources", sub: "Library · applicability · judgment", hlr: "DA-C", status: "idle" },
-  { id: "counts", num: "05", label: "Component failures", sub: "Priors · evidence · estimates", hlr: "DA-D", status: "idle" },
-  { id: "unavail", num: "06", label: "Unavailability, repair and recovery", sub: "Maintenance · repair · outages", hlr: "DA-C", status: "idle" },
-  { id: "ccf", num: "07", label: "Common cause", sub: "Groups · events · factors", hlr: "DA-D", status: "idle" },
-  { id: "ie", num: "08", label: "Initiating events", sub: "Groups · evidence · estimates", hlr: "DA-D", status: "idle" },
-  { id: "uncert", num: "09", label: "Uncertainty", sub: "Distributions · register · cases", hlr: "DA-E", status: "idle" },
-  { id: "handoff", num: "10", label: "Technical Element Handoff", sub: "Exported sections", hlr: "DA-D", status: "idle" },
+  { id: "scope", num: "01", label: "Scope", sub: "Links · scope · data plan", status: "idle" },
+  { id: "needs", num: "02", label: "Data needs", sub: "Events · initiators · HEPs", status: "idle" },
+  { id: "define", num: "03", label: "Parameters", sub: "Models · map · populations", status: "idle" },
+  { id: "generic", num: "04", label: "Sources", sub: "Library · applicability · judgment", status: "idle" },
+  { id: "counts", num: "05", label: "Component failures", sub: "Priors · evidence · estimates", status: "idle" },
+  { id: "unavail", num: "06", label: "Unavailability, repair and recovery", sub: "Maintenance · repair · outages", status: "idle" },
+  { id: "ccf", num: "07", label: "Common cause", sub: "Groups · events · factors", status: "idle" },
+  { id: "ie", num: "08", label: "Initiating events", sub: "Groups · evidence · estimates", status: "idle" },
+  { id: "uncert", num: "09", label: "Uncertainty", sub: "Distributions · register · cases", status: "idle" },
+  { id: "handoff", num: "10", label: "Technical Element Handoff", sub: "Exported sections", status: "idle" },
   { id: "draft", num: "11", label: "Draft", sub: "Produce DA report (HLR-E)", status: "idle", terminal: true },
   { id: "review", num: "12", label: "Review", sub: "Reviewer comments", status: "idle", terminal: true },
   { id: "approval", num: "13", label: "Approval", sub: "Everyone signs", status: "idle", terminal: true },
@@ -54,15 +53,20 @@ interface CapabilityCategory {
   id: string;
   name: string;
   tag: string;
-  description: string;
 }
 
 const CAPABILITY_CATEGORIES: CapabilityCategory[] = [
-  { id: "cc-i", name: "CC-I", tag: "Available", description: "Use the available plant or design-specific estimate, or a generic estimate, with the uncertainty characterized." },
-  { id: "cc-ii", name: "CC-II", tag: "Realistic", description: "Calculate realistic mean estimates for risk-significant basic events from generic and all available plant evidence." },
+  { id: "cc-i", name: "CC-I", tag: "Available" },
+  { id: "cc-ii", name: "CC-II", tag: "Realistic" },
 ];
 
 type Stage = "pre_operational" | "operational";
+
+const PLANT_STAGES: { id: Stage; name: string }[] = [
+  { id: "pre_operational", name: "Pre-operational" },
+  { id: "operational", name: "Operational" },
+];
+
 type ConformanceStatus = "ok" | "warn" | "blocked" | "na";
 
 interface ConformanceItem {
@@ -170,20 +174,16 @@ const CCF_METHOD_LABELS: Record<DaCcfMethod, string> = {
   TYPED: "Typed by hand",
 };
 
-interface DaLinkTile {
-  code: DaLinkCode;
-  label: string;
-  name: string;
-}
+const DA_LINK_CODES: DaLinkCode[] = ["SY", "IE", "HRA", "POS", "SC", "ESQ"];
 
-const DA_LINK_TILES: DaLinkTile[] = [
-  { code: "SY", label: "SY", name: "Systems Analysis" },
-  { code: "IE", label: "IE", name: "Initiating Events" },
-  { code: "HRA", label: "HR", name: "Human Reliability" },
-  { code: "POS", label: "POS", name: "Plant Operating States" },
-  { code: "SC", label: "SC", name: "Success Criteria" },
-  { code: "ESQ", label: "ESQ", name: "Event Sequence Quantification" },
-];
+const DA_LINK_ROUTES: Record<DaLinkCode, string> = {
+  SY: "/sy-workbooks",
+  IE: "/ie-workbooks",
+  HRA: "/hr-workbooks",
+  POS: "/pos-workbooks",
+  SC: "/sc-workbooks",
+  ESQ: "/esq-workbooks",
+};
 
 const EXAMPLE_VARIANT_LABELS: Record<string, string> = {
   htgr: "Generic HTGR",
@@ -204,19 +204,18 @@ function exampleLinkLabel(id: string): string | undefined {
 interface DaScopeKindSpec {
   kind: DaScopeKind;
   label: string;
-  requirements: string;
   srs: string[];
 }
 
-const DA_REQUIRED_SCOPE = { label: "Component failure rates and probabilities", requirements: "DA-C3 to C12 · DA-D1 to D5" };
+const DA_REQUIRED_SCOPE = { label: "Component failure rates and probabilities" };
 
 const DA_SCOPE_KINDS: DaScopeKindSpec[] = [
-  { kind: "TEST_MAINTENANCE", label: "Test and maintenance unavailability", requirements: "DA-C13 to C19", srs: ["DA-C13", "DA-C14", "DA-C15", "DA-C16", "DA-C17", "DA-C18", "DA-C19"] },
-  { kind: "REPAIR_RECOVERY", label: "Repair and recovery", requirements: "DA-C20 to C23 · DA-D6", srs: ["DA-C20", "DA-C21", "DA-C22", "DA-C23", "DA-D6"] },
-  { kind: "COMMON_CAUSE", label: "Common cause failures", requirements: "DA-D7 to D9", srs: ["DA-D7", "DA-D8", "DA-D9"] },
-  { kind: "INITIATING_EVENT", label: "Initiating event frequencies", requirements: "IE-C1 to C19", srs: [] },
-  { kind: "HUMAN_ERROR", label: "Human error probabilities", requirements: "HR-D · HR-G", srs: [] },
-  { kind: "OUTAGE", label: "Outage data", requirements: "DA-C24 · DA-C26", srs: ["DA-C24", "DA-C26"] },
+  { kind: "TEST_MAINTENANCE", label: "Test and maintenance unavailability", srs: ["DA-C13", "DA-C14", "DA-C15", "DA-C16", "DA-C17", "DA-C18", "DA-C19"] },
+  { kind: "REPAIR_RECOVERY", label: "Repair and recovery", srs: ["DA-C20", "DA-C21", "DA-C22", "DA-C23", "DA-D6"] },
+  { kind: "COMMON_CAUSE", label: "Common cause failures", srs: ["DA-D7", "DA-D8", "DA-D9"] },
+  { kind: "INITIATING_EVENT", label: "Initiating event frequencies", srs: [] },
+  { kind: "HUMAN_ERROR", label: "Human error probabilities", srs: [] },
+  { kind: "OUTAGE", label: "Outage data", srs: ["DA-C24", "DA-C26"] },
 ];
 
 const NEED_KIND_LABELS: Record<DaNeedKind, string> = {
@@ -522,7 +521,6 @@ export type {
   ConformanceStatus,
   Stage,
   DaModelSpec,
-  DaLinkTile,
   DaScopeKindSpec,
 };
 
@@ -531,11 +529,13 @@ export {
   DA_PERSONAS,
   DA_PERSONA_STEPS,
   CAPABILITY_CATEGORIES,
+  PLANT_STAGES,
   CONFORMANCE_ITEMS,
   GROUPING_BASIS,
   CCF_TESTING_LABELS,
   CCF_METHOD_LABELS,
-  DA_LINK_TILES,
+  DA_LINK_CODES,
+  DA_LINK_ROUTES,
   DA_REQUIRED_SCOPE,
   DA_SCOPE_KINDS,
   NEED_KIND_LABELS,

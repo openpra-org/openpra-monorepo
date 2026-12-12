@@ -98,40 +98,12 @@ function SystemDialogContent({ context, onClose }: { context: SyDrawerContext & 
     const def = sy.systemDefinitions.find((candidate) => candidate.uuid === context.id);
     if (def === undefined) return null;
     const system = def;
-    const mapping = sy.systemToSafetyFunctionMappings.find((candidate) => candidate.systemReference === system.uuid);
-    const functions = mapping?.safetyFunctions ?? [];
     const model = sy.systemLogicModels.find((candidate) => candidate.systemReference === system.uuid);
     const systemLevel = model !== undefined && isSystemLevelModel(model);
     const justification = model?.nonDetailedModelJustification ?? "";
     const removal = withoutSystem(sy, system.uuid);
     const removalNote = removalMessage(system.name, removal);
     const confirming = confirmRemoval === system.uuid && removalNote !== null;
-    const esFunctions = links?.esSafetyFunctions ?? [];
-    const functionOptions = Array.from(new Set([...esFunctions.map((sf) => sf.id), ...functions]));
-    const functionNames = new Map(esFunctions.map((sf) => [sf.id, sf.name]));
-
-    const setFunctions = (next: string[]): void => {
-      if (!editable) return;
-      mutateSy((draft) => {
-        const existing = draft.systemToSafetyFunctionMappings.find((candidate) => candidate.systemReference === system.uuid);
-        if (existing === undefined) {
-          return {
-            ...draft,
-            systemToSafetyFunctionMappings: [...draft.systemToSafetyFunctionMappings, {
-              uuid: `MAP-${system.uuid}`,
-              systemReference: system.uuid,
-              safetyFunctions: next,
-              eventSequences: [],
-              implementsSrs: [{ sr: "SY-A1", hlr: "A" }],
-            }],
-          };
-        }
-        return {
-          ...draft,
-          systemToSafetyFunctionMappings: draft.systemToSafetyFunctionMappings.map((candidate) => (candidate.uuid === existing.uuid ? { ...candidate, safetyFunctions: next } : candidate)),
-        };
-      });
-    };
 
     const setDepth = (depth: "DETAILED" | "SYSTEM_LEVEL"): void => {
       if (!editable) return;
@@ -216,18 +188,6 @@ function SystemDialogContent({ context, onClose }: { context: SyDrawerContext & 
                 ) : <div>{justification}</div>}
               </div>
             )}
-            <div className="posfield posfield-grid--span2" role="group" aria-label="Safety functions">
-              <span className="posfield__label">Safety functions</span>
-              {functionOptions.length === 0 && <span className="posmuted">Link an ES workbook in Step 01 Interfaces to choose the safety functions.</span>}
-              <div className="sy-dialog-checks">
-                {functionOptions.map((id) => (
-                  <label key={id} className="sy-dialog-check">
-                    <input type="checkbox" checked={functions.includes(id)} disabled={!editable} onChange={(event) => setFunctions(event.target.checked ? [...functions, id] : functions.filter((candidate) => candidate !== id))} />
-                    <span className="posmono">{id}</span>{functionNames.has(id) && <span>{functionNames.get(id)}</span>}
-                  </label>
-                ))}
-              </div>
-            </div>
           </div>
           {editable && (confirming ? (
             <div className="posrow sy-dialog-actions" role="group" aria-label="Confirm removal">
@@ -293,7 +253,7 @@ function SystemDialogContent({ context, onClose }: { context: SyDrawerContext & 
             </div>
             <SystemMissionTimeField system={system} editable={editable} onChange={(missionTime) => patchSystem(system.uuid, { missionTime })} />
             <div className="posfield posfield-grid--span2"><label className="posfield__label">SC record</label>
-              {scOptions.length === 0 ? <span className="posmuted">Link an SC workbook in Step 01 Interfaces to use its system success criteria.</span> : (
+              {scOptions.length === 0 ? <span className="posmuted">Link an SC workbook in Step 01 Sources to use its system success criteria.</span> : (
                 <select className="posfield__select" aria-label="SC record" value={scId} disabled={!editable} onChange={(event) => setScCriterion(event.target.value)}>
                   <option value="">Typed</option>
                   {scOptions.map((criterion) => <option key={criterion.id} value={criterion.id}>{criterion.name}</option>)}
@@ -355,7 +315,7 @@ function SystemDialogContent({ context, onClose }: { context: SyDrawerContext & 
               {editable ? <WorkbookInput className="posfield__input" aria-label="Condition" value={item.scenarioCondition ?? ""} onChange={(event) => patch({ scenarioCondition: event.target.value.trim().length > 0 ? event.target.value.trim() : undefined })} /> : <div>{item.scenarioCondition ?? ""}</div>}
             </div>
             <div className="posfield posfield-grid--span2"><label className="posfield__label">SC record</label>
-              {variantScOptions.length === 0 ? <span className="posmuted">Link an SC workbook in Step 01 Interfaces to use its system success criteria.</span> : (
+              {variantScOptions.length === 0 ? <span className="posmuted">Link an SC workbook in Step 01 Sources to use its system success criteria.</span> : (
                 <select className="posfield__select" aria-label="Variant SC record" value={variantScId} disabled={!editable} onChange={(event) => setVariantSource(event.target.value)}>
                   <option value="">Typed</option>
                   {variantScOptions.map((criterion) => <option key={criterion.id} value={criterion.id}>{criterion.name}</option>)}
@@ -442,7 +402,7 @@ function SystemDialogContent({ context, onClose }: { context: SyDrawerContext & 
         <div className="modal__body">
           <div className="posfield" role="group" aria-label="Operating states">
             <span className="posfield__label">States where this system model applies</span>
-            {options.length === 0 && <span className="posmuted">Link a POS workbook in Step 01 Interfaces to choose operating states.</span>}
+            {options.length === 0 && <span className="posmuted">Link a POS workbook in Step 01 Sources to choose operating states.</span>}
             <div className="sy-dialog-checks">
               {options.map((id) => (
                 <label key={id} className="sy-dialog-check">

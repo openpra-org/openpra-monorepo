@@ -1,7 +1,7 @@
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
-import { HandoffImports } from "../workbooks/workbookHandoff";
 import { Fragment, JSX, useId, useState } from "react";
+import { HANDOFF_ELEMENT_CODES, importedSections } from "interfaces-mef-types/technical-element-handoff";
 import type {
   ComponentBoundary,
   ComponentGrouping,
@@ -32,13 +32,14 @@ import { ExpressionEditor, MissionTimeEditor, draftFor, type ModelForm, type Par
 import { scMissionTimeEntries, scMissionTimeOptions } from "../sc-workbooks/scMissionTimeLinks";
 import { estimateMissionTime } from "./daFailures";
 import { componentUnit, expressionSpread, parameterPoint, parameterSpread, pointState, readyNumber, type DaSpread } from "./daLaws";
-import { Badge, DaProvenanceChip, DaTabs, DetailRow, DetailToggle, FieldList, FormFoot, FormRow, ModalHead, rowClass, sciText } from "./daShared";
+import { DaProvenanceChip, DaTabs, DetailRow, DetailToggle, FieldList, FormFoot, FormRow, ModalHead, rowClass, sciText } from "./daShared";
 import { useElementWidth } from "./daDistributionChart";
 import { MODEL_LABELS, factorsText } from "./daCcf";
 import { daMissionTimeSources, useDaWorkbook } from "./daWorkbookContext";
+import { daIeModules } from "./daLinkedData";
 import {
-  CAPABILITY_CATEGORIES,
-  DA_LINK_TILES,
+  DA_LINK_CODES,
+  DA_LINK_ROUTES,
   DA_REQUIRED_SCOPE,
   DA_SCOPE_KINDS,
   DETECTABILITY_TEXT,
@@ -56,7 +57,6 @@ import {
   QUANTIFICATION_MODELS,
   exampleLinkLabel,
   type DaModelSpec,
-  type Stage,
 } from "./daViewData";
 import {
   COMPONENT_MODELS,
@@ -77,7 +77,6 @@ import {
   parameterStates,
   parameterValueText,
   scopeDecisionOf,
-  scopeItemsToComplete,
   stateShares,
   typedNeedCount,
   withLinkChanged,
@@ -95,22 +94,9 @@ interface DaDrawerContext {
   id: string;
 }
 
-const PLANT_STAGES: { id: Stage; title: string; body: string }[] = [
-  { id: "pre_operational", title: "Pre-operational", body: "Generic sources, technology experience and planned schedules stand in for plant records. Every borrowing needs a reason." },
-  { id: "operational", title: "Operational", body: "The plant's own failures, demands, hours and outages inside the data window update the generic estimates." },
-];
-
-function DaInterfaces(): JSX.Element {
+function DaSourcesCard(): JSX.Element {
   const { da, editable, mutateDa, upstream } = useDaWorkbook();
-  const [selected, setSelected] = useState<DaLinkCode | null>("SY");
-  const selectId = useId();
   const links: DaLinkedWorkbooks = da.linkedWorkbooks ?? {};
-  const tile = DA_LINK_TILES.find((candidate) => candidate.code === selected);
-  const options = tile === undefined ? [] : upstream.options[tile.code];
-  const linkedId = tile === undefined ? undefined : links[tile.code];
-  const linked = options.find((workbook) => workbook.id === linkedId);
-  const exampleLabel = linkedId === undefined ? undefined : exampleLinkLabel(linkedId);
-  const nothingToLink = options.length === 0 && linkedId === undefined;
   const [pending, setPending] = useState<{ code: DaLinkCode; workbookId: string } | null>(null);
   const typedRows = (code: DaLinkCode): number => typedNeedCount(da.dataNeeds, code);
 
@@ -118,9 +104,9 @@ function DaInterfaces(): JSX.Element {
     mutateDa((draft) => {
       const current: DaLinkedWorkbooks = draft.linkedWorkbooks ?? {};
       const next: DaLinkedWorkbooks = {};
-      for (const candidate of DA_LINK_TILES) {
-        const value = candidate.code === code ? id : current[candidate.code];
-        if (value !== undefined && value.length > 0) next[candidate.code] = value;
+      for (const candidate of DA_LINK_CODES) {
+        const value = candidate === code ? id : current[candidate];
+        if (value !== undefined && value.length > 0) next[candidate] = value;
       }
       return withLinkChanged({ ...draft, linkedWorkbooks: next }, code, current[code]);
     });
@@ -143,50 +129,66 @@ function DaInterfaces(): JSX.Element {
   }
 
   return (
-    <>
-      <div className="poshandoff__grid da-scope-tiles">
-        {DA_LINK_TILES.map((candidate) => (
-          <button
-            key={candidate.code}
-            type="button"
-            className={`poshandoff__tile${selected === candidate.code ? " poshandoff__tile--active" : ""}`}
-            aria-pressed={selected === candidate.code}
-            onClick={() => { setSelected(selected === candidate.code ? null : candidate.code); setPending(null); }}
-          >
-            <span className="poshandoff__tile-code">{candidate.label}</span>
-            <span className="poshandoff__tile-name">{candidate.name}</span>
-          </button>
-        ))}
-      </div>
-      {tile !== undefined && (
-        <div className="da-scope-lane">
-          <div className="da-scope-link">
-            <label className="posfield__label" htmlFor={selectId}>Source workbook</label>
-            <select
-              id={selectId}
-              className="posfield__select"
-              value={linkedId ?? ""}
-              disabled={!editable || nothingToLink}
-              onChange={(event) => onLink(tile.code, event.target.value)}
-            >
-              <option value="">{nothingToLink ? `No ${tile.label} workbooks in this project` : "Not linked"}</option>
-              {exampleLabel !== undefined && linkedId !== undefined && <option value={linkedId}>{exampleLabel}</option>}
-              {options.map((workbook) => <option key={workbook.id} value={workbook.id}>{workbook.name}</option>)}
-              {linkedId !== undefined && linked === undefined && exampleLabel === undefined && <option value={linkedId}>{`${tile.label} workbook not in this project`}</option>}
-            </select>
-          </div>
-          {pending !== null && pending.code === tile.code && (
-            <div className="da-scope-confirm" role="group" aria-label="Confirm the link">
-              <span>{`Linking replaces the ${typedRows(tile.code)} ${tile.label} ${typedRows(tile.code) === 1 ? "row" : "rows"} typed in Step 02.`}</span>
-              <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={confirmPending}>{`Link ${options.find((workbook) => workbook.id === pending.workbookId)?.name ?? exampleLinkLabel(pending.workbookId) ?? tile.label}`}</button>
-              <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => setPending(null)}>Cancel</button>
-            </div>
-          )}
-          {linkedId !== undefined && (upstream.unavailable ?? []).includes(tile.code) && <p className="da-scope-error" role="alert">Linked workbook unavailable</p>}
-          <HandoffImports consumer="DA" producer={tile.code} />
-        </div>
-      )}
-    </>
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Sources" level={3} /></div>
+      <table className="postable da-rowtable da-sources" aria-label="Sources">
+        <thead>
+          <tr><th>Element</th><th>Workbook</th><th>DA reads</th><th><span className="da-sr-only">Open</span></th></tr>
+        </thead>
+        <tbody>
+          {DA_LINK_CODES.map((code) => {
+            const label = HANDOFF_ELEMENT_CODES[code];
+            const options = upstream.options[code];
+            const linkedId = links[code];
+            const linked = options.find((workbook) => workbook.id === linkedId);
+            const exampleLabel = linkedId === undefined ? undefined : exampleLinkLabel(linkedId);
+            const nothingToLink = options.length === 0 && linkedId === undefined;
+            const unavailable = linkedId !== undefined && (upstream.unavailable ?? []).includes(code);
+            const waiting = pending !== null && pending.code === code ? pending : null;
+            const rows = typedRows(code);
+            return (
+              <Fragment key={code}>
+                <tr>
+                  <td className="da-sources__code">{label}</td>
+                  <td>
+                    <select
+                      className="posfield__select"
+                      aria-label={`${label} workbook`}
+                      value={linkedId ?? ""}
+                      disabled={!editable || nothingToLink}
+                      onChange={(event) => onLink(code, event.target.value)}
+                    >
+                      <option value="">{nothingToLink ? `No ${label} workbooks in this project` : "Not linked"}</option>
+                      {exampleLabel !== undefined && linkedId !== undefined && <option value={linkedId}>{exampleLabel}</option>}
+                      {options.map((workbook) => <option key={workbook.id} value={workbook.id}>{workbook.name}</option>)}
+                      {linkedId !== undefined && linked === undefined && exampleLabel === undefined && <option value={linkedId}>{`${label} workbook not in this project`}</option>}
+                    </select>
+                    {unavailable && <span className="da-scope__error" role="alert">Linked workbook unavailable</span>}
+                  </td>
+                  <td className="da-sources__reads">
+                    {importedSections("DA", code).map((section) => <span key={section.key} className="wbhandoff__chip posmono">{section.name}</span>)}
+                  </td>
+                  <td className="da-sources__open">
+                    {linked !== undefined && <a className="posnav__btn posnav__btn--sm" href={`${DA_LINK_ROUTES[code]}/${linked.id}`} target="_blank" rel="noopener noreferrer">Open</a>}
+                  </td>
+                </tr>
+                {waiting !== null && (
+                  <tr className="da-sources__confirm">
+                    <td colSpan={4}>
+                      <div className="da-scope-confirm" role="group" aria-label="Confirm the link">
+                        <span>{`Linking replaces the ${rows} ${label} ${rows === 1 ? "row" : "rows"} typed in Step 02.`}</span>
+                        <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={confirmPending}>{`Link ${options.find((workbook) => workbook.id === waiting.workbookId)?.name ?? exampleLinkLabel(waiting.workbookId) ?? label}`}</button>
+                        <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => setPending(null)}>Cancel</button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -197,7 +199,7 @@ function withScopeDecision(draft: DataAnalysis, kind: DaScopeKind, next: DaScope
   return { ...draft, scopeDecisions: ordered };
 }
 
-function DaScopeTable(): JSX.Element {
+function DaScopeCard(): JSX.Element {
   const { da, editable, mutateDa } = useDaWorkbook();
 
   function onInclusion(kind: DaScopeKind, value: string): void {
@@ -216,55 +218,51 @@ function DaScopeTable(): JSX.Element {
   }
 
   return (
-    <div className="da-scope">
-      <h4 className="da-scope__title">Parameters in scope</h4>
-      <div className="da-scope__wrap">
-        <table className="postable da-scope__table" aria-label="Parameters in scope">
-          <thead><tr><th>Parameters</th><th>Requirements</th><th>Included?</th><th>Reason for exclusion</th></tr></thead>
-          <tbody>
-            <tr>
-              <td><strong>{DA_REQUIRED_SCOPE.label}</strong></td>
-              <td className="da-scope__codes">{DA_REQUIRED_SCOPE.requirements}</td>
-              <td>Required</td>
-              <td>—</td>
-            </tr>
-            {DA_SCOPE_KINDS.map((spec) => {
-              const decision = scopeDecisionOf(da, spec.kind);
-              const state = decision === undefined ? "" : decision.included ? "included" : "excluded";
-              const reason = decision?.exclusionReason ?? "";
-              const reasonMissing = decision !== undefined && !decision.included && reason.trim().length === 0;
-              return (
-                <tr key={spec.kind}>
-                  <td><strong>{spec.label}</strong></td>
-                  <td className="da-scope__codes">{spec.requirements}</td>
-                  <td>
-                    <select className="posfield__select" aria-label={`${spec.label} inclusion`} value={state} disabled={!editable} onChange={(event) => onInclusion(spec.kind, event.target.value)}>
-                      <option value="">Not set</option>
-                      <option value="included">Included</option>
-                      <option value="excluded">Excluded</option>
-                    </select>
-                  </td>
-                  <td>
-                    {decision !== undefined && !decision.included ? (
-                      <>
-                        <WorkbookInput
-                          className="posfield__input"
-                          aria-label={`${spec.label} exclusion reason`}
-                          aria-invalid={reasonMissing}
-                          value={reason}
-                          disabled={!editable}
-                          onChange={(event) => onReason(spec.kind, event.target.value)}
-                        />
-                        {reasonMissing && <span className="da-scope__error" role="alert">Reason required</span>}
-                      </>
-                    ) : "—"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Parameters in scope" level={3} /></div>
+      <table className="postable da-scope__table" aria-label="Parameters in scope">
+        <thead><tr><th>Parameters</th><th>Included?</th><th>Reason for exclusion</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>{DA_REQUIRED_SCOPE.label}</strong></td>
+            <td>Required</td>
+            <td>—</td>
+          </tr>
+          {DA_SCOPE_KINDS.map((spec) => {
+            const decision = scopeDecisionOf(da, spec.kind);
+            const state = decision === undefined ? "" : decision.included ? "included" : "excluded";
+            const reason = decision?.exclusionReason ?? "";
+            const reasonMissing = decision !== undefined && !decision.included && reason.trim().length === 0;
+            return (
+              <tr key={spec.kind}>
+                <td><strong>{spec.label}</strong></td>
+                <td>
+                  <select className="posfield__select" aria-label={`${spec.label} inclusion`} value={state} disabled={!editable} onChange={(event) => onInclusion(spec.kind, event.target.value)}>
+                    <option value="">Not set</option>
+                    <option value="included">Included</option>
+                    <option value="excluded">Excluded</option>
+                  </select>
+                </td>
+                <td>
+                  {decision !== undefined && !decision.included ? (
+                    <>
+                      <WorkbookInput
+                        className="posfield__input"
+                        aria-label={`${spec.label} exclusion reason`}
+                        aria-invalid={reasonMissing}
+                        value={reason}
+                        disabled={!editable}
+                        onChange={(event) => onReason(spec.kind, event.target.value)}
+                      />
+                      {reasonMissing && <span className="da-scope__error" role="alert">Reason required</span>}
+                    </>
+                  ) : "—"}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -277,13 +275,11 @@ function DaDataPlanCard(): JSX.Element {
   const { da, editable, mutateDa, upstream } = useDaWorkbook();
   const plan: DaDataPlan = da.dataPlan ?? {};
   const fieldId = useId();
-  const operational = da.plantStage === "OPERATIONAL";
   const ieId = da.linkedWorkbooks?.IE;
-  const ieModules = upstream.ie?.metadata.plantIdentity?.numberOfModules;
+  const ieModules = daIeModules(upstream.ie);
   const modules = plan.modulesPerPlant;
-  const link = modules?.link;
-  const linkedToCurrent = link !== undefined && link.workbookId === ieId;
-  const ieName = ieId === undefined ? undefined : linkedWorkbookLabel(ieId, upstream.options.IE);
+  const modulesLinked = modules?.link !== undefined;
+  const ieName = ieId === undefined ? "" : linkedWorkbookLabel(ieId, upstream.options.IE);
   const windowStart = plan.dataWindowStart ?? "";
   const windowEnd = plan.dataWindowEnd ?? "";
   const windowBackwards = windowStart.length > 0 && windowEnd.length > 0 && windowStart >= windowEnd;
@@ -294,11 +290,11 @@ function DaDataPlanCard(): JSX.Element {
   }
 
   function onModulesSource(value: string): void {
-    if (value === "linked" && ieId !== undefined && ieModules !== undefined) {
-      patchPlan({ modulesPerPlant: { value: ieModules, link: { element: "IE", workbookId: ieId, field: "numberOfModules" } } });
+    if (value === "linked") {
+      patchPlan({ modulesPerPlant: undefined });
       return;
     }
-    if (value === "typed") patchPlan({ modulesPerPlant: modules === undefined ? undefined : { value: modules.value } });
+    if (modules !== undefined) patchPlan({ modulesPerPlant: { value: modules.value } });
   }
 
   function onModulesTyped(text: string): void {
@@ -312,154 +308,43 @@ function DaDataPlanCard(): JSX.Element {
 
   return (
     <div className="poscard">
-      <div className="poscard__head">
-        <WorkbookSectionHeading title="Data plan" level={3} />
-        <DaProvenanceChip>DA-C3 · DA-E1 · IE-C</DaProvenanceChip>
-      </div>
+      <div className="poscard__head"><WorkbookSectionHeading title="Data plan" level={3} /></div>
       <div className="da-form da-form--card">
-        <FormRow label="Data freeze date" htmlFor={`${fieldId}-freeze`}>
-          <WorkbookInput id={`${fieldId}-freeze`} className="posfield__input da-form__date" type="date" value={plan.freezeDate ?? ""} disabled={!editable}
-            onChange={(event) => patchPlan({ freezeDate: event.target.value.length === 0 ? undefined : event.target.value })} />
+        <FormRow label="Data window" htmlFor={`${fieldId}-start`}>
+          <WorkbookInput id={`${fieldId}-start`} className="posfield__input da-form__date" type="date" aria-label="Data window start" value={windowStart} disabled={!editable}
+            onChange={(event) => patchPlan({ dataWindowStart: event.target.value.length === 0 ? undefined : event.target.value })} />
+          <span className="da-form__unit">to</span>
+          <WorkbookInput className="posfield__input da-form__date" type="date" aria-label="Data window end" value={windowEnd} disabled={!editable}
+            onChange={(event) => patchPlan({ dataWindowEnd: event.target.value.length === 0 ? undefined : event.target.value })} />
+          {windowBackwards && <span className="da-form__error" role="alert">End after the start</span>}
         </FormRow>
-        {operational && (
-          <FormRow label="Data window" htmlFor={`${fieldId}-start`}>
-            <WorkbookInput id={`${fieldId}-start`} className="posfield__input da-form__date" type="date" aria-label="Data window start" value={windowStart} disabled={!editable}
-              onChange={(event) => patchPlan({ dataWindowStart: event.target.value.length === 0 ? undefined : event.target.value })} />
-            <span className="da-form__unit">to</span>
-            <WorkbookInput className="posfield__input da-form__date" type="date" aria-label="Data window end" value={windowEnd} disabled={!editable}
-              onChange={(event) => patchPlan({ dataWindowEnd: event.target.value.length === 0 ? undefined : event.target.value })} />
-            {windowBackwards && <span className="da-form__error" role="alert">End after the start</span>}
-          </FormRow>
-        )}
         <FormRow label="Modules per plant" htmlFor={`${fieldId}-modules`}>
-          {link === undefined ? (
+          {modulesLinked ? (
+            <span id={`${fieldId}-modules`} className="posmono da-form__value">{modules?.value}</span>
+          ) : (
             <WorkbookInput id={`${fieldId}-modules`} className="posfield__input posmono da-form__number" type="number" min="1" step="1" value={modules?.value ?? ""} disabled={!editable}
               onChange={(event) => onModulesTyped(event.target.value)} />
-          ) : (
-            <span id={`${fieldId}-modules`} className="posmono da-form__value">{modules?.value}</span>
           )}
-          {ieId === undefined && link === undefined ? (
-            <span className="da-form__unit">Typed</span>
-          ) : (
-            <select className="posfield__select" aria-label="Modules per plant source" value={link === undefined ? "typed" : "linked"} disabled={!editable} onChange={(event) => onModulesSource(event.target.value)}>
-              <option value="typed">Typed</option>
-              {(link !== undefined || (ieId !== undefined && ieModules !== undefined)) && <option value="linked">Linked to IE · {link !== undefined && !linkedToCurrent ? linkedWorkbookLabel(link.workbookId, upstream.options.IE) : ieName}</option>}
+          {ieId !== undefined && (modulesLinked || ieModules !== undefined) ? (
+            <select className="posfield__select" aria-label="Modules per plant from" value={modulesLinked ? "linked" : "typed"} disabled={!editable} onChange={(event) => onModulesSource(event.target.value)}>
+              <option value="linked">{`IE · ${ieName}`}</option>
+              <option value="typed">Typed in DA</option>
             </select>
+          ) : (
+            <span className="da-form__unit">Typed</span>
           )}
         </FormRow>
-        {link !== undefined && !linkedToCurrent && (
-          <p className="da-form__warn" role="status">
-            This value is linked to an IE workbook that DA no longer links.
-            {editable && ieId !== undefined && ieModules !== undefined && <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => onModulesSource("linked")}>Link to {ieName} ({ieModules})</button>}
-          </p>
-        )}
-        {linkedToCurrent && ieModules !== undefined && modules !== undefined && ieModules !== modules.value && (
-          <p className="da-form__warn" role="status">
-            The IE workbook now gives {ieModules} modules.
-            {editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => onModulesSource("linked")}>Use {ieModules}</button>}
-          </p>
-        )}
       </div>
     </div>
   );
 }
 
-function ScopeScreen({ ccId, setCcId, stage, setStage, documents }: {
-  ccId: string;
-  setCcId: (id: string) => void;
-  stage: Stage;
-  setStage: (s: Stage) => void;
-  documents: JSX.Element | null;
-}): JSX.Element {
-  const { da, editable, mutateDa } = useDaWorkbook();
-  const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-  const todo = scopeItemsToComplete(da);
-
-  function onScopeChange(value: string): void {
-    if (!editable) return;
-    mutateDa((draft) => ({ ...draft, praScope: value }));
-  }
-  function onCcChange(newCcId: string): void {
-    if (!editable) return;
-    setCcId(newCcId);
-    mutateDa((draft) => ({ ...draft, capabilityCategory: newCcId === "cc-i" ? "CC-I" : "CC-II" }));
-  }
-  function onStageChange(newStage: Stage): void {
-    if (!editable) return;
-    setStage(newStage);
-    mutateDa((draft) => ({ ...draft, plantStage: newStage === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
-  }
-
+function ScopeScreen(): JSX.Element {
   return (
     <div className="da-step">
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Interfaces" level={3} /></div>
-        <DaInterfaces />
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="PRA scope" level={3} />
-          <DaProvenanceChip>DA-A1</DaProvenanceChip>
-        </div>
-        <WorkbookTextarea
-          className="posfield__textarea da-scope__text"
-          aria-label="PRA scope"
-          rows={3}
-          fitContent
-          value={da.praScope}
-          disabled={!editable}
-          onChange={(event) => onScopeChange(event.target.value)}
-        />
-        <DaScopeTable />
-      </div>
-
+      <DaSourcesCard />
+      <DaScopeCard />
       <DaDataPlanCard />
-
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Capability category" level={3} />
-          <Badge kind="progress">{cc.tag}</Badge>
-        </div>
-        <div className="da-scope-choices">
-          {CAPABILITY_CATEGORIES.map((c) => {
-            const active = c.id === ccId;
-            return (
-              <button key={c.id} type="button" className={`da-scope-choice${active ? " da-scope-choice--active" : ""}`} aria-pressed={active} disabled={!editable} onClick={() => onCcChange(c.id)}>
-                <span className="da-scope-choice__head">
-                  <span className="da-scope-choice__name">{c.name}</span>
-                  <Badge kind={active ? "progress" : undefined}>{c.tag}</Badge>
-                </span>
-                <span className="da-scope-choice__desc">{c.description}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="poscard">
-        <div className="poscard__head"><WorkbookSectionHeading title="Plant stage" level={3} /></div>
-        <div className="da-scope-choices">
-          {PLANT_STAGES.map((option) => (
-            <label key={option.id} className={`da-scope-choice${stage === option.id ? " da-scope-choice--active" : ""}`}>
-              <span className="da-scope-choice__head">
-                <WorkbookInput type="radio" name="da-stage" value={option.id} checked={stage === option.id} disabled={!editable} onChange={() => onStageChange(option.id)} />
-                <span className="da-scope-choice__name">{option.title}</span>
-              </span>
-              <span className="da-scope-choice__desc">{option.body}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-
-      {documents}
-
-      {todo.length > 0 && (
-        <details className="da-todo">
-          <summary>{todo.length} {todo.length === 1 ? "item" : "items"} to complete</summary>
-          <ul>{todo.map((item) => <li key={item}>{item}</li>)}</ul>
-        </details>
-      )}
     </div>
   );
 }

@@ -39,7 +39,7 @@ interface StepHeader {
 
 function headersFor(stepId: string): StepHeader {
   switch (stepId) {
-    case "scope": return { area: "HLR-DA-A", title: "Scope" };
+    case "scope": return { area: "", title: "Scope" };
     case "needs": return { area: "HLR-DA-A", title: "Data needs" };
     case "define": return { area: "HLR-DA-A · B", title: "Parameters" };
     case "generic": return { area: "HLR-DA-C · D", title: "Sources" };
@@ -176,10 +176,7 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
               <button type="button" className={`posrail__step${active ? " posrail__step--active" : ""}${complete ? " posrail__step--complete" : ""}${idle && s.terminal === true ? " posrail__step--idle" : ""}`} onClick={() => setStepId(s.id)}>
                 <span className="posrail__step-num">{complete ? <DAIcon.Check /> : s.num}</span>
                 <span>
-                  <span className="posrail__step-label">
-                    {s.label}
-                    {s.hlr !== undefined && <span className="dahlr">{s.hlr}</span>}
-                  </span>
+                  <span className="posrail__step-label">{s.label}</span>
                 </span>
                 <span className="posrail__step-warn" style={{ background: "transparent" }} />
               </button>
@@ -191,10 +188,10 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
   );
 }
 
-function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, stage, onChangeCategory, onClose, mobileOpen }: {
   ccId: string;
   stage: Stage;
-  onGoToScope: () => void;
+  onChangeCategory: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
@@ -216,7 +213,7 @@ function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onGoToScope}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -469,7 +466,7 @@ function DaWorkbench({
 
   function renderScreen(): JSX.Element {
     switch (stepId) {
-      case "scope": return <ScopeScreen ccId={ccId} setCcId={setCcId} stage={stage} setStage={setStage} documents={renderDocuments?.() ?? null} />;
+      case "scope": return <ScopeScreen />;
       case "needs": return <DataNeedsScreen openDrawer={setDrawer} />;
       case "define": return <ParametersScreen openDrawer={setDrawer} />;
       case "generic": return <SourcesScreen openDrawer={setDrawer} />;
@@ -479,7 +476,7 @@ function DaWorkbench({
       case "ie": return <FrequencyScreen openDrawer={setDrawer} />;
       case "uncert": return <UncertaintyScreen openDrawer={setDrawer} />;
       case "handoff": return <HandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} />;
+      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} setCcId={setCcId} setStage={setStage} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
       case "review":
       case "approval": return (
         <InternalReviewScreen
@@ -525,7 +522,7 @@ function DaWorkbench({
         <main className="posmain" aria-label="Step content">
           <div className="posmain__head">
             <div className="posmain__title-block">
-              <div className="posmain__eyebrow">{h.area.length > 0 ? `Step ${step.num} · ${h.area}` : ""}</div>
+              <div className="posmain__eyebrow">{h.area.length > 0 ? `Step ${step.num} · ${h.area}` : `Step ${step.num}`}</div>
               <WorkbookSectionHeading title={h.title} level={1} className="posmain__title" />
             </div>
             <div className="posmain__actions">
@@ -551,7 +548,7 @@ function DaWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} stage={stage} onGoToScope={() => setStepId("scope")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} stage={stage} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

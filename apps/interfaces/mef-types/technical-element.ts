@@ -66,7 +66,7 @@ export interface PlantIdentity {
   name: string;
   vendor: string;
   reactorType: string;
-  thermalPower: string;
+  thermalPower?: number;
   primaryCoolant: string;
   intermediateCoolant?: string;
   powerConversionFluid?: string;

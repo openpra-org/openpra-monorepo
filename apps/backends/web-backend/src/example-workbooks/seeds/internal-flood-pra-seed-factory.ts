@@ -16,7 +16,7 @@ interface PlantContext {
   workbookName: string;
   plantName: string;
   reactorType: string;
-  thermalPower: string;
+  thermalPower: number;
   primaryCoolant: string;
   modules: number;
   principalMetric: string;
@@ -32,7 +32,7 @@ const CONTEXT: Record<InternalFloodPraVariant, PlantContext> = {
     workbookName: "FL Workbook 1",
     plantName: "Generic Prismatic HTGR Unit 1",
     reactorType: "Four-module prismatic high-temperature gas-cooled reactor",
-    thermalPower: "600 MWt per module",
+    thermalPower: 600,
     primaryCoolant: "Helium",
     modules: 4,
     principalMetric: "Aggregate release-category frequency per plant-year",
@@ -46,7 +46,7 @@ const CONTEXT: Record<InternalFloodPraVariant, PlantContext> = {
     workbookName: "FL Workbook 2",
     plantName: "Generic Pool-Type SFR Unit 1",
     reactorType: "Two-unit pool-type sodium-cooled fast reactor",
-    thermalPower: "840 MWt per unit",
+    thermalPower: 840,
     primaryCoolant: "Liquid sodium",
     modules: 2,
     principalMetric: "Aggregate release-category frequency per plant-year",

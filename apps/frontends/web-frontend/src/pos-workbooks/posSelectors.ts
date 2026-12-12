@@ -443,7 +443,7 @@ function stepsFromMef(pos: PlantOperatingStatesAnalysis, persona: PosPersona): P
   const base = stepsForPersona(persona);
   const pi = pos.metadata.plantIdentity;
   const reactorTypeSet = (pi?.reactorType ?? "").trim().length > 0;
-  const thermalPowerSet = (pi?.thermalPower ?? "").trim().length > 0;
+  const thermalPowerSet = (pi?.thermalPower ?? 0) > 0;
   const setupComplete = reactorTypeSet && thermalPowerSet;
   const setupInProgress = !setupComplete && (reactorTypeSet || thermalPowerSet || pos.linkedWorkbooks?.DA !== undefined);
 

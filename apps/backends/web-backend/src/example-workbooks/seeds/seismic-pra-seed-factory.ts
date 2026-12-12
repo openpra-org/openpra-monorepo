@@ -39,7 +39,7 @@ export function createSeismicPraExample(kind: ReactorKind): SeismicPRA {
     name: reactor,
     vendor: "OpenPRA reference design",
     reactorType: isSfr ? "Pool-type sodium-cooled fast reactor" : "Modular high-temperature gas-cooled reactor",
-    thermalPower: isSfr ? "840 MWth" : "250 MWth per module",
+    thermalPower: isSfr ? 840 : 250,
     primaryCoolant: isSfr ? "Sodium" : "Helium",
     siteName: site,
     numberOfModules: isSfr ? 1 : 4,

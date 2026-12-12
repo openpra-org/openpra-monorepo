@@ -1095,7 +1095,7 @@ const POS_ANALYSIS: PlantOperatingStatesAnalysis = {
       name: "Generic HTGR",
       vendor: "Generic Nuclear LLC",
       reactorType: "High-temperature gas-cooled reactor (prismatic)",
-      thermalPower: "350 MWth",
+      thermalPower: 350,
       primaryCoolant: "Helium",
       siteName: "Generic site",
     },

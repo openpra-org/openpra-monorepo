@@ -155,7 +155,7 @@ type AnalysisScopeDraft = {
   siteName: string;
   vendor: string;
   reactorType: string;
-  thermalPower: string;
+  thermalPower: number;
   numberOfModules: number;
   praScope: string;
   plantStage: InternalFloodPRA["plantStage"];
@@ -176,11 +176,11 @@ function defaultApplication(): InternalFloodPraApplication {
 function AnalysisScopeEditor({ onClose, operatingStates, materialSources }: { onClose: () => void; operatingStates: string; materialSources: string }): JSX.Element {
   const { mef, editable, mutate } = useInternalFloodPraWorkbook();
   const application = mef.applications[0];
-  const identity = mef.metadata.plantIdentity ?? { name: mef.name, vendor: "", reactorType: "", thermalPower: "", primaryCoolant: "", numberOfModules: 1 };
+  const identity = mef.metadata.plantIdentity ?? { name: mef.name, vendor: "", reactorType: "", primaryCoolant: "", numberOfModules: 1 };
   const [draft, setDraft] = useState<AnalysisScopeDraft>(() => ({
     applicationName: application?.name ?? "", purpose: application?.purpose ?? "", decisionContext: application?.decisionContext ?? "",
     supportedRiskMetrics: application?.supportedRiskMetrics.join("\n") ?? "", plantName: identity.name, siteName: identity.siteName ?? "",
-    vendor: identity.vendor, reactorType: identity.reactorType, thermalPower: identity.thermalPower, numberOfModules: identity.numberOfModules ?? 1,
+    vendor: identity.vendor, reactorType: identity.reactorType, thermalPower: mef.metadata.plantIdentity?.thermalPower ?? 0, numberOfModules: identity.numberOfModules ?? 1,
     praScope: mef.praScope, plantStage: mef.plantStage,
   }));
 
@@ -194,7 +194,7 @@ function AnalysisScopeEditor({ onClose, operatingStates, materialSources }: { on
       next.applications = [savedApplication, ...next.applications.slice(1)];
       next.metadata.plantIdentity = {
         ...(next.metadata.plantIdentity ?? identity), name: draft.plantName, siteName: draft.siteName, vendor: draft.vendor,
-        reactorType: draft.reactorType, thermalPower: draft.thermalPower, numberOfModules: Math.max(1, Math.round(draft.numberOfModules)),
+        reactorType: draft.reactorType, thermalPower: draft.thermalPower > 0 ? draft.thermalPower : undefined, numberOfModules: Math.max(1, Math.round(draft.numberOfModules)),
       };
       next.praScope = draft.praScope;
       next.metadata.scope = draft.praScope;
@@ -217,7 +217,7 @@ function AnalysisScopeEditor({ onClose, operatingStates, materialSources }: { on
         <Field label="Site"><TextInput value={draft.siteName} onChange={(value) => setDraft((current) => ({ ...current, siteName: value }))} /></Field>
         <Field label="Vendor or designer"><TextInput value={draft.vendor} onChange={(value) => setDraft((current) => ({ ...current, vendor: value }))} /></Field>
         <Field label="Reactor type"><TextInput value={draft.reactorType} onChange={(value) => setDraft((current) => ({ ...current, reactorType: value }))} /></Field>
-        <Field label="Thermal power"><TextInput value={draft.thermalPower} onChange={(value) => setDraft((current) => ({ ...current, thermalPower: value }))} /></Field>
+        <Field label="Thermal power (MWth)"><NumberInput value={draft.thermalPower} onChange={(value) => setDraft((current) => ({ ...current, thermalPower: value }))} /></Field>
         <Field label="Modules or units"><NumberInput value={draft.numberOfModules} onChange={(value) => setDraft((current) => ({ ...current, numberOfModules: value }))} /></Field>
       </div></div>
       <div className="sinlineeditor__group"><WorkbookSectionHeading title="PRA boundary" className="sinlineeditor__title" />

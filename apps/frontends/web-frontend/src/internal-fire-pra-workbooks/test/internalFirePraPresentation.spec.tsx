@@ -30,7 +30,7 @@ describe("Internal Fire PRA presentation", () => {
     expect(container.querySelector(".flreadout, .flquality, .flcheck, .flworkflow-card__metrics")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Edit PRA analysis and scope" }));
     const dialog = screen.getByRole("dialog", { name: "PRA analysis and scope" });
-    for (const label of ["Intended application", "Purpose", "Decision supported", "Risk measures and endpoints", "Plant name", "Site", "Vendor or designer", "Reactor type", "Thermal power", "Modules or units", "PRA scope"]) expect(within(dialog).getByText(label)).toBeInTheDocument();
+    for (const label of ["Intended application", "Purpose", "Decision supported", "Risk measures and endpoints", "Plant name", "Site", "Vendor or designer", "Reactor type", "Thermal power (MWth)", "Modules or units", "PRA scope"]) expect(within(dialog).getByText(label)).toBeInTheDocument();
     expect(dialog.querySelector("aside")).toBeNull();
     expect(dialog.querySelector(".sstructured__navlist")).toBeNull();
   });

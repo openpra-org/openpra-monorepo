@@ -63,7 +63,7 @@ describe("Seismic PRA Step 01 analysis basis", () => {
       "Site",
       "Vendor or designer",
       "Reactor type",
-      "Thermal power",
+      "Thermal power (MWth)",
       "Modules or units",
       "Integrated PRA scope",
       "Plant stage",

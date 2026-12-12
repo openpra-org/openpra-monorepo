@@ -47,7 +47,7 @@ describe("Internal Flood PRA presentation", () => {
       "Site",
       "Vendor or designer",
       "Reactor type",
-      "Thermal power",
+      "Thermal power (MWth)",
       "Modules or units",
       "Integrated PRA scope",
       "Plant stage",

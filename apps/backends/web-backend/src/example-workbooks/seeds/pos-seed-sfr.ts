@@ -965,7 +965,7 @@ const POS_ANALYSIS_SFR: PlantOperatingStatesAnalysis = {
       name: "Generic SFR",
       vendor: "Generic Fast Reactor Co.",
       reactorType: "Sodium-cooled fast reactor (pool type)",
-      thermalPower: "62.5 MWth",
+      thermalPower: 62.5,
       primaryCoolant: "Sodium",
       siteName: "Generic site",
     },

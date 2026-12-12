@@ -14,19 +14,19 @@ import { createHazardConditionedMethodModels } from "./hazard-conditioned-method
 
 export type HighWindsPraVariant = "htgr" | "sfr";
 interface PlantContext {
-  workbookName: string; plantName: string; reactorType: string; thermalPower: string; coolant: string; units: number; site: string;
+  workbookName: string; plantName: string; reactorType: string; thermalPower: number; coolant: string; units: number; site: string;
   latitude: number; longitude: number; elevation: number; terrain: string; climate: string; baseline: string;
   structures: string[]; equipment: string[]; systems: string[];
 }
 
 const CONTEXT: Record<HighWindsPraVariant, PlantContext> = {
   htgr: {
-    workbookName: "W Workbook 1", plantName: "Generic Prismatic HTGR Unit 1", reactorType: "Four-module prismatic high-temperature gas-cooled reactor", thermalPower: "600 MWt per module", coolant: "Helium", units: 4,
+    workbookName: "W Workbook 1", plantName: "Generic Prismatic HTGR Unit 1", reactorType: "Four-module prismatic high-temperature gas-cooled reactor", thermalPower: 600, coolant: "Helium", units: 4,
     site: "Cedar Basin Site", latitude: 32.84, longitude: -81.63, elevation: 61, terrain: "Low rolling coastal-plain terrain with mixed pine forest, open industrial clearings, and Exposure C at safety-related structures.", climate: "Humid subtropical climate exposed to severe thunderstorms, Atlantic tropical cyclones, and regional tornadoes.", baseline: "HTGR Full-Scope PRA Model R6.2",
     structures: ["Reactor Building 1", "Essential Services Building", "Control Building", "Diesel Generator Building"], equipment: ["RB1-RCCS-LOUVER-A", "ESB-4KV-SWGR-A", "CB-125VDC-PNL-A", "DGB-DG-1A"], systems: ["Reactor cavity cooling", "Essential AC power", "125 VDC control power", "Emergency diesel generation"],
   },
   sfr: {
-    workbookName: "W Workbook 2", plantName: "Generic Pool-Type SFR Unit 1", reactorType: "Two-unit pool-type sodium-cooled fast reactor", thermalPower: "840 MWt per unit", coolant: "Liquid sodium", units: 2,
+    workbookName: "W Workbook 2", plantName: "Generic Pool-Type SFR Unit 1", reactorType: "Two-unit pool-type sodium-cooled fast reactor", thermalPower: 840, coolant: "Liquid sodium", units: 2,
     site: "Pioneer Mesa Site", latitude: 35.21, longitude: -97.47, elevation: 354, terrain: "Open gently rolling prairie with sparse wind breaks, Exposure C/D transition, and a 14 m escarpment west of the power block.", climate: "Continental severe-convective climate with frequent thunderstorms, straight winds, and significant regional tornado exposure; tropical cyclone winds are residual inland events.", baseline: "SFR Full-Scope PRA Model R5.4",
     structures: ["Reactor Building 1", "Electrical Building", "Control Building", "Decay Heat Removal Building"], equipment: ["RB1-DRACS-LOUVER-A", "EB-4KV-SWGR-A", "CB-125VDC-PNL-A", "DHRB-DHX-A"], systems: ["Direct reactor auxiliary cooling", "Essential AC power", "125 VDC control power", "Decay heat rejection"],
   },

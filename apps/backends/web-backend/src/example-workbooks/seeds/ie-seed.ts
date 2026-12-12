@@ -3838,7 +3838,7 @@ export const IE_ANALYSIS: InitiatingEventsAnalysis = {
       name: "Generic HTGR",
       vendor: "Generic Nuclear LLC",
       reactorType: "High-temperature gas-cooled reactor (prismatic)",
-      thermalPower: "350 MWth",
+      thermalPower: 350,
       primaryCoolant: "Helium",
       intermediateCoolant: "None (direct steam cycle)",
       powerConversionFluid: "Steam (Rankine cycle)",

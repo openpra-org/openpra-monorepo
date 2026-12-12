@@ -1540,7 +1540,7 @@ export const IE_ANALYSIS_SFR: InitiatingEventsAnalysis = {
       name: "Generic SFR",
       vendor: "Generic Fast Reactor Co.",
       reactorType: "Sodium-cooled fast reactor (pool type)",
-      thermalPower: "62.5 MWth",
+      thermalPower: 62.5,
       primaryCoolant: "Sodium",
       intermediateCoolant: "Sodium (intermediate loop)",
       powerConversionFluid: "Steam (Rankine cycle)",

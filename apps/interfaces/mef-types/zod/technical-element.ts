@@ -16,12 +16,28 @@ import {
 
 export const TechnicalElementTypesSchema = z.enum(TechnicalElementTypes);
 
+function textAfter(text: string, mark: string): string {
+  const at = text.lastIndexOf(mark);
+  return at < 0 ? text : text.slice(at + mark.length);
+}
+
+function megawattsInText(text: string): number {
+  const amount = textAfter(textAfter(text.toLowerCase().split(",").join(""), "×"), " x ").trim();
+  const scale = amount.includes("gw") ? 1000 : amount.includes("kw") ? 0.001 : 1;
+  return Number.parseFloat(amount) * scale;
+}
+
+export function thermalPowerMegawatts(value: number | string): number | undefined {
+  const megawatts = typeof value === "number" ? value : megawattsInText(value);
+  return Number.isFinite(megawatts) && megawatts > 0 ? megawatts : undefined;
+}
+
 // Additional
 export const PlantIdentitySchema = z.object({
   name: z.string(),
   vendor: z.string(),
   reactorType: z.string(),
-  thermalPower: z.string(),
+  thermalPower: z.union([z.number(), z.string()]).transform(thermalPowerMegawatts).optional(),
   primaryCoolant: z.string(),
   intermediateCoolant: z.string().optional(),
   powerConversionFluid: z.string().optional(),

@@ -72,7 +72,7 @@ interface ScreenProps {
 }
 
 function blankPlantIdentity(): PlantIdentity {
-  return { name: "", vendor: "", reactorType: "", thermalPower: "", primaryCoolant: "" };
+  return { name: "", vendor: "", reactorType: "", primaryCoolant: "" };
 }
 
 function blankPlantEvolution(): PlantEvolution {
@@ -157,6 +157,11 @@ function blankPlantOperatingState(evolutionId: string): PlantOperatingState {
   };
 }
 
+function typedMegawatts(text: string): number | undefined {
+  const megawatts = Number(text);
+  return text.trim().length === 0 || !Number.isFinite(megawatts) || megawatts <= 0 ? undefined : megawatts;
+}
+
 function setPlantIdentityField<K extends keyof PlantIdentity>(
   pos: PlantOperatingStatesAnalysis,
   key: K,
@@ -212,13 +217,19 @@ function SetupScreen({ mefPatch, mefPatchDebounced, canEdit }: ScreenProps): JSX
           </div>
           <div className="posfield">
             <label className="posfield__label" htmlFor={thermalPowerId}>Thermal power</label>
-            <WorkbookInput
-              id={thermalPowerId}
-              className="posfield__input"
-              value={isReal ? pi.thermalPower : undefined}
-              defaultValue={!isReal ? pi.thermalPower : undefined}
-              onChange={(e) => onPiChange("thermalPower", e.target.value)}
-            />
+            <div className="pos-plant__power">
+              <WorkbookInput
+                id={thermalPowerId}
+                className="posfield__input"
+                type="number"
+                min={0}
+                step="any"
+                value={isReal ? (pi.thermalPower ?? "") : undefined}
+                defaultValue={!isReal ? pi.thermalPower : undefined}
+                onChange={(e) => onPiChange("thermalPower", typedMegawatts(e.target.value))}
+              />
+              <span className="pos-plant__unit">MWth</span>
+            </div>
           </div>
         </div>
       </div>
@@ -1783,8 +1794,8 @@ function OperatingDaysField({ days, canEdit, mefPatchDebounced }: {
 
 function DecayHeatScreen({ canEdit, mefPatch, mefPatchDebounced }: ScreenProps): JSX.Element {
   const { pos } = usePosWorkbook();
-  const parsedPower = parseFloat(pos.metadata.plantIdentity?.thermalPower ?? "");
-  const operatingPowerMw = Number.isFinite(parsedPower) && parsedPower > 0 ? parsedPower : undefined;
+  const thermalPower = pos.metadata.plantIdentity?.thermalPower;
+  const operatingPowerMw = thermalPower !== undefined && thermalPower > 0 ? thermalPower : undefined;
   const operatingDays = pos.decayHeatOperatingDays;
   const lpsd = pos.plantOperatingStates.filter((s) => s.operatingMode !== "POWER");
   const characterized = new Set(pos.decayHeatCharacterizations.map((d) => d.posId));

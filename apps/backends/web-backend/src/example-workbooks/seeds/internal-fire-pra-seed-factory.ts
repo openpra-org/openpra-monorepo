@@ -14,20 +14,20 @@ import { createHazardConditionedMethodModels } from "./hazard-conditioned-method
 
 export type InternalFirePraVariant = "htgr" | "sfr";
 interface PlantContext {
-  workbookName: string; plantName: string; reactorType: string; thermalPower: string; primaryCoolant: string; modules: number;
+  workbookName: string; plantName: string; reactorType: string; thermalPower: number; primaryCoolant: string; modules: number;
   site: string; baselineModel: string; buildings: string[]; systems: string[]; equipment: string[]; principalMetric: string;
 }
 const CONTEXT: Record<InternalFirePraVariant, PlantContext> = {
   htgr: {
     workbookName: "F Workbook 1", plantName: "Generic Prismatic HTGR Unit 1", reactorType: "Four-module prismatic high-temperature gas-cooled reactor",
-    thermalPower: "600 MWt per module", primaryCoolant: "Helium", modules: 4, site: "Cedar Basin Site", baselineModel: "HTGR Full-Scope PRA Model R6.2",
+    thermalPower: 600, primaryCoolant: "Helium", modules: 4, site: "Cedar Basin Site", baselineModel: "HTGR Full-Scope PRA Model R6.2",
     buildings: ["Reactor Building", "Reactor Service Building", "Essential Services Building", "Control Building", "Turbine Building", "Radwaste Building", "Fuel Handling Building", "Diesel Generator Building"],
     systems: ["Reactor trip", "Shutdown cooling", "Core heat removal", "Essential AC", "125 VDC", "Reactor building HVAC", "Cavity cooling", "Spent-fuel cooling"],
     equipment: ["RPS-DIV-A", "SCS-P-1A", "CHR-BLW-A", "4.16KV-SWG-A", "DC-PNL-A", "RB-HVAC-FAN-A", "RCCS-DMP-A", "SFP-P-A"], principalMetric: "Aggregate release-category frequency per plant-year",
   },
   sfr: {
     workbookName: "F Workbook 2", plantName: "Generic Pool-Type SFR Unit 1", reactorType: "Two-unit pool-type sodium-cooled fast reactor",
-    thermalPower: "840 MWt per unit", primaryCoolant: "Liquid sodium", modules: 2, site: "Pioneer Mesa Site", baselineModel: "SFR Full-Scope PRA Model R5.4",
+    thermalPower: 840, primaryCoolant: "Liquid sodium", modules: 2, site: "Pioneer Mesa Site", baselineModel: "SFR Full-Scope PRA Model R5.4",
     buildings: ["Reactor Building", "Steam Generator Building", "Decay Heat Removal Building", "Control Building", "Fuel Handling Building", "Balance-of-Plant Building", "Electrical Building", "Sodium Service Building"],
     systems: ["Reactor protection", "Direct reactor auxiliary cooling", "Intermediate heat transport", "Essential AC", "125 VDC", "Containment HVAC", "Sodium leak detection", "Spent-fuel cooling"],
     equipment: ["RPS-DIV-A", "DRACS-DHX-A", "IHTS-P-A", "4.16KV-SWG-A", "DC-PNL-A", "CONT-HVAC-FAN-A", "SOD-LEAK-PNL-A", "SFP-P-A"], principalMetric: "Aggregate release-category frequency per plant-year",

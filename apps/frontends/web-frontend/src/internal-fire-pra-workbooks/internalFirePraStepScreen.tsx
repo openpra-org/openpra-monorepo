@@ -117,7 +117,7 @@ function RecordSectionView({ config, editor }: { config: RecordSection; editor: 
 
 type ScopeDraft = {
   applicationName: string; purpose: string; decisionContext: string; supportedRiskMetrics: string; plantName: string;
-  siteName: string; vendor: string; reactorType: string; thermalPower: string; numberOfModules: number; praScope: string;
+  siteName: string; vendor: string; reactorType: string; thermalPower: number; numberOfModules: number; praScope: string;
 };
 function technicalList(value: string): string[] { return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean); }
 function defaultApplication(owner: string): InternalFirePraApplication {
@@ -127,18 +127,18 @@ function defaultApplication(owner: string): InternalFirePraApplication {
 function AnalysisScopeEditor({ onClose }: { onClose: () => void }): JSX.Element {
   const { mef, editable, mutate } = useInternalFirePraWorkbook();
   const application = mef.applications[0];
-  const identity = mef.metadata.plantIdentity ?? { name: mef.name, vendor: "", reactorType: "", thermalPower: "", primaryCoolant: "", numberOfModules: 1 };
+  const identity = mef.metadata.plantIdentity ?? { name: mef.name, vendor: "", reactorType: "", primaryCoolant: "", numberOfModules: 1 };
   const [draft, setDraft] = useState<ScopeDraft>(() => ({
     applicationName: application?.name ?? "", purpose: application?.purpose ?? "", decisionContext: application?.decisionContext ?? "",
     supportedRiskMetrics: application?.supportedRiskMetrics.join("\n") ?? "", plantName: identity.name, siteName: identity.siteName ?? "",
-    vendor: identity.vendor, reactorType: identity.reactorType, thermalPower: identity.thermalPower, numberOfModules: identity.numberOfModules ?? 1, praScope: mef.praScope,
+    vendor: identity.vendor, reactorType: identity.reactorType, thermalPower: mef.metadata.plantIdentity?.thermalPower ?? 0, numberOfModules: identity.numberOfModules ?? 1, praScope: mef.praScope,
   }));
   function save(): void {
     mutate((current) => {
       const next = structuredClone(current);
       const saved = { ...(next.applications[0] ?? defaultApplication(next.owner ?? "Internal Fire PRA Team")), name: draft.applicationName, purpose: draft.purpose, description: draft.purpose, decisionContext: draft.decisionContext, basis: draft.decisionContext, supportedRiskMetrics: technicalList(draft.supportedRiskMetrics) };
       next.applications = [saved, ...next.applications.slice(1)];
-      next.metadata.plantIdentity = { ...(next.metadata.plantIdentity ?? identity), name: draft.plantName, siteName: draft.siteName, vendor: draft.vendor, reactorType: draft.reactorType, thermalPower: draft.thermalPower, numberOfModules: Math.max(1, Math.round(draft.numberOfModules)) };
+      next.metadata.plantIdentity = { ...(next.metadata.plantIdentity ?? identity), name: draft.plantName, siteName: draft.siteName, vendor: draft.vendor, reactorType: draft.reactorType, thermalPower: draft.thermalPower > 0 ? draft.thermalPower : undefined, numberOfModules: Math.max(1, Math.round(draft.numberOfModules)) };
       next.praScope = draft.praScope;
       next.metadata.scope = draft.praScope;
       return synchronizeInternalFirePraDerivedRegisters(next);
@@ -147,7 +147,7 @@ function AnalysisScopeEditor({ onClose }: { onClose: () => void }): JSX.Element 
   }
   return <Drawer title="PRA analysis and scope" onClose={onClose} footer={<><button type="button" className="posnav__btn" onClick={onClose}>Cancel</button>{editable && <button type="button" className="posnav__btn posnav__btn--primary" onClick={save}>Save changes</button>}</>}>
     <fieldset className="sinlineeditor" disabled={!editable}><div className="sinlineeditor__group"><WorkbookSectionHeading title="PRA application" className="sinlineeditor__title" /><Field label="Intended application"><TextInput value={draft.applicationName} onChange={(value) => setDraft((item) => ({ ...item, applicationName: value }))} /></Field><Field label="Purpose"><TextArea rows={3} value={draft.purpose} onChange={(value) => setDraft((item) => ({ ...item, purpose: value }))} /></Field><Field label="Decision supported"><TextArea rows={3} value={draft.decisionContext} onChange={(value) => setDraft((item) => ({ ...item, decisionContext: value }))} /></Field><Field label="Risk measures and endpoints"><TextArea rows={4} value={draft.supportedRiskMetrics} onChange={(value) => setDraft((item) => ({ ...item, supportedRiskMetrics: value }))} /></Field></div>
-      <div className="sinlineeditor__group"><WorkbookSectionHeading title="Reference plant and site" className="sinlineeditor__title" /><div className="flfieldgrid"><Field label="Plant name"><TextInput value={draft.plantName} onChange={(value) => setDraft((item) => ({ ...item, plantName: value }))} /></Field><Field label="Site"><TextInput value={draft.siteName} onChange={(value) => setDraft((item) => ({ ...item, siteName: value }))} /></Field><Field label="Vendor or designer"><TextInput value={draft.vendor} onChange={(value) => setDraft((item) => ({ ...item, vendor: value }))} /></Field><Field label="Reactor type"><TextInput value={draft.reactorType} onChange={(value) => setDraft((item) => ({ ...item, reactorType: value }))} /></Field><Field label="Thermal power"><TextInput value={draft.thermalPower} onChange={(value) => setDraft((item) => ({ ...item, thermalPower: value }))} /></Field><Field label="Modules or units"><NumberInput value={draft.numberOfModules} onChange={(value) => setDraft((item) => ({ ...item, numberOfModules: value }))} /></Field></div></div>
+      <div className="sinlineeditor__group"><WorkbookSectionHeading title="Reference plant and site" className="sinlineeditor__title" /><div className="flfieldgrid"><Field label="Plant name"><TextInput value={draft.plantName} onChange={(value) => setDraft((item) => ({ ...item, plantName: value }))} /></Field><Field label="Site"><TextInput value={draft.siteName} onChange={(value) => setDraft((item) => ({ ...item, siteName: value }))} /></Field><Field label="Vendor or designer"><TextInput value={draft.vendor} onChange={(value) => setDraft((item) => ({ ...item, vendor: value }))} /></Field><Field label="Reactor type"><TextInput value={draft.reactorType} onChange={(value) => setDraft((item) => ({ ...item, reactorType: value }))} /></Field><Field label="Thermal power (MWth)"><NumberInput value={draft.thermalPower} onChange={(value) => setDraft((item) => ({ ...item, thermalPower: value }))} /></Field><Field label="Modules or units"><NumberInput value={draft.numberOfModules} onChange={(value) => setDraft((item) => ({ ...item, numberOfModules: value }))} /></Field></div></div>
       <div className="sinlineeditor__group"><WorkbookSectionHeading title="Analysis boundary" className="sinlineeditor__title" /><Field label="PRA scope"><TextArea rows={5} value={draft.praScope} onChange={(value) => setDraft((item) => ({ ...item, praScope: value }))} /></Field></div></fieldset>
   </Drawer>;
 }

@@ -1142,7 +1142,7 @@ export function createOtherHazardsPraSeed(variant: OtherHazardsSeedVariant): Oth
       siteName,
       vendor: htgr ? "Generic modular HTGR designer" : "Generic pool-type SFR designer",
       reactorType: htgr ? "Modular high-temperature gas-cooled reactor" : "Pool-type sodium fast reactor",
-      thermalPower: htgr ? "4 × 350 MWt" : "2 × 840 MWt",
+      thermalPower: htgr ? 350 : 840,
       primaryCoolant: htgr ? "Helium" : "Liquid sodium",
       numberOfModules: units.length,
     },

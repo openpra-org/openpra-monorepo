@@ -117,7 +117,7 @@ function DispositionChip({ status }: { status: string }): JSX.Element {
   return <span className="poschip">{status}</span>;
 }
 
-const NO_PLANT_IDENTITY: PlantIdentity = { name: "", vendor: "", reactorType: "", thermalPower: "", primaryCoolant: "" };
+const NO_PLANT_IDENTITY: PlantIdentity = { name: "", vendor: "", reactorType: "", primaryCoolant: "" };
 
 function withModulesPerPlant(ie: InitiatingEventsAnalysis, modules: number | undefined): InitiatingEventsAnalysis {
   const identity = ie.metadata.plantIdentity;

@@ -279,12 +279,12 @@ function StepRail({
 }
 
 function ConformanceDock({
-  pos, ccId, stage, onChangeCategory, onClose, onAction, nms, mobileOpen,
+  pos, ccId, stage, onGoToSetup, onClose, onAction, nms, mobileOpen,
 }: {
   pos: PlantOperatingStatesAnalysis;
   ccId: string;
   stage: Stage;
-  onChangeCategory: () => void;
+  onGoToSetup: () => void;
   onClose: () => void;
   onAction: (msg: string) => void;
   nms: NewlyDevelopedMethod[];
@@ -312,7 +312,7 @@ function ConformanceDock({
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onGoToSetup}>Change</button>
           </div>
         </div>
 
@@ -587,7 +587,20 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
 
   function renderScreen(): JSX.Element | null {
     switch (stepId) {
-      case "setup": return <SetupScreen {...screenProps} />;
+      case "setup": return (
+        <>
+          <SetupScreen {...screenProps} />
+          <DocumentsScreen
+            {...screenProps}
+            realDocuments={documents?.list}
+            canUpload={(documents?.canUpload ?? false) && canEdit}
+            onUploadFile={documents?.onUpload}
+            onDeleteDocument={documents?.onDelete}
+            onDownloadDocument={documents?.onDownload}
+            onUpdateDocument={documents?.onUpdate}
+          />
+        </>
+      );
       case "evolutions": return <EvolutionsScreen {...screenProps} />;
       case "states": return <StatesScreen {...screenProps} />;
       case "interviews": return <InterviewsScreen {...screenProps} />;
@@ -596,17 +609,7 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
       case "frequency": return <FrequencyScreen {...screenProps} />;
       case "decayheat": return <DecayHeatScreen {...screenProps} />;
       case "handoff": return <PosHandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} setCcId={setCcId} setStage={setStage} mefPatch={mefPatch} canEdit={canEdit} documents={
-        <DocumentsScreen
-          {...screenProps}
-          realDocuments={documents?.list}
-          canUpload={(documents?.canUpload ?? false) && canEdit}
-          onUploadFile={documents?.onUpload}
-          onDeleteDocument={documents?.onDelete}
-          onDownloadDocument={documents?.onDownload}
-          onUpdateDocument={documents?.onUpdate}
-        />
-      } onGenerate={handleGenerate} onSubmitDraft={(ready) => {
+      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} onGenerate={handleGenerate} onSubmitDraft={(ready) => {
         if (actions !== undefined) {
           actions.submitForReview()
             .then(() => { flash("Submitted for internal review"); setStepId("review"); })
@@ -706,7 +709,7 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
             pos={data.pos}
             ccId={ccId}
             stage={stage}
-            onChangeCategory={() => setStepId("draft")}
+            onGoToSetup={() => setStepId("setup")}
             onClose={() => { setDockOpen(false); setDockMobileOpen(false); }}
             onAction={flash}
             nms={data.nms}

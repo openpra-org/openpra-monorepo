@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import type { ReleaseCategoryInputs } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import { RcSourceTermEditor } from "../rcSourceTerm";
 import { RcWorkbookProvider, type RcWorkbookData, type RcSourceTermActions } from "../rcWorkbookContext";
@@ -10,14 +9,7 @@ const category = (): ReleaseCategoryInputs => ({
       releases: [{ id: 1, startSeconds: 0, durationSeconds: 3600, fractions: [0.1] }] },
   },
 });
-function Reopenable({ category: c }: { category: ReleaseCategoryInputs }) {
-  const [open, setOpen] = useState(true);
-  return <>
-    <button type="button" onClick={() => setOpen((shown) => !shown)}>Close or open the window</button>
-    {open && <RcSourceTermEditor category={c} />}
-  </>;
-}
-function setup(editable = true, c = category(), reopen = false) {
+function setup(editable = true, inline = true, withDrawer = false, c = category()) {
   const actions: RcSourceTermActions = {
     saveValues: jest.fn(async (_id, revision, values) => ({ ...c, sourceTerm: { revision: revision + 1, values } })),
     typeOver: jest.fn(async () => c),
@@ -25,9 +17,10 @@ function setup(editable = true, c = category(), reopen = false) {
   };
   const data = { rc: {}, cc: {}, nms: [] } as unknown as RcWorkbookData;
   render(<RcWorkbookProvider data={data} editable={editable} mutateRc={jest.fn()} sourceTerms={actions}>
-    {reopen ? <Reopenable category={c} /> : <RcSourceTermEditor category={c} />}
+    <div data-testid="panel"><RcSourceTermEditor category={c} inline={inline} /></div>
+    {withDrawer && <div data-testid="drawer"><RcSourceTermEditor category={c} /></div>}
   </RcWorkbookProvider>);
-  fireEvent.click(screen.getByRole("tab", { name: /Inventory/ }));
+  if (inline) fireEvent.click(screen.getByRole("tab", { name: /Inventory/ }));
   return { actions, c };
 }
 function edit(label: string, value: string) {
@@ -38,7 +31,7 @@ describe("Step 01 source input controls", () => {
   it("shows only the selected segment and saves its fractions without changing another segment", async () => {
     const c = category();
     c.sourceTerm!.values.releases.push({ id: 2, startSeconds: 4000, durationSeconds: 100, heightMetres: 20, fractions: [0.2] });
-    const { actions } = setup(true, c);
+    const { actions } = setup(true, true, false, c);
     fireEvent.click(screen.getByRole("tab", { name: /Releases/ }));
     expect(screen.getByLabelText("Start for segment 1")).toHaveValue(0);
     expect(screen.queryByLabelText("Start for segment 2")).not.toBeInTheDocument();
@@ -52,17 +45,24 @@ describe("Step 01 source input controls", () => {
       expect.objectContaining({ id: 1, fractions: [0.1] }), expect.objectContaining({ id: 2, fractions: [0.3] }),
     ] }));
   });
-  it("keeps unsaved edits when the window closes and opens again", async () => {
-    setup(true, category(), true);
-    edit("Activity Cs-137 (Bq)", "500000");
-    fireEvent.click(screen.getByRole("button", { name: "Close or open the window" }));
-    expect(screen.queryByLabelText("Activity Cs-137 (Bq)")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Close or open the window" }));
-    fireEvent.click(screen.getByRole("tab", { name: /Inventory/ }));
-    expect(screen.getByLabelText("Activity Cs-137 (Bq)")).toHaveValue(500000);
-    fireEvent.click(screen.getByRole("button", { name: "Discard edits" }));
-    await waitFor(() => expect(screen.getByLabelText("Activity Cs-137 (Bq)")).toHaveValue(4e16));
-    expect(screen.getByRole("button", { name: "Save source data" })).toBeDisabled();
+  it("shares unsaved edits and discards between the MS panel and existing drawer", async () => {
+    setup(true, true, true);
+    const panel = within(screen.getByTestId("panel")), drawer = within(screen.getByTestId("drawer"));
+    const activity = drawer.getByLabelText("Activity Cs-137 (Bq)");
+    fireEvent.change(activity, { target: { value: "500000" } }); fireEvent.blur(activity);
+    await waitFor(() => expect(panel.getByLabelText("Activity Cs-137 (Bq)")).toHaveValue(500000));
+    fireEvent.click(drawer.getByRole("button", { name: "Discard edits" }));
+    await waitFor(() => expect(panel.getByLabelText("Activity Cs-137 (Bq)")).toHaveValue(4e16));
+    expect(panel.getByRole("button", { name: "Save source data" })).toBeDisabled();
+  });
+  it("keeps the existing drawer's table selector and presentation", () => {
+    setup(true, false);
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Input table"), { target: { value: "segments" } });
+    expect(screen.getByLabelText("Height for segment 1")).toHaveValue(null);
+    expect(screen.queryByLabelText("Fraction for Cs in segment 1")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Input table"), { target: { value: "fractions" } });
+    expect(screen.getByLabelText("Fraction for Cs in segment 1")).toHaveValue(0.1);
   });
   it("commits edits using the selected category and source revision", async () => {
     const { actions } = setup();
@@ -111,11 +111,11 @@ describe("Step 01 source input controls", () => {
   it("shows a source term read from the linked MS workbook without edit controls", () => {
     const c = category();
     c.sourceTerm!.msSource = { workbookId: "ms-1", sourceTermId: "ST-1", inventoryIds: ["SRC-1"] };
-    const { actions } = setup(true, c);
+    const { actions } = setup(true, true, false, c);
     expect(screen.getByLabelText("Activity Cs-137 (Bq)")).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Save source data" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Import source-term file")).not.toBeInTheDocument();
-    expect(screen.queryByText("Source term file")).not.toBeInTheDocument();
+    expect(screen.getByText("MS ST-1 · SRC-1")).toBeInTheDocument();
     expect(actions.saveValues).not.toHaveBeenCalled();
   });
   it("switches input tabs with the keyboard and keeps the panel labelled", () => {

@@ -47,7 +47,7 @@ interface StepHeader {
 
 function headersFor(stepId: string): StepHeader {
   switch (stepId) {
-    case "scope": return { eyebrow: "Step 01", title: "Scope" };
+    case "scope": return { eyebrow: "Step 01 · SY-A", title: "Scope" };
     case "models": return { eyebrow: "Step 02 · SY-A", title: "System Models" };
     case "failures": return { eyebrow: "Step 03 · SY-A", title: "Failure Modes" };
     case "ccf": return { eyebrow: "Step 04 · SY-B", title: "Common Cause" };
@@ -182,7 +182,10 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
               <button type="button" className={`posrail__step${active ? " posrail__step--active" : ""}${complete ? " posrail__step--complete" : ""}${idle ? " posrail__step--idle" : ""}`} onClick={() => setStepId(s.id)}>
                 <span className="posrail__step-num">{complete ? <SYIcon.Check /> : s.num}</span>
                 <span>
-                  <span className="posrail__step-label">{s.label}</span>
+                  <span className="posrail__step-label">
+                    {s.label}
+                    {s.badges.map((badge) => <span key={badge} className="syse">{badge}</span>)}
+                  </span>
                 </span>
                 <span className="posrail__step-warn" style={{ background: "transparent" }} />
               </button>
@@ -194,10 +197,10 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
   );
 }
 
-function ConformanceDock({ ccId, stage, onChangeCategory, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
   ccId: string;
   stage: Stage;
-  onChangeCategory: () => void;
+  onGoToScope: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
@@ -219,7 +222,7 @@ function ConformanceDock({ ccId, stage, onChangeCategory, onClose, mobileOpen }:
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onGoToScope}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -354,7 +357,7 @@ interface SyWorkbenchActions {
 const DEFAULT_PERSONAS: SyPersona[] = ["preparer", "reviewer", "approver"];
 
 function SyWorkbench({
-  data, persona, setPersona, showPersonaPicker, availablePersonas = DEFAULT_PERSONAS, onOpenRoles, onLoadExample, onUnloadExample, actions, headerMeta, renderApprovalTable, renderSignCard, renderRoster, renderDocuments,
+  data, persona, setPersona, showPersonaPicker, availablePersonas = DEFAULT_PERSONAS, onOpenRoles, onLoadExample, onUnloadExample, onStageChange, actions, headerMeta, renderApprovalTable, renderSignCard, renderRoster, renderDocuments,
 }: {
   data: SyWorkbookData;
   persona: SyPersona;
@@ -364,6 +367,7 @@ function SyWorkbench({
   onOpenRoles?: () => void;
   onLoadExample?: () => void;
   onUnloadExample?: () => void;
+  onStageChange?: (s: Stage) => void;
   actions?: SyWorkbenchActions;
   headerMeta: HeaderMeta;
   renderApprovalTable?: () => JSX.Element | null;
@@ -382,8 +386,17 @@ function SyWorkbench({
   [data.sy, persona, uncertaintyReadiness]);
   const [searchParams] = useSearchParams();
   const requestedStepId = searchParams.get("step");
-  const ccId = data.sy.capabilityCategory === "CC-I" ? "cc-i" : "cc-ii";
-  const stage: Stage = data.sy.plantStage === "OPERATIONAL" ? "operational" : "pre_operational";
+  const mefCcId = data.sy.capabilityCategory === "CC-I" ? "cc-i" : "cc-ii";
+  const mefStage: Stage = data.sy.plantStage === "OPERATIONAL" ? "operational" : "pre_operational";
+  const [ccId, setCcId] = useState<string>(mefCcId);
+  const [stage, setStageState] = useState<Stage>(mefStage);
+  useEffect(() => { setCcId(mefCcId); }, [mefCcId]);
+  useEffect(() => { setStageState(mefStage); }, [mefStage]);
+
+  function setStage(s: Stage): void {
+    setStageState(s);
+    onStageChange?.(s);
+  }
 
   const stepSlot = useWorkbookViewSlot<string>("step", TEXT_VIEW);
   const [stepId, setStepIdState] = useState<string>(() => {
@@ -479,7 +492,7 @@ function SyWorkbench({
       case "scope":
         return (
           <>
-            <ScopeScreen openDrawer={setDrawer} systemsFocus={systemsFocus} onSystemsFocused={() => setSystemsFocus(false)} />
+            <ScopeScreen ccId={ccId} setCcId={setCcId} onAction={flash} stage={stage} setStage={setStage} openDrawer={setDrawer} onOpenSystems={openSystemsInScope} systemsFocus={systemsFocus} onSystemsFocused={() => setSystemsFocus(false)} />
             {renderDocuments?.()}
           </>
         );
@@ -587,7 +600,7 @@ function SyWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} stage={stage} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} stage={stage} onGoToScope={() => setStepId("scope")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

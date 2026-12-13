@@ -233,7 +233,7 @@ type AnalysisScopeDraft = {
   siteName: string;
   vendor: string;
   reactorType: string;
-  thermalPower: number;
+  thermalPower: string;
   numberOfModules: number;
   praScope: string;
   plantStage: SeismicPRA["plantStage"];
@@ -244,6 +244,7 @@ function defaultPlantIdentity(): PlantIdentity {
     name: "",
     vendor: "",
     reactorType: "",
+    thermalPower: "",
     primaryCoolant: "",
     siteName: "",
     numberOfModules: 1,
@@ -267,7 +268,7 @@ function AnalysisScopeEditor({ onClose, operatingStates, materialSources }: {
     siteName: identity.siteName ?? "",
     vendor: identity.vendor,
     reactorType: identity.reactorType,
-    thermalPower: identity.thermalPower ?? 0,
+    thermalPower: identity.thermalPower,
     numberOfModules: identity.numberOfModules ?? 1,
     praScope: mef.praScope,
     plantStage: mef.plantStage,
@@ -295,7 +296,7 @@ function AnalysisScopeEditor({ onClose, operatingStates, materialSources }: {
         siteName: draft.siteName,
         vendor: draft.vendor,
         reactorType: draft.reactorType,
-        thermalPower: draft.thermalPower > 0 ? draft.thermalPower : undefined,
+        thermalPower: draft.thermalPower,
         numberOfModules: Math.max(1, Math.round(draft.numberOfModules)),
       };
       next.praScope = draft.praScope;
@@ -343,8 +344,8 @@ function AnalysisScopeEditor({ onClose, operatingStates, materialSources }: {
           <Field label="Reactor type">
             <TextInput value={draft.reactorType} onChange={(value) => setDraft((current) => ({ ...current, reactorType: value }))} />
           </Field>
-          <Field label="Thermal power (MWth)">
-            <NumberInput value={draft.thermalPower} onChange={(value) => setDraft((current) => ({ ...current, thermalPower: value }))} />
+          <Field label="Thermal power">
+            <TextInput value={draft.thermalPower} onChange={(value) => setDraft((current) => ({ ...current, thermalPower: value }))} />
           </Field>
           <Field label="Modules or units">
             <NumberInput value={draft.numberOfModules} step="1" onChange={(value) => setDraft((current) => ({ ...current, numberOfModules: value }))} />

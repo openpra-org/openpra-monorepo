@@ -17,8 +17,7 @@ import {
 import { getHrWorkbook } from "../hr-workbooks/hrWorkbookApi";
 import { pointsOf } from "../newly-developed-methods/shared/uncertaintyPoints";
 import { getScWorkbook } from "../sc-workbooks/scWorkbookApi";
-import { getEsIeLink, getEsPosLink, getEsWorkbook } from "./esWorkbookApi";
-import { esWithLinkedScope } from "./esSelectors";
+import { getEsWorkbook } from "./esWorkbookApi";
 
 const NO_PARAMETERS: ReadonlyMap<string, UncertainParameter> = new Map();
 
@@ -47,12 +46,7 @@ async function loadEsLinkedSources(es: Pick<EventSequenceAnalysis, "linkedWorkbo
 async function loadEsWithLinkedTiming(workbookId: string): Promise<EventSequenceAnalysis> {
   const es = (await getEsWorkbook(workbookId)).mef;
   if (esShowsSavedCopies(es)) return es;
-  const [linked, posLink, ieLink] = await Promise.all([
-    loadEsLinkedSources(es),
-    getEsPosLink(workbookId).catch(() => undefined),
-    getEsIeLink(workbookId).catch(() => undefined),
-  ]);
-  return esWithLinkedScope(esWithLinkedTiming(es, linked.sources), posLink, ieLink);
+  return esWithLinkedTiming(es, (await loadEsLinkedSources(es)).sources);
 }
 
 export {

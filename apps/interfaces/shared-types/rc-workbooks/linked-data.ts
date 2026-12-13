@@ -3,6 +3,7 @@ import type { MechanisticSourceTermAnalysis } from "interfaces-mef-types/ms/mech
 import type {
   RadiologicalConsequenceAnalysis,
   RcBoundingMember,
+  RcFamilyMapOverride,
   RcLinkedSourceTerm,
   ReleaseCategoryInputs,
   ReleaseCharacteristics,
@@ -34,6 +35,14 @@ export interface RcSourceLink {
   choice: RcSourceChoice;
   values?: RcSourceTermValues;
   issues: string[];
+}
+
+export interface RcFamilyAssignment {
+  familyId: string;
+  linkedCategory?: string;
+  category?: string;
+  typed: boolean;
+  reason?: string;
 }
 
 const NO_LINKED_DATA: RcLinkedData = {};
@@ -182,6 +191,10 @@ export function rcFamilyReferenceMatches(reference: EventSequenceFamilyWorkbookR
   return reference.entityId === familyId && (reference.workbookId === workbookId || reference.workbookId.startsWith("example-"));
 }
 
+function heldCategory(categories: readonly ReleaseCategoryInputs[], workbookId: string, familyId: string): string | undefined {
+  return categories.find((category) => (category.eventSequenceFamilyReferences ?? []).some((reference) => rcFamilyReferenceMatches(reference, workbookId, familyId)))?.releaseCategory;
+}
+
 function withLiveFamilyReferences(rc: RadiologicalConsequenceAnalysis, es: RcLinkedData["es"]): RadiologicalConsequenceAnalysis {
   if (es === undefined) return rc;
   const known = new Set(es.analysis.eventSequenceFamilies.map((family) => family.uuid));
@@ -200,6 +213,27 @@ function linkedCategoryOf(family: EventSequenceFamily, categoryIds: ReadonlySet<
   return (family.releaseCategoryIds ?? []).find((id) => categoryIds.has(id));
 }
 
+export function rcFamilyAssignments(rc: RadiologicalConsequenceAnalysis, linked: RcLinkedData): RcFamilyAssignment[] {
+  const es = linked.es;
+  if (es === undefined) return [];
+  const categories = rc.releaseCategoryToConsequence.releaseCategoryInputs;
+  const categoryIds = new Set(categories.map((category) => category.releaseCategory));
+  const reasons = rc.releaseCategoryToConsequence.familyMapOverrides ?? [];
+  return es.analysis.eventSequenceFamilies.map((family) => {
+    const linkedCategory = linkedCategoryOf(family, categoryIds);
+    const category = heldCategory(categories, es.workbookId, family.uuid);
+    const typed = category !== linkedCategory;
+    const reason = reasons.find((entry) => entry.familyId === family.uuid)?.reason;
+    return {
+      familyId: family.uuid,
+      ...(linkedCategory === undefined ? {} : { linkedCategory }),
+      ...(category === undefined ? {} : { category }),
+      typed,
+      ...(typed && reason !== undefined ? { reason } : {}),
+    };
+  });
+}
+
 function characteristicsEmpty(characteristics: ReleaseCharacteristics): boolean {
   return Object.values(characteristics).every((value) => value === undefined || value === "" || (Array.isArray(value) && value.length === 0));
 }
@@ -214,36 +248,64 @@ function categoryIsBlank(category: ReleaseCategoryInputs): boolean {
     && characteristicsEmpty(category.releaseCharacteristics);
 }
 
-function categoriesView(saved: RadiologicalConsequenceAnalysis, linked: RcLinkedData): ReleaseCategoryInputs[] {
+function categoriesView(saved: RadiologicalConsequenceAnalysis, linked: RcLinkedData): { categories: ReleaseCategoryInputs[]; overrides: RcFamilyMapOverride[] | undefined } {
   const held = saved.releaseCategoryToConsequence.releaseCategoryInputs;
+  const savedOverrides = saved.releaseCategoryToConsequence.familyMapOverrides;
   const es = linked.es;
   const listed = es === undefined ? [] : esCategoryIds(es.analysis).filter((id) => !held.some((category) => category.releaseCategory === id));
   const all: ReleaseCategoryInputs[] = [...held, ...listed.map((releaseCategory): ReleaseCategoryInputs => ({ releaseCategory, releaseCharacteristics: {} }))];
   const linkedToMs = (saved.linkedWorkbooks?.MS ?? "").length > 0;
-  if (es === undefined) return all.map((category) => boundingView(sourceView(category, linked.ms, linkedToMs), linked.ms));
+  if (es === undefined) return { categories: all.map((category) => boundingView(sourceView(category, linked.ms, linkedToMs), linked.ms)), overrides: savedOverrides };
   const categoryIds = new Set(all.map((category) => category.releaseCategory));
+  const overrides = savedOverrides ?? [];
   const assigned = new Map<string, string | undefined>();
-  for (const family of es.analysis.eventSequenceFamilies) assigned.set(family.uuid, linkedCategoryOf(family, categoryIds));
-  return all.map((category) => {
+  const typed: RcFamilyMapOverride[] = [];
+  for (const family of es.analysis.eventSequenceFamilies) {
+    const linkedCategory = linkedCategoryOf(family, categoryIds);
+    const override = overrides.find((entry) => entry.familyId === family.uuid);
+    const copied = heldCategory(held, es.workbookId, family.uuid);
+    const category = override !== undefined ? override.releaseCategory : copied ?? linkedCategory;
+    const known = category !== undefined && categoryIds.has(category) ? category : undefined;
+    assigned.set(family.uuid, known);
+    if (known !== linkedCategory) typed.push({ familyId: family.uuid, ...(known === undefined ? {} : { releaseCategory: known }), ...(override?.reason === undefined ? {} : { reason: override.reason }) });
+  }
+  const lost = overrides.filter((entry) => !es.analysis.eventSequenceFamilies.some((family) => family.uuid === entry.familyId));
+  const categories = all.map((category) => {
     const references = es.analysis.eventSequenceFamilies
       .filter((family) => assigned.get(family.uuid) === category.releaseCategory)
       .map((family): EventSequenceFamilyWorkbookReference => ({ referenceType: "EVENT_SEQUENCE_FAMILY", workbookId: es.workbookId, entityId: family.uuid }));
     const { eventSequenceFamilyReferences: _copied, ...rest } = category;
     return boundingView(sourceView(references.length === 0 ? rest : { ...rest, eventSequenceFamilyReferences: references }, linked.ms, linkedToMs), linked.ms);
   });
+  const next = [...typed, ...lost];
+  return { categories, overrides: next.length === 0 ? undefined : next };
 }
 
-function categoriesSaved(view: RadiologicalConsequenceAnalysis, linked: RcLinkedData): ReleaseCategoryInputs[] {
+function categoriesSaved(view: RadiologicalConsequenceAnalysis, linked: RcLinkedData): { categories: ReleaseCategoryInputs[]; overrides: RcFamilyMapOverride[] | undefined } {
+  const shown = view.releaseCategoryToConsequence.releaseCategoryInputs;
+  const reasons = view.releaseCategoryToConsequence.familyMapOverrides;
   const es = linked.es;
-  const own = view.releaseCategoryToConsequence.releaseCategoryInputs.map((category) => boundingSaved(sourceSaved(category, linked.ms), linked.ms));
-  if (es === undefined) return own;
+  const own = shown.map((category) => boundingSaved(sourceSaved(category, linked.ms), linked.ms));
+  if (es === undefined) return { categories: own, overrides: reasons };
+  const categoryIds = new Set(shown.map((category) => category.releaseCategory));
   const listed = new Set(esCategoryIds(es.analysis));
-  return own
+  const overrides: RcFamilyMapOverride[] = [];
+  for (const family of es.analysis.eventSequenceFamilies) {
+    const linkedCategory = linkedCategoryOf(family, categoryIds);
+    const category = heldCategory(shown, es.workbookId, family.uuid);
+    if (category === linkedCategory) continue;
+    const reason = (reasons ?? []).find((entry) => entry.familyId === family.uuid)?.reason;
+    overrides.push({ familyId: family.uuid, ...(category === undefined ? {} : { releaseCategory: category }), ...(reason === undefined || reason.trim().length === 0 ? {} : { reason }) });
+  }
+  const lost = (reasons ?? []).filter((entry) => !es.analysis.eventSequenceFamilies.some((family) => family.uuid === entry.familyId));
+  const categories = own
     .map((category) => {
       const { eventSequenceFamilyReferences: _derived, ...rest } = category;
       return rest;
     })
     .filter((category) => !(listed.has(category.releaseCategory) && categoryIsBlank(category)));
+  const next = [...overrides, ...lost];
+  return { categories, overrides: next.length === 0 ? undefined : next };
 }
 
 function responseHasContent(response: RiskIntegrationFeedback["response"]): boolean {
@@ -300,12 +362,13 @@ function withUnlinkedSourcesTyped(rc: RadiologicalConsequenceAnalysis): Radiolog
 
 export function rcWithLinkedData(saved: RadiologicalConsequenceAnalysis, linked: RcLinkedData = NO_LINKED_DATA): RadiologicalConsequenceAnalysis {
   if (linked.es === undefined && linked.ms === undefined && linked.ri === undefined) return withUnlinkedSourcesTyped(saved);
-  const categories = categoriesView(saved, linked);
+  const { categories, overrides } = categoriesView(saved, linked);
   const feedback = feedbackView(saved.riskIntegrationFeedback, linked.ri);
+  const { familyMapOverrides: _overrides, ...mapping } = saved.releaseCategoryToConsequence;
   const { riskIntegrationFeedback: _feedback, ...rest } = saved;
   const view = withLiveFamilyReferences({
     ...rest,
-    releaseCategoryToConsequence: { ...saved.releaseCategoryToConsequence, releaseCategoryInputs: categories },
+    releaseCategoryToConsequence: { ...mapping, releaseCategoryInputs: categories, ...(overrides === undefined ? {} : { familyMapOverrides: overrides }) },
     ...(feedback === undefined ? {} : { riskIntegrationFeedback: feedback }),
   }, linked.es);
   return rcDerivesFamilyConsequences(view, linked) ? withRcFamilyConsequences(view) : view;
@@ -313,12 +376,13 @@ export function rcWithLinkedData(saved: RadiologicalConsequenceAnalysis, linked:
 
 export function rcWithoutLinkedData(view: RadiologicalConsequenceAnalysis, linked: RcLinkedData = NO_LINKED_DATA): RadiologicalConsequenceAnalysis {
   if (linked.es === undefined && linked.ms === undefined && linked.ri === undefined) return view;
-  const categories = categoriesSaved(view, linked);
+  const { categories, overrides } = categoriesSaved(view, linked);
   const feedback = feedbackSaved(view.riskIntegrationFeedback, linked.ri);
+  const { familyMapOverrides: _overrides, ...mapping } = view.releaseCategoryToConsequence;
   const { riskIntegrationFeedback: _feedback, ...rest } = view;
   return {
     ...rest,
-    releaseCategoryToConsequence: { ...view.releaseCategoryToConsequence, releaseCategoryInputs: categories },
+    releaseCategoryToConsequence: { ...mapping, releaseCategoryInputs: categories, ...(overrides === undefined ? {} : { familyMapOverrides: overrides }) },
     ...(feedback === undefined ? {} : { riskIntegrationFeedback: feedback }),
   };
 }
@@ -372,6 +436,12 @@ export function rcCategoryIsListed(categoryId: string, linked: RcLinkedData): bo
   return linked.es !== undefined && esCategoryIds(linked.es.analysis).includes(categoryId);
 }
 
+export function rcLostFamilyOverrides(rc: RadiologicalConsequenceAnalysis, linked: RcLinkedData): RcFamilyMapOverride[] {
+  const es = linked.es;
+  if (es === undefined) return [];
+  return (rc.releaseCategoryToConsequence.familyMapOverrides ?? []).filter((entry) => !es.analysis.eventSequenceFamilies.some((family) => family.uuid === entry.familyId));
+}
+
 export function rcTypedSourceCategories(rc: RadiologicalConsequenceAnalysis, ms: RcLinkedMsAnalysis): string[] {
   return rc.releaseCategoryToConsequence.releaseCategoryInputs
     .filter((category) => category.sourceTerm !== undefined && category.sourceTerm.msSource === undefined && rcSourceLink({ ...category, sourceTerm: undefined, linkedSourceTerm: undefined }, ms) !== undefined)
@@ -413,6 +483,20 @@ export function rcWithSourceReason(rc: RadiologicalConsequenceAnalysis, category
 
 export function rcSavedSourceRevision(saved: RadiologicalConsequenceAnalysis, categoryId: string): number {
   return saved.releaseCategoryToConsequence.releaseCategoryInputs.find((category) => category.releaseCategory === categoryId)?.sourceTerm?.revision ?? 0;
+}
+
+export function rcWithFamilyReason(rc: RadiologicalConsequenceAnalysis, familyId: string, reason: string): RadiologicalConsequenceAnalysis {
+  const overrides = rc.releaseCategoryToConsequence.familyMapOverrides ?? [];
+  const next = overrides.some((entry) => entry.familyId === familyId)
+    ? overrides.map((entry) => (entry.familyId === familyId ? { ...entry, reason } : entry))
+    : [...overrides, { familyId, reason }];
+  return { ...rc, releaseCategoryToConsequence: { ...rc.releaseCategoryToConsequence, familyMapOverrides: next } };
+}
+
+export function rcWithFamilyOverrideRemoved(rc: RadiologicalConsequenceAnalysis, familyId: string): RadiologicalConsequenceAnalysis {
+  const kept = (rc.releaseCategoryToConsequence.familyMapOverrides ?? []).filter((entry) => entry.familyId !== familyId);
+  const { familyMapOverrides: _overrides, ...mapping } = rc.releaseCategoryToConsequence;
+  return { ...rc, releaseCategoryToConsequence: { ...mapping, ...(kept.length === 0 ? {} : { familyMapOverrides: kept }) } };
 }
 
 export function rcCategoriesNotListed(rc: RadiologicalConsequenceAnalysis, es: RcLinkedEsAnalysis): string[] {

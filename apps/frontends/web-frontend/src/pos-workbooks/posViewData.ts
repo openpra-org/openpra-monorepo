@@ -66,18 +66,12 @@ interface CapabilityCategory {
   id: string;
   name: string;
   tag: string;
+  description: string;
 }
 
 const CAPABILITY_CATEGORIES: CapabilityCategory[] = [
-  { id: "cc-i", name: "CC-I", tag: "Bounding" },
-  { id: "cc-ii", name: "CC-II", tag: "Plant-specific" },
-];
-
-type PlantStageId = "pre_operational" | "operational";
-
-const PLANT_STAGES: { id: PlantStageId; name: string }[] = [
-  { id: "pre_operational", name: "Pre-operational" },
-  { id: "operational", name: "Operational" },
+  { id: "cc-i", name: "CC-I", tag: "Bounding", description: "Coarse scope, simple methods, generic data, and bounding assumptions." },
+  { id: "cc-ii", name: "CC-II", tag: "Plant-specific", description: "Plant-specific data and finer resolution for risk-significant contributors." },
 ];
 
 type ConformanceStatus = "ok" | "warn" | "blocked" | "na";
@@ -238,7 +232,6 @@ export {
   type PosStep,
   type StepStatus,
   type CapabilityCategory,
-  type PlantStageId,
   type ConformanceItem,
   type ConformanceStatus,
   type ConformanceStage,
@@ -255,7 +248,6 @@ export {
   PERSONAS,
   PERSONA_STEPS,
   CAPABILITY_CATEGORIES,
-  PLANT_STAGES,
   CONFORMANCE_ITEMS,
   POS_DOCUMENTS,
   POS_UI_STATE,

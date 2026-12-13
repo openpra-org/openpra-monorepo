@@ -1,4 +1,4 @@
-import { Fragment, JSX, useId, useState } from "react";
+import { JSX, useId, useState } from "react";
 import {
   ESQ_PLAN_DEFAULTS,
   type EsqLinkCode,
@@ -7,30 +7,31 @@ import {
   type EsqScopeAspect,
   type EsqStateWeighting,
 } from "interfaces-mef-types/esq/event-sequence-quantification";
-import { HANDOFF_ELEMENT_CODES, importedSections } from "interfaces-mef-types/technical-element-handoff";
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
-import { readableId } from "../workbooks/workbookHandoff";
+import { HandoffImports, readableId } from "../workbooks/workbookHandoff";
 import { DialogHead, DialogShell } from "../es-workbooks/EsScope";
-import { FormRow, sciText } from "./esqShared";
+import { Badge, FormRow, sciText } from "./esqShared";
 import { useEsqWorkbook } from "./esqWorkbookContext";
 import { withLinkedWorkbook } from "./esqLinks";
 import { esqIeModules, esqRiFloor } from "interfaces-mef-types/esq/esq-linked-data";
 import {
-  ESQ_HS_READS,
-  ESQ_LINK_SOURCES,
+  CAPABILITY_CATEGORIES,
+  ESQ_LINK_TILES,
+  ESQ_PLAN_SOURCES,
   ESQ_SCOPE_ASPECTS,
+  PLANT_STAGES,
   STATE_WEIGHTING_OPTIONS,
   exampleLinkLabel,
   type EsqLinkRequest,
   type EsqPlanKey,
+  type Stage,
 } from "./esqViewData";
 import {
   planChanged,
   planReason,
   planValues,
   scopeRowsView,
-  scopeSummaryOf,
   withPlan,
   withPlanDefault,
   withPlanReason,
@@ -59,10 +60,6 @@ function rowSub(row: EsqScopeRow): string {
   return code !== undefined && row.label.length > 0 && row.label !== code ? row.label : "";
 }
 
-function rowName(row: EsqScopeRow): string {
-  return row.label.length > 0 ? row.label : rowTitle(row);
-}
-
 function scopeStateOf(value: string): EsqScopeState {
   return value === "included" ? "included" : value === "excluded" ? "excluded" : "unset";
 }
@@ -71,17 +68,17 @@ function withArticle(noun: string): string {
   return `${"aeiou".includes(noun.charAt(0)) ? "an" : "a"} ${noun}`;
 }
 
-function sourceCode(code: EsqLinkCode): string {
-  return code === "HS" ? "HS" : HANDOFF_ELEMENT_CODES[code];
-}
-
-function sourceReads(code: EsqLinkCode): string[] {
-  return code === "HS" ? ESQ_HS_READS : importedSections("ESQ", code).map((section) => section.name);
-}
-
-function EsqSourcesCard({ request, onBack }: { request: EsqLinkRequest | null; onBack?: () => void }): JSX.Element {
+function EsqInterfaces({ request, onBack }: { request: EsqLinkRequest | null; onBack?: () => void }): JSX.Element {
   const { esq, editable, mutateEsq, upstream } = useEsqWorkbook();
+  const [selected, setSelected] = useState<EsqLinkCode | null>(request === null ? "ES" : "SY");
+  const selectId = useId();
   const links: EsqLinkedWorkbooks = esq.linkedWorkbooks ?? {};
+  const tile = ESQ_LINK_TILES.find((candidate) => candidate.code === selected);
+  const options = tile === undefined ? [] : upstream.options[tile.code];
+  const linkedId = tile === undefined ? undefined : links[tile.code];
+  const linked = options.find((workbook) => workbook.id === linkedId);
+  const exampleLabel = linkedId === undefined ? undefined : exampleLinkLabel(linkedId);
+  const nothingToLink = options.length === 0 && linkedId === undefined;
 
   function onLink(code: EsqLinkCode, id: string): void {
     if (!editable) return;
@@ -89,89 +86,79 @@ function EsqSourcesCard({ request, onBack }: { request: EsqLinkRequest | null; o
   }
 
   return (
-    <div className="poscard">
-      <div className="poscard__head"><WorkbookSectionHeading title="Sources" level={3} /></div>
-      <table className="postable esq-sources" aria-label="Sources">
-        <thead>
-          <tr><th scope="col">Element</th><th scope="col">Workbook</th><th scope="col">ESQ reads</th><th scope="col"><span className="esq-sources__sr-only">Open</span></th></tr>
-        </thead>
-        <tbody>
-          {ESQ_LINK_SOURCES.map((source) => {
-            const code = source.code;
-            const label = sourceCode(code);
-            const options = upstream.options[code];
-            const linkedId = links[code];
-            const linked = options.find((workbook) => workbook.id === linkedId);
-            const exampleLabel = linkedId === undefined ? undefined : exampleLinkLabel(linkedId);
-            const nothingToLink = options.length === 0 && linkedId === undefined;
-            const unavailable = linkedId !== undefined && (upstream.unavailable ?? []).includes(code);
-            return (
-              <Fragment key={code}>
-                <tr>
-                  <td className="esq-sources__code">{label}</td>
-                  <td>
-                    <select
-                      className="posfield__select"
-                      aria-label={`${label} workbook`}
-                      value={linkedId ?? ""}
-                      disabled={!editable || nothingToLink}
-                      onChange={(event) => onLink(code, event.target.value)}
-                    >
-                      <option value="">{nothingToLink ? `No ${label} workbooks in this project` : "Not linked"}</option>
-                      {exampleLabel !== undefined && linkedId !== undefined && <option value={linkedId}>{exampleLabel}</option>}
-                      {options.map((workbook) => <option key={workbook.id} value={workbook.id}>{workbook.name}</option>)}
-                      {linkedId !== undefined && linked === undefined && exampleLabel === undefined && <option value={linkedId}>{`${label} workbook not in this project`}</option>}
-                    </select>
-                    {unavailable && <span className="esq-sources__error" role="alert">Linked workbook unavailable</span>}
-                  </td>
-                  <td className="esq-sources__reads">
-                    {sourceReads(code).map((name) => <span key={name} className="wbhandoff__chip posmono">{name}</span>)}
-                  </td>
-                  <td className="esq-sources__open">
-                    {linked !== undefined && <a className="posnav__btn posnav__btn--sm" href={`${source.route}/${linked.id}`} target="_blank" rel="noopener noreferrer">Open</a>}
-                  </td>
-                </tr>
-                {request !== null && code === "SY" && (
-                  <tr className="esq-sources__request">
-                    <td colSpan={4}>
-                      <div className="esq-scope-request" role="status">
-                        <span>{`Step 02 needs an SY workbook to link ${request.name} to a fault tree. Pick it here, then go back.`}</span>
-                        {onBack !== undefined && <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={onBack}>Back to Step 02</button>}
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <div className="poshandoff__grid esq-scope-tiles">
+        {ESQ_LINK_TILES.map((candidate) => (
+          <button
+            key={candidate.code}
+            type="button"
+            className={`poshandoff__tile${selected === candidate.code ? " poshandoff__tile--active" : ""}`}
+            aria-pressed={selected === candidate.code}
+            onClick={() => setSelected(selected === candidate.code ? null : candidate.code)}
+          >
+            <span className="poshandoff__tile-code">{candidate.label}</span>
+            <span className="poshandoff__tile-name">{candidate.name}</span>
+          </button>
+        ))}
+      </div>
+      {tile !== undefined && (
+        <div className="esq-scope-lane">
+          <div className="esq-scope-link">
+            <label className="posfield__label" htmlFor={selectId}>Source workbook</label>
+            <select
+              id={selectId}
+              className="posfield__select"
+              value={linkedId ?? ""}
+              disabled={!editable || nothingToLink}
+              onChange={(event) => onLink(tile.code, event.target.value)}
+            >
+              <option value="">{nothingToLink ? `No ${tile.label} workbooks in this project` : "Not linked"}</option>
+              {exampleLabel !== undefined && linkedId !== undefined && <option value={linkedId}>{exampleLabel}</option>}
+              {options.map((workbook) => <option key={workbook.id} value={workbook.id}>{workbook.name}</option>)}
+              {linkedId !== undefined && linked === undefined && exampleLabel === undefined && <option value={linkedId}>{`${tile.label} workbook not in this project`}</option>}
+            </select>
+          </div>
+          {linkedId !== undefined && (upstream.unavailable ?? []).includes(tile.code) && <p className="esq-scope-error" role="alert">Linked workbook unavailable</p>}
+          {request !== null && tile.code === "SY" && (
+            <div className="esq-scope-request" role="status">
+              <span>{`Step 02 needs an SY workbook to link ${request.name} to a fault tree. Pick it here, then go back.`}</span>
+              {onBack !== undefined && <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={onBack}>Back to Step 02</button>}
+            </div>
+          )}
+          {tile.code !== "HS" && <HandoffImports consumer="ESQ" producer={tile.code} />}
+        </div>
+      )}
+    </>
   );
 }
 
 function CoverageTable({ onEdit }: { onEdit: (aspect: EsqScopeAspect) => void }): JSX.Element {
-  const { esq, upstream } = useEsqWorkbook();
+  const { esq, editable, upstream } = useEsqWorkbook();
+  const actionLabel = editable ? "Edit" : "View";
   return (
     <div className="poscard">
       <div className="poscard__head"><WorkbookSectionHeading title="Coverage" level={3} /></div>
       <table className="postable postable--mid esq-scope-table" aria-label="Coverage">
-        <thead><tr><th scope="col">Item</th><th scope="col">Included</th><th scope="col">Not included</th></tr></thead>
+        <thead><tr><th scope="col">Scope item</th><th scope="col">Included</th><th scope="col">Excluded</th><th scope="col" className="esq-scope-edit" aria-label="Actions" /></tr></thead>
         <tbody>
           {ESQ_SCOPE_ASPECTS.map((spec) => {
             const rows = scopeRowsView(esq, upstream, spec.aspect);
-            const summary = scopeSummaryOf(rows, rowName);
+            const included = rows.filter((row) => row.state === "included");
+            const excluded = rows.filter((row) => row.state === "excluded");
             const unset = rows.filter((row) => row.state === "unset").length;
-            const noReason = rows.filter((row) => row.state === "excluded" && row.reason.trim().length === 0).length;
+            const noReason = excluded.filter((row) => row.reason.trim().length === 0).length;
             return (
               <tr key={spec.aspect}>
                 <td>
-                  <button type="button" className="esq-scope-name" onClick={() => onEdit(spec.aspect)}>{spec.label}</button>
+                  <span className="postable__name">{spec.label}</span>
                   {unset > 0 && <span className="esq-scope-flag">{unset} not set</span>}
                   {noReason > 0 && <span className="esq-scope-flag">{noReason} without a reason</span>}
                 </td>
-                <td>{summary.included}</td>
-                <td>{summary.notIncluded}</td>
+                <td>{included.length === 0 ? <span className="posmuted">None</span> : included.map(rowTitle).join(", ")}</td>
+                <td>{excluded.length === 0 ? <span className="posmuted">None</span> : excluded.map(rowTitle).join(", ")}</td>
+                <td className="esq-scope-edit">
+                  <button type="button" className="posnav__btn posnav__btn--sm" aria-label={`${actionLabel} ${spec.label.toLowerCase()}`} onClick={() => onEdit(spec.aspect)}>{actionLabel}</button>
+                </td>
               </tr>
             );
           })}
@@ -212,7 +199,7 @@ function CoverageDialog({ aspect, onClose }: { aspect: EsqScopeAspect; onClose: 
 
   return (
     <DialogShell label={spec.label} onClose={onClose} fit>
-      <DialogHead cap="Coverage" title={spec.label} onClose={onClose} />
+      <DialogHead cap="Coverage · ESQ-A2" title={spec.label} onClose={onClose} />
       <div className="modal__body esq-scope-dialog">
         {editable && unset > 0 && (
           <div className="posrow esq-scope-dialog-bar">
@@ -286,9 +273,13 @@ function CoverageDialog({ aspect, onClose }: { aspect: EsqScopeAspect; onClose: 
   );
 }
 
-function PlanRestore({ changed, editable, onRestore }: { changed: boolean; editable: boolean; onRestore: () => void }): JSX.Element | null {
-  if (!changed || !editable) return null;
-  return <button type="button" className="posnav__btn posnav__btn--sm" onClick={onRestore}>Restore default</button>;
+function PlanDefault({ planKey, changed, editable, onRestore }: { planKey: EsqPlanKey; changed: boolean; editable: boolean; onRestore: () => void }): JSX.Element {
+  return (
+    <>
+      <span className="esq-form__unit">{ESQ_PLAN_SOURCES[planKey]}</span>
+      {changed && editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={onRestore}>Restore default</button>}
+    </>
+  );
 }
 
 function PlanReasonRow({ planKey, id }: { planKey: EsqPlanKey; id: string }): JSX.Element | null {
@@ -405,7 +396,7 @@ function PlanCard(): JSX.Element {
           <select id={`${fieldId}-weighting`} className="posfield__select" value={values.stateWeighting} disabled={!editable} onChange={(event) => onStateWeighting(event.target.value === "TYPED_SHARES" ? "TYPED_SHARES" : "POS_HOURS")}>
             {STATE_WEIGHTING_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
           </select>
-          <PlanRestore changed={planChanged(esq, "stateWeighting")} editable={editable} onRestore={() => restore("stateWeighting")} />
+          <PlanDefault planKey="stateWeighting" changed={planChanged(esq, "stateWeighting")} editable={editable} onRestore={() => restore("stateWeighting")} />
         </FormRow>
         <PlanReasonRow planKey="stateWeighting" id={`${fieldId}-weighting-reason`} />
         <FormRow label="Modules per plant" htmlFor={`${fieldId}-modules`}>
@@ -456,7 +447,7 @@ function PlanCard(): JSX.Element {
               <option value="typed">Typed in ESQ</option>
             </select>
           )}
-          {!floorFromRi && <PlanRestore changed={planChanged(esq, "reportingFloorPerYear")} editable={editable} onRestore={() => restore("reportingFloorPerYear")} />}
+          {!floorFromRi && <PlanDefault planKey="reportingFloorPerYear" changed={planChanged(esq, "reportingFloorPerYear")} editable={editable} onRestore={() => restore("reportingFloorPerYear")} />}
           {!(values.reportingFloorPerYear > 0) && <span className="esq-form__error" role="alert">Enter a value above zero</span>}
         </FormRow>
         <PlanReasonRow planKey="reportingFloorPerYear" id={`${fieldId}-floor-reason`} />
@@ -464,7 +455,7 @@ function PlanCard(): JSX.Element {
           <WorkbookInput id={`${fieldId}-convergence`} className="posfield__input posmono esq-form__number" type="number" step="any" min="0" max="100" value={values.convergenceStepPercent} disabled={!editable}
             onChange={(event) => onConvergence(event.target.value)} />
           <span className="esq-form__unit">% per decade</span>
-          <PlanRestore changed={planChanged(esq, "convergenceStepPercent")} editable={editable} onRestore={() => restore("convergenceStepPercent")} />
+          <PlanDefault planKey="convergenceStepPercent" changed={planChanged(esq, "convergenceStepPercent")} editable={editable} onRestore={() => restore("convergenceStepPercent")} />
           {!(values.convergenceStepPercent > 0 && values.convergenceStepPercent < 100) && <span className="esq-form__error" role="alert">Enter a value between 0 and 100</span>}
         </FormRow>
         <PlanReasonRow planKey="convergenceStepPercent" id={`${fieldId}-convergence-reason`} />
@@ -473,19 +464,88 @@ function PlanCard(): JSX.Element {
   );
 }
 
-function EsqScopeScreen({ linkRequest = null, onBackToModel }: {
+function EsqScopeScreen({ ccId, setCcId, stage, setStage, linkRequest = null, onBackToModel }: {
+  ccId: string;
+  setCcId: (id: string) => void;
+  stage: Stage;
+  setStage: (stage: Stage) => void;
   linkRequest?: EsqLinkRequest | null;
   onBackToModel?: () => void;
 }): JSX.Element {
+  const { esq, editable, mutateEsq } = useEsqWorkbook();
   const [dialog, setDialog] = useState<EsqScopeAspect | null>(null);
+  const cc = CAPABILITY_CATEGORIES.find((candidate) => candidate.id === ccId) ?? CAPABILITY_CATEGORIES[0];
+
+  function onCcChange(nextId: string): void {
+    if (!editable) return;
+    setCcId(nextId);
+    mutateEsq((draft) => ({ ...draft, capabilityCategory: nextId === "cc-i" ? "CC-I" : "CC-II" }));
+  }
+  function onStageChange(nextStage: Stage): void {
+    if (!editable) return;
+    setStage(nextStage);
+    mutateEsq((draft) => ({ ...draft, plantStage: nextStage === "operational" ? "OPERATIONAL" : "PRE_OPERATIONAL" }));
+  }
 
   return (
     <>
-      <EsqSourcesCard request={linkRequest} {...(onBackToModel === undefined ? {} : { onBack: onBackToModel })} />
+      <div className="poscard">
+        <div className="poscard__head"><WorkbookSectionHeading title="Interfaces" level={3} /></div>
+        <p className="poscard__sub">Links are optional. A linked workbook fills the coverage and the quantification plan below, which you can also type by hand.</p>
+        <EsqInterfaces request={linkRequest} {...(onBackToModel === undefined ? {} : { onBack: onBackToModel })} />
+      </div>
+
+      <div className="poscard">
+        <div className="poscard__head"><WorkbookSectionHeading title="PRA scope" level={3} /></div>
+        <WorkbookTextarea
+          className="posfield__textarea esq-scope-text"
+          aria-label="PRA scope"
+          rows={3}
+          value={esq.praScope}
+          disabled={!editable}
+          onChange={(event) => { if (editable) mutateEsq((draft) => ({ ...draft, praScope: event.target.value })); }}
+        />
+      </div>
 
       <CoverageTable onEdit={setDialog} />
 
       <PlanCard />
+
+      <div className="poscard">
+        <div className="poscard__head">
+          <WorkbookSectionHeading title="Capability category" level={3} />
+          <Badge kind="progress">{cc.tag}</Badge>
+        </div>
+        <div className="esq-scope-choices">
+          {CAPABILITY_CATEGORIES.map((candidate) => {
+            const active = candidate.id === ccId;
+            return (
+              <button key={candidate.id} type="button" className={`esq-scope-choice${active ? " esq-scope-choice--active" : ""}`} aria-pressed={active} disabled={!editable} onClick={() => onCcChange(candidate.id)}>
+                <span className="esq-scope-choice__head">
+                  <span className="esq-scope-choice__name">{candidate.name}</span>
+                  <Badge kind={active ? "progress" : undefined}>{candidate.tag}</Badge>
+                </span>
+                <span className="esq-scope-choice__desc">{candidate.description}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="poscard">
+        <div className="poscard__head"><WorkbookSectionHeading title="Plant stage" level={3} /></div>
+        <div className="esq-scope-choices">
+          {PLANT_STAGES.map((option) => (
+            <label key={option.id} className={`esq-scope-choice${stage === option.id ? " esq-scope-choice--active" : ""}`}>
+              <span className="esq-scope-choice__head">
+                <WorkbookInput type="radio" name="esq-stage" value={option.id} checked={stage === option.id} disabled={!editable} onChange={() => onStageChange(option.id)} />
+                <span className="esq-scope-choice__name">{option.title}</span>
+              </span>
+              <span className="esq-scope-choice__desc">{option.body}</span>
+            </label>
+          ))}
+        </div>
+      </div>
 
       {dialog !== null && <CoverageDialog aspect={dialog} onClose={() => setDialog(null)} />}
     </>

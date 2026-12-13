@@ -533,6 +533,9 @@ export interface PlantOperatingStatesAnalysis
   extends TechnicalElement<TechnicalElementTypes.PLANT_OPERATING_STATES_ANALYSIS> {
   praScope: string;
   includesNonInternalHazardGroups: boolean;
+  includesAtPowerOperations: boolean;
+  // Additional
+  includesLPSDOperations?: boolean;
   linkedWorkbooks?: PosLinkedWorkbooks;
 
   plantEvolutions: PlantEvolution[];

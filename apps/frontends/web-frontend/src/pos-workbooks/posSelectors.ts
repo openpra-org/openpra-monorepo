@@ -20,10 +20,9 @@ import {
   type PosWorkflowStatus,
   type PosPersona,
   type PosStep,
-  type PlantStageId,
 } from "./posViewData";
 
-type Stage = PlantStageId;
+type Stage = "pre_operational" | "operational";
 
 interface RcsView {
   temp: string;
@@ -442,10 +441,8 @@ function stepsForPersona(persona: PosPersona): PosStep[] {
 function stepsFromMef(pos: PlantOperatingStatesAnalysis, persona: PosPersona): PosStep[] {
   const base = stepsForPersona(persona);
   const pi = pos.metadata.plantIdentity;
-  const reactorTypeSet = (pi?.reactorType ?? "").trim().length > 0;
-  const thermalPowerSet = (pi?.thermalPower ?? 0) > 0;
-  const setupComplete = reactorTypeSet && thermalPowerSet;
-  const setupInProgress = !setupComplete && (reactorTypeSet || thermalPowerSet || pos.linkedWorkbooks?.DA !== undefined);
+  const setupComplete = pi !== undefined && pi.name.length > 0 && pi.vendor.length > 0 && pi.reactorType.length > 0 && pi.thermalPower.length > 0 && pi.primaryCoolant.length > 0;
+  const setupInProgress = !setupComplete && (pi !== undefined || pos.praScope.length > 0 || pos.capabilityCategory !== undefined);
 
   const evolutionsComplete = pos.plantEvolutions.length > 0;
   const statesComplete = pos.plantOperatingStates.length > 0;

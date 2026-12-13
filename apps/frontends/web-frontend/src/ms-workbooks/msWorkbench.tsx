@@ -172,10 +172,10 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen }: {
   );
 }
 
-function ConformanceDock({ ccId, stage, onChangeCategory, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, stage, onGoToScope, onClose, mobileOpen }: {
   ccId: string;
   stage: Stage;
-  onChangeCategory: () => void;
+  onGoToScope: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
@@ -197,7 +197,7 @@ function ConformanceDock({ ccId, stage, onChangeCategory, onClose, mobileOpen }:
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onGoToScope}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -375,14 +375,20 @@ function MsWorkbench({
 
   function renderScreen(): JSX.Element {
     switch (stepId) {
-      case "scope": return <ScopeScreen />;
+      case "scope":
+        return (
+          <>
+            <ScopeScreen ccId={ccId} setCcId={setCcId} onAction={flash} stage={stage} setStage={setStage} />
+            {renderDocuments?.()}
+          </>
+        );
       case "categories": return <CategoriesScreen openDrawer={setDrawer} />;
       case "sources": return <SourcesScreen openDrawer={setDrawer} />;
       case "transport": return <TransportScreen openDrawer={setDrawer} />;
       case "sourceterm": return <SourceTermScreen openDrawer={setDrawer} />;
       case "uncert": return <UncertScreen openDrawer={setDrawer} />;
       case "handoff": return <MsHandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} setCcId={setCcId} setStage={setStage} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
+      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} />;
       case "review":
       case "approval": return (
         <InternalReviewScreen
@@ -453,7 +459,7 @@ function MsWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} stage={stage} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} stage={stage} onGoToScope={() => setStepId("scope")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

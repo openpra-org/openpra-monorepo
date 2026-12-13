@@ -71,6 +71,7 @@ function makeAnalysis(): SystemsAnalysis {
         implementsSrs: [],
       },
     ],
+    systemToSafetyFunctionMappings: [],
     systemLogicModels: [{ ...TREE }],
     systemBasicEvents: [],
     systemDependencies: [],
@@ -140,6 +141,15 @@ describe("SY system dialogs", () => {
     mockMutateSy.mockClear();
     mockAnalysis = makeAnalysis();
     jest.mocked(evaluateUncertainty).mockImplementation(praxisUncertainty);
+  });
+
+  it("maps a system to an ES safety function", () => {
+    render(<DrawerContent context={{ kind: "system", id: FREE_ID }} onClose={jest.fn()} />);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /SF-DHR/ }));
+    expect(applyLastMutation().systemToSafetyFunctionMappings).toEqual([
+      expect.objectContaining({ systemReference: FREE_ID, safetyFunctions: ["SF-DHR"] }),
+    ]);
   });
 
   it("switches a system to a system-level model that needs a justification", () => {

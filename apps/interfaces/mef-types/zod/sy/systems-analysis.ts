@@ -683,6 +683,14 @@ export const NomenclatureDesignatorSchema = z.object({
   eventType: z.enum(["HUMAN_ERROR", "TEST_MAINTENANCE", "COMMON_CAUSE_FAILURE"]).optional(),
 });
 
+export const SystemToSafetyFunctionMappingSchema = z.object({
+  uuid: z.string(),
+  systemReference: z.string(),
+  safetyFunctions: z.array(z.string()),
+  eventSequences: z.array(z.string()),
+  implementsSrs: z.array(SRReferenceSchema),
+});
+
 export const LPSDSystemConfigurationSchema = z.object({
   uuid: z.string(),
   systemReference: z.string(),
@@ -773,6 +781,7 @@ const CanonicalSystemsAnalysisSchema = z.object({
   praScope: z.string(),
   linkedWorkbooks: SyLinkedWorkbooksSchema.optional(),
   systemDefinitions: z.array(SystemDefinitionSchema),
+  systemToSafetyFunctionMappings: z.array(SystemToSafetyFunctionMappingSchema),
   systemLogicModels: z.array(SystemLogicModelSchema),
   systemBasicEvents: z.array(SystemBasicEventSchema),
   variableSuccessCriteria: z.array(VariableSuccessCriterionSchema).optional(),

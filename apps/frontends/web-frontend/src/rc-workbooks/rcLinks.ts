@@ -51,11 +51,6 @@ interface LinkedMef<T> {
 }
 
 const RC_LINK_CODES: RcLinkCode[] = ["ES", "MS", "RI"];
-const RC_LINK_ROUTES: Record<RcLinkCode, string> = {
-  ES: "/es-workbooks",
-  MS: "/ms-workbooks",
-  RI: "/ri-workbooks",
-};
 const NO_RC_LINKS: RcLinks = { options: { ES: [], MS: [], RI: [] } };
 const NO_RC_LINKED_DATA: RcLinkedData = {};
 
@@ -166,6 +161,7 @@ function rcStepLinks(rc: RadiologicalConsequenceAnalysis, links: RcLinks, linked
   return {
     ...(es === undefined ? {} : { es: {
       workbookId: es.workbookId,
+      families: es.analysis.eventSequenceFamilies.map((family) => ({ uuid: family.uuid, name: family.name, releaseCategoryIds: family.releaseCategoryIds ?? [], memberSequenceIds: family.memberSequenceIds })),
       categoryIds: rcListedCategoryIds(es.analysis),
     } }),
     ...(linked.ri === undefined || links.riMeasures === undefined ? {} : { riMeasures: links.riMeasures }),
@@ -199,7 +195,6 @@ async function loadRcLinkReplacement(code: RcLinkCode, workbookId: string, rc: R
 
 export {
   RC_LINK_CODES,
-  RC_LINK_ROUTES,
   NO_RC_LINKS,
   NO_RC_LINKED_DATA,
   listRcLinkOptions,

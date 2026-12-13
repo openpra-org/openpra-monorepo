@@ -25,7 +25,6 @@ import { WorkbookChangesInterceptor } from "./workbook-changes.interceptor";
 import { UncertaintyMigrationService } from "./uncertainty-migration.service";
 import { EsNetworkMigrationService } from "./es-network-migration.service";
 import { SyNetworkMigrationService } from "./sy-network-migration.service";
-import { PlantPowerMigrationService } from "./plant-power-migration.service";
 import { SyWorkbook, SyWorkbookSchema } from "../sy-workbooks/sy-workbook.schema";
 import { DaWorkbook, DaWorkbookSchema } from "../da-workbooks/da-workbook.schema";
 import { EsqWorkbook, EsqWorkbookSchema } from "../esq-workbooks/esq-workbook.schema";
@@ -85,7 +84,6 @@ import { UncertaintyService } from "../newly-developed-methods/shared/uncertaint
     UncertaintyMigrationService,
     EsNetworkMigrationService,
     SyNetworkMigrationService,
-    PlantPowerMigrationService,
   ],
   exports: [
     MongooseModule,

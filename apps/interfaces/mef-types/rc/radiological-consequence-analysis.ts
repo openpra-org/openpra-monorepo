@@ -86,6 +86,12 @@ export interface RcLinkedSourceTerm {
   fingerprint?: number;
 }
 
+export interface RcFamilyMapOverride {
+  familyId: string;
+  releaseCategory?: ReleaseCategoryReference;
+  reason?: string;
+}
+
 export interface ReleaseCategoryInputs {
   releaseCategory: ReleaseCategoryReference;
   sourceTerm?: RcSourceTerm;
@@ -107,6 +113,7 @@ export type RcFamilyConsequenceOrigin = "CATEGORY_RESULT" | "OVERRIDE";
 
 export interface RcScope {
   metrics?: RcConsequenceMetric[];
+  metricSelectionApplicationBasis?: string;
   evaluationDecisions?: RcScopeDecision[];
   protectiveActionsModellingDegree: string;
   meteorologyModellingDegree: string;
@@ -136,6 +143,7 @@ export interface ReleaseCategoryToConsequenceAnalysis {
         boundingSite: BoundingSite;
       };
   releaseCategoryInputs: ReleaseCategoryInputs[];
+  familyMapOverrides?: RcFamilyMapOverride[];
   releaseCategoryAndSourceTermReviewed: boolean;
   reviewBasis?: string;
   implementsSrs: SRReference[];

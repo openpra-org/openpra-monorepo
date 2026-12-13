@@ -35,12 +35,6 @@ interface ScChoices {
 
 const SC_LINK_CODES: readonly ScLinkCode[] = ["POS", "IE", "ES"];
 
-const SC_LINK_ROUTES: Record<ScLinkCode, string> = {
-  POS: "/pos-workbooks",
-  IE: "/ie-workbooks",
-  ES: "/es-workbooks",
-};
-
 const EXAMPLE_PREFIX = "example-";
 
 function exampleVariant(id: string): string | undefined {
@@ -146,7 +140,6 @@ function supportingSystems(links: ScLinkedInputs | null, functionId: string): st
 
 export {
   SC_LINK_CODES,
-  SC_LINK_ROUTES,
   choiceLabel,
   listScLinkOptions,
   loadScLinkedInputs,

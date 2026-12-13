@@ -1357,7 +1357,7 @@ type ScopeDraft = {
   siteName: string;
   vendor: string;
   reactorType: string;
-  thermalPower: number;
+  thermalPower: string;
   numberOfModules: number;
   praScope: string;
   capabilityCategory: NonNullable<OtherHazardsPRA["capabilityCategory"]>;
@@ -1371,6 +1371,7 @@ function AnalysisScopeEditor({ onClose }: { onClose: () => void }): JSX.Element 
     name: mef.name,
     vendor: "",
     reactorType: "",
+    thermalPower: "",
     primaryCoolant: "",
     numberOfModules: 1,
   };
@@ -1385,7 +1386,7 @@ function AnalysisScopeEditor({ onClose }: { onClose: () => void }): JSX.Element 
     siteName: identity.siteName ?? mef.analysisBasis.siteBasis?.siteName ?? "",
     vendor: identity.vendor,
     reactorType: identity.reactorType,
-    thermalPower: mef.metadata.plantIdentity?.thermalPower ?? 0,
+    thermalPower: identity.thermalPower,
     numberOfModules: identity.numberOfModules ?? 1,
     praScope: mef.praScope,
     capabilityCategory: mef.capabilityCategory ?? "CC-II",
@@ -1428,7 +1429,7 @@ function AnalysisScopeEditor({ onClose }: { onClose: () => void }): JSX.Element 
         siteName: draft.siteName,
         vendor: draft.vendor,
         reactorType: draft.reactorType,
-        thermalPower: draft.thermalPower > 0 ? draft.thermalPower : undefined,
+        thermalPower: draft.thermalPower,
         numberOfModules: Math.max(1, Math.round(draft.numberOfModules)),
       };
       next.praScope = draft.praScope;
@@ -1531,8 +1532,8 @@ function AnalysisScopeEditor({ onClose }: { onClose: () => void }): JSX.Element 
                 onChange={(value) => setDraft((item) => ({ ...item, reactorType: value }))}
               />
             </Field>
-            <Field label="Thermal power (MWth)">
-              <NumberInput
+            <Field label="Thermal power">
+              <TextInput
                 value={draft.thermalPower}
                 onChange={(value) => setDraft((item) => ({ ...item, thermalPower: value }))}
               />

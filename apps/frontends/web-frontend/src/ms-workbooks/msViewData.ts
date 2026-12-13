@@ -59,12 +59,6 @@ const CAPABILITY_CATEGORIES: CapabilityCategory[] = [
 ];
 
 type Stage = "pre_operational" | "operational";
-
-const PLANT_STAGES: { id: Stage; name: string }[] = [
-  { id: "pre_operational", name: "Pre-operational" },
-  { id: "operational", name: "Operational" },
-];
-
 type ConformanceStatus = "ok" | "warn" | "blocked" | "na";
 
 interface ConformanceItem {
@@ -245,7 +239,6 @@ export {
   MS_PERSONAS,
   MS_PERSONA_STEPS,
   CAPABILITY_CATEGORIES,
-  PLANT_STAGES,
   CONFORMANCE_ITEMS,
   MS_METHODS,
   TIMING_LABELS,

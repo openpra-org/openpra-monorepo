@@ -31,7 +31,7 @@ interface StepHeader {
 function headersFor(stepId: string): StepHeader {
   switch (stepId) {
     case "application": return { area: "", title: "Application" };
-    case "inputs": return { area: "HLR-RI-B", title: "Inputs" };
+    case "inputs": return { area: "", title: "Inputs" };
     case "categories": return { area: "HLR-RI-B", title: "Event Categories" };
     case "fc": return { area: "HLR-RI-B", title: "Frequency-Consequence" };
     case "integrate": return { area: "HLR-RI-B", title: "Integrated Risk" };

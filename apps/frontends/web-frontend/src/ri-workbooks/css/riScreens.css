@@ -249,6 +249,11 @@
 .ri-inputs__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 12px; }
 .ri-inputs__bar .posfield__label { margin: 0; }
 .ri-inputs__count { font-size: 12px; color: var(--color-text-muted); }
+.ri-inputs__bar--split { justify-content: space-between; }
+.ri-inputs__group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.ri-inputs__bar .ri-inputs__filter { width: auto; max-width: 100%; }
+.posnav__btn.ri-form__remove { color: var(--color-error); border-color: var(--color-error-border); background: var(--color-error-soft); }
+.posnav__btn.ri-form__remove:hover:not(:disabled) { color: var(--color-error); border-color: var(--color-error); background: var(--color-error-soft); }
 .ri-form-modal { max-width: 600px; }
 .ri-form-modal .posfield__input, .ri-form-modal .posfield__select { font-size: 12px; line-height: 1.35; padding: 5px 8px; border-radius: 6px; }
 .ri-form-modal .posfield__select { padding-right: 26px; background-position: right 8px center; }

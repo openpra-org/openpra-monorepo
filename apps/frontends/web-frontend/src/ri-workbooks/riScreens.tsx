@@ -1,6 +1,9 @@
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
 import { importedSections } from "interfaces-mef-types/technical-element-handoff";
+import { withEndStateCatalog } from "interfaces-mef-types/es/es-end-states";
+import { type EventSequenceAnalysis } from "interfaces-mef-types/es/event-sequence-analysis";
+import { COUNT_VIEW, TEXT_VIEW, useWorkbookView } from "../workbooks/workbookViewMemory";
 import { Fragment, JSX, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   PUBLISHED_REPORTING_FLOORS,
@@ -14,11 +17,9 @@ import {
   type RiInputConsequence,
   type RiInputContributor,
   type RiInputImportance,
-  type RiManualEntry,
   type RiInputFamily,
   type RiInputs,
   type RiInputSequence,
-  type RiTopEventState,
   type RiskIntegration,
   type RiAbsoluteCriteria,
   type RiResolvedAbsoluteCriteria,
@@ -127,7 +128,6 @@ import {
   absoluteBar,
   metricCoverage,
   withInputsCreated,
-  manualCount,
   withFamilyRenamed,
   withSequenceRenamed,
   withSequenceFamily,
@@ -138,6 +138,7 @@ import {
   countedItems,
   contributorValues,
   contributorTypeLabel,
+  isSscType,
   sscContributors,
   sscOf,
   withSscAssignment,
@@ -1287,10 +1288,24 @@ function ApplicationScreen({ appType, setAppType, openDrawer }: {
   );
 }
 
-// ─── 02 — Inputs (HLR-RI-B) ────────────────────────────────────────────────
-type InputsTab = "families" | "sequences" | "consequences" | "contributors" | "importance" | "checks";
+type InputsTab = "families" | "sequences" | "consequences" | "checks";
 
-const SEQUENCE_PAGE = 50;
+const INPUT_TABS: InputsTab[] = ["families", "sequences", "consequences", "checks"];
+
+const INPUT_ADD: Record<InputsTab, string | undefined> = { families: "Add family", sequences: "Add sequence", consequences: "Add result", checks: undefined };
+
+const INPUT_PAGE = 10;
+
+const EMPTY_INPUTS: RiInputs = { sources: [], families: [], sequences: [], consequences: [] };
+
+interface Nouns {
+  one: string;
+  many: string;
+}
+
+const FAMILY_NOUNS: Nouns = { one: "family", many: "families" };
+const SEQUENCE_NOUNS: Nouns = { one: "sequence", many: "sequences" };
+const CONSEQUENCE_NOUNS: Nouns = { one: "consequence", many: "consequences" };
 
 const DOSE_100_MREM_SV = 0.001;
 
@@ -1305,29 +1320,6 @@ function statText(value: number | undefined): string {
   return value === undefined ? "—" : sciText(value);
 }
 
-function probabilityText(value: number | undefined): string {
-  return value === undefined ? "—" : String(Number(value.toPrecision(4)));
-}
-
-function familySourceText(family: RiInputFamily): string {
-  if (family.manual !== undefined) return "By hand";
-  if (family.overridesLink === true) return "Typed in RI";
-  if (family.frequencySource === "ES") return "ES screening";
-  if (family.quantificationIds.length === 1) return `ESQ ${family.quantificationIds[0] ?? ""}`;
-  if (family.quantificationIds.length > 1) return `ESQ, ${family.quantificationIds.length} parts`;
-  return "—";
-}
-
-function familySourceTitle(family: RiInputFamily): string | undefined {
-  if (family.overridesLink !== true && family.quantificationIds.length > 1) return `Sum of ${family.quantificationIds.join(", ")}. The percentiles use a lognormal approximation.`;
-  return undefined;
-}
-
-function topEventText(events: RiTopEventState[]): string {
-  if (events.length === 0) return "—";
-  return events.map((e) => `${e.event}${e.state === "SUCCESS" ? "✓" : e.state === "FAILURE" ? "✗" : "–"}`).join(" ");
-}
-
 function percentileOf(stats: RiConsequenceStats, percentile: number): number | undefined {
   return stats.percentiles.find((p) => p.percentile === percentile)?.value;
 }
@@ -1336,151 +1328,140 @@ function thresholdText(threshold: number, unit: string): string {
   return unit === "Sv" ? `${Number((threshold * 100000).toPrecision(6))} mrem` : `${threshold} ${unit}`.trim();
 }
 
-const INPUT_SOURCES: { code: "ES" | "ESQ" | "RC"; provides: string }[] = [
-  { code: "ES", provides: "Families and sequences" },
-  { code: "ESQ", provides: "Frequencies, contributors and importance" },
-  { code: "RC", provides: "Consequences" },
-];
+function releaseNamesOf(es: EventSequenceAnalysis | undefined): Map<string, string> {
+  const names = new Map<string, string>();
+  if (es === undefined) return names;
+  for (const definition of withEndStateCatalog(es).endStateDefinitions ?? []) {
+    names.set(definition.code, definition.name);
+    if (definition.releaseCategoryId !== undefined) names.set(definition.releaseCategoryId, definition.name);
+  }
+  return names;
+}
 
-function InputSourcesCard(): JSX.Element {
-  const { ri, upstream } = useRiWorkbook();
-  const inputs = ri.inputs;
-  const links = applicationContextOf(ri).linkedWorkbooks;
-  const typed = inputs === undefined
-    ? 0
-    : inputs.families.filter(frequencyEdited).length + inputs.sequences.filter(frequencyEdited).length + inputs.consequences.filter(consequenceEdited).length;
-  const byHand = manualCount(inputs);
+function useReleaseNames(): Map<string, string> {
+  const { upstream } = useRiWorkbook();
+  const es = upstream.es;
+  return useMemo(() => releaseNamesOf(es), [es]);
+}
 
+function releaseText(ids: string[], names: Map<string, string>): string {
+  return ids.map((id) => names.get(id) ?? id).join(", ");
+}
+
+function familyName(family: RiInputFamily): string {
+  return family.name.trim().length > 0 ? family.name : family.id;
+}
+
+function pageCount(total: number): number {
+  return Math.max(1, Math.ceil(total / INPUT_PAGE));
+}
+
+function pageRows<T>(rows: T[], page: number): T[] {
+  return rows.slice(page * INPUT_PAGE, (page + 1) * INPUT_PAGE);
+}
+
+function InputsBar({ total, page, nouns, onPage, filter, add }: {
+  total: number;
+  page: number;
+  nouns: Nouns;
+  onPage: (page: number) => void;
+  filter?: ReactNode;
+  add?: ReactNode;
+}): JSX.Element | null {
+  const paged = total > INPUT_PAGE;
+  if (!paged && filter === undefined && add === undefined) return null;
+  const first = page * INPUT_PAGE;
   return (
-    <div className="poscard">
-      <div className="poscard__head">
-        <WorkbookSectionHeading title="Source workbooks" level={3} />
-        <RiProvenanceChip>RI-B1</RiProvenanceChip>
+    <div className="ri-inputs__bar ri-inputs__bar--split">
+      <div className="ri-inputs__group">
+        {filter}
+        <span className="ri-inputs__count">
+          {paged ? `${first + 1} to ${Math.min(first + INPUT_PAGE, total)} of ${total} ${nouns.many}` : `${total} ${total === 1 ? nouns.one : nouns.many}`}
+        </span>
       </div>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Source workbooks">
-          <thead><tr><th>Element</th><th>Linked workbook</th><th>Provides</th></tr></thead>
-          <tbody>
-            {INPUT_SOURCES.map((row) => {
-              const id = links[row.code];
-              const name = id === undefined ? "Not linked" : upstream.options[row.code].find((w) => w.id === id)?.name ?? exampleLinkLabel(id) ?? `${row.code} workbook not in this project`;
-              return (
-                <tr key={row.code}>
-                  <td>{row.code}</td>
-                  <td>{name}{(upstream.unavailable ?? []).includes(row.code) && <span className="ri-rowtable__tag">Unavailable</span>}</td>
-                  <td>{row.provides}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <div className="ri-inputs__group">
+        {paged && (
+          <>
+            <button type="button" className="posnav__btn posnav__btn--sm" disabled={page === 0} onClick={() => onPage(page - 1)}>Previous</button>
+            <button type="button" className="posnav__btn posnav__btn--sm" disabled={page >= pageCount(total) - 1} onClick={() => onPage(page + 1)}>Next</button>
+          </>
+        )}
+        {add}
       </div>
-      {(byHand > 0 || typed > 0) && (
-        <p className="ri-inputs__meta">
-          {byHand > 0 ? `${byHand} ${byHand === 1 ? "item is" : "items are"} entered by hand. ` : ""}
-          {typed > 0 ? `${typed} linked ${typed === 1 ? "value is" : "values are"} typed in RI.` : ""}
-        </p>
-      )}
     </div>
   );
 }
 
-function ByHandTag({ manual }: { manual: RiManualEntry | undefined }): JSX.Element | null {
-  return manual === undefined ? null : <span className="ri-rowtable__tag">By hand</span>;
-}
-
-function FamiliesTable({ inputs, openDrawer }: { inputs: RiInputs; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  if (inputs.families.length === 0) return <p className="posmuted">No family yet.</p>;
-  return (
-    <div className="ricriteria__table-wrap">
-      <table className="postable ri-rowtable" aria-label="Event sequence families">
-        <thead>
-          <tr>
-            <th>Family</th><th>Name</th><th>Operating state</th><th>Initiating event</th><th>Release category</th>
-            <th>Frequency from</th><th>Mean</th><th>5th</th><th>50th</th><th>95th</th><th>Sequences</th>
-          </tr>
-        </thead>
-        <tbody>
-          {inputs.families.map((f) => {
-            const tag = !f.included ? "Excluded" : frequencyEdited(f) ? "Typed" : undefined;
-            return (
-              <tr key={f.id} className={f.included ? undefined : "ri-rowtable__muted"}>
-                <td>
-                  <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputFamily", id: f.id })}>{f.id}</button>
-                  {tag !== undefined && <span className="ri-rowtable__tag">{tag}</span>}
-                </td>
-                <td className="ri-rowtable__wrap">{f.name.trim().length > 0 ? f.name : "Unnamed"}</td>
-                <td>{f.plantOperatingStateId.trim().length > 0 ? f.plantOperatingStateId : "—"}</td>
-                <td>{f.initiatingEventId.trim().length > 0 ? f.initiatingEventId : "—"}</td>
-                <td>{f.releaseCategoryIds.length > 0 ? f.releaseCategoryIds.join(", ") : END_STATE_TEXT[f.endState]}</td>
-                <td title={familySourceTitle(f)}>{familySourceText(f)}</td>
-                <td>{statText(f.frequency?.mean)}</td>
-                <td>{statText(f.frequency?.p05)}</td>
-                <td>{statText(f.frequency?.p50)}</td>
-                <td>{statText(f.frequency?.p95)}</td>
-                <td>{f.memberSequenceIds.length}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function SequencesTable({ inputs, openDrawer }: { inputs: RiInputs; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const [family, setFamily] = useState("");
-  const [page, setPage] = useState(0);
-  const filterId = useId();
-  if (inputs.sequences.length === 0) return <p className="posmuted">No sequence yet.</p>;
-  const rows = family === "" ? inputs.sequences : inputs.sequences.filter((s) => s.familyId === family);
-  const pages = Math.max(1, Math.ceil(rows.length / SEQUENCE_PAGE));
-  const current = Math.min(page, pages - 1);
-  const shown = rows.slice(current * SEQUENCE_PAGE, (current + 1) * SEQUENCE_PAGE);
+function FamiliesTable({ inputs, openDrawer, add }: { inputs: RiInputs; openDrawer: (ctx: RiDrawerContext) => void; add?: ReactNode }): JSX.Element {
+  const names = useReleaseNames();
+  const [saved, setPage] = useWorkbookView("inputs.families.page", 0, COUNT_VIEW);
+  const rows = inputs.families;
+  const page = Math.min(saved, pageCount(rows.length) - 1);
+  if (rows.length === 0 && add === undefined) return <p className="posmuted">No family yet.</p>;
   return (
     <>
-      <div className="ri-inputs__bar">
-        <label className="posfield__label" htmlFor={filterId}>Family</label>
-        <select id={filterId} className="posfield__select" value={family} onChange={(e) => { setFamily(e.target.value); setPage(0); }}>
-          <option value="">All families</option>
-          {inputs.families.map((f) => <option key={f.id} value={f.id}>{f.id}</option>)}
-        </select>
-        <span className="ri-inputs__count">
-          {rows.length === 0 ? "No sequences" : `${current * SEQUENCE_PAGE + 1} to ${current * SEQUENCE_PAGE + shown.length} of ${rows.length}`}
-        </span>
-        <button type="button" className="posnav__btn posnav__btn--sm" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</button>
-        <button type="button" className="posnav__btn posnav__btn--sm" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>Next</button>
-      </div>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Event sequences">
-          <thead>
-            <tr>
-              <th>Sequence</th><th>Family</th><th>Operating state</th><th>Initiating event</th><th>Top events</th>
-              <th>End state</th><th>Release category</th><th>Mean</th><th>95th</th><th>Reactors or sources</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((s) => (
-              <tr key={s.id}>
-                <td title={s.name}>
-                  <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputSequence", id: s.id })}>{s.id}</button>
-                  {frequencyEdited(s) && <span className="ri-rowtable__tag">Typed</span>}
-                  <ByHandTag manual={s.manual} />
-                </td>
-                <td>{s.familyId ?? "—"}</td>
-                <td>{s.plantOperatingStateId.trim().length > 0 ? s.plantOperatingStateId : "—"}</td>
-                <td>{s.initiatingEventId.trim().length > 0 ? s.initiatingEventId : "—"}</td>
-                <td className="ri-rowtable__mono">{topEventText(s.topEvents)}</td>
-                <td>{END_STATE_TEXT[s.endState]}</td>
-                <td>{s.releaseCategoryId ?? "—"}</td>
-                <td title={s.frequencySource === "ES" ? "ES screening value" : s.frequencySource === "ESQ" ? "ESQ estimate" : undefined}>{statText(s.frequency?.mean)}</td>
-                <td>{statText(s.frequency?.p95)}</td>
-                <td>{s.reactorSourceCombinations.length > 0 ? s.reactorSourceCombinations.join(", ") : "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <InputsBar total={rows.length} page={page} nouns={FAMILY_NOUNS} onPage={setPage} add={add} />
+      {rows.length > 0 && (
+        <div className="ricriteria__table-wrap">
+          <table className="postable ri-rowtable" aria-label="Event sequence families">
+            <thead><tr><th>Family</th><th>Release category</th><th>Mean</th></tr></thead>
+            <tbody>
+              {pageRows(rows, page).map((f) => (
+                <tr key={f.id} className={f.included ? undefined : "ri-rowtable__muted"}>
+                  <td className="ri-rowtable__wrap">
+                    <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputFamily", id: f.id })}>{familyName(f)}</button>
+                  </td>
+                  <td className="ri-rowtable__wrap">{f.releaseCategoryIds.length > 0 ? releaseText(f.releaseCategoryIds, names) : END_STATE_TEXT[f.endState]}</td>
+                  <td>{statText(f.frequency?.mean)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+function SequencesTable({ inputs, openDrawer, add }: { inputs: RiInputs; openDrawer: (ctx: RiDrawerContext) => void; add?: ReactNode }): JSX.Element {
+  const [family, setFamily] = useWorkbookView("inputs.sequences.family", "", TEXT_VIEW);
+  const [saved, setPage] = useWorkbookView("inputs.sequences.page", 0, COUNT_VIEW);
+  const filterId = useId();
+  if (inputs.sequences.length === 0 && add === undefined) return <p className="posmuted">No sequence yet.</p>;
+  const families = new Map(inputs.families.map((f): [string, string] => [f.id, familyName(f)]));
+  const chosen = families.has(family) ? family : "";
+  const rows = chosen === "" ? inputs.sequences : inputs.sequences.filter((s) => s.familyId === chosen);
+  const page = Math.min(saved, pageCount(rows.length) - 1);
+  const filter = inputs.sequences.length === 0 ? undefined : (
+    <>
+      <label className="posfield__label" htmlFor={filterId}>Family</label>
+      <select id={filterId} className="posfield__select ri-inputs__filter" value={chosen} onChange={(e) => { setFamily(e.target.value); setPage(0); }}>
+        <option value="">All families</option>
+        {inputs.families.map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
+      </select>
+    </>
+  );
+  return (
+    <>
+      <InputsBar total={rows.length} page={page} nouns={SEQUENCE_NOUNS} onPage={setPage} filter={filter} add={add} />
+      {rows.length > 0 && (
+        <div className="ricriteria__table-wrap">
+          <table className="postable ri-rowtable" aria-label="Event sequences">
+            <thead><tr><th>Sequence</th><th>Family</th><th>Mean</th></tr></thead>
+            <tbody>
+              {pageRows(rows, page).map((s) => (
+                <tr key={s.id}>
+                  <td title={s.name}>
+                    <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputSequence", id: s.id })}>{s.id}</button>
+                  </td>
+                  <td className="ri-rowtable__wrap">{s.familyId === undefined ? "—" : families.get(s.familyId) ?? s.familyId}</td>
+                  <td>{statText(s.frequency?.mean)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }
@@ -1491,49 +1472,43 @@ function chanceAbove100Mrem(c: RiInputConsequence): number | undefined {
   return c.statistics.exceedances.find((x) => Math.abs(x.threshold * factor - DOSE_100_MREM_SV * 100) <= 1e-9)?.probability;
 }
 
-function ConsequencesTable({ inputs, measures, openDrawer }: { inputs: RiInputs; measures: ConsequenceMeasure[]; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
+function meanWithUnit(c: RiInputConsequence): string {
+  if (c.statistics.mean === undefined) return "—";
+  return c.unit.length > 0 ? `${sciText(c.statistics.mean)} ${c.unit}` : sciText(c.statistics.mean);
+}
+
+function ConsequencesTable({ inputs, measures, openDrawer, add }: { inputs: RiInputs; measures: ConsequenceMeasure[]; openDrawer: (ctx: RiDrawerContext) => void; add?: ReactNode }): JSX.Element {
   const { ri } = useRiWorkbook();
+  const names = useReleaseNames();
+  const [saved, setPage] = useWorkbookView("inputs.consequences.page", 0, COUNT_VIEW);
   const gaps = measuresWithoutResults(ri);
   const order = (c: RiInputConsequence): number => {
     const index = measures.findIndex((m) => m.name === c.measure);
     return index < 0 ? measures.length : index;
   };
   const rows = [...inputs.consequences].sort((a, b) => a.releaseCategoryId.localeCompare(b.releaseCategoryId, undefined, { numeric: true }) || order(a) - order(b));
+  const page = Math.min(saved, pageCount(rows.length) - 1);
   return (
     <>
+      <InputsBar total={rows.length} page={page} nouns={CONSEQUENCE_NOUNS} onPage={setPage} add={add} />
       {rows.length === 0 ? (
-        <p className="posmuted">No result yet.</p>
+        add === undefined && <p className="posmuted">No result yet.</p>
       ) : (
         <div className="ricriteria__table-wrap">
           <table className="postable ri-rowtable" aria-label="Consequences by release category">
-            <thead>
-              <tr>
-                <th>Release category</th><th>Measure</th><th>Unit</th><th>Mean</th><th>5th</th><th>50th</th><th>95th</th>
-                <th>Chance above 100 mrem</th><th>Used by</th>
-              </tr>
-            </thead>
+            <thead><tr><th>Release category</th><th>Measure</th><th>Mean</th></tr></thead>
             <tbody>
-              {rows.map((c) => {
-                const users = inputs.families.filter((f) => f.included && f.releaseCategoryIds.includes(c.releaseCategoryId)).map((f) => f.id);
-                const dose = remPerUnit(c.unit) !== undefined;
-                return (
-                  <tr key={consequenceKey(c)}>
-                    <td>
-                      <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputConsequence", id: consequenceKey(c) })}>{c.releaseCategoryId.trim().length > 0 ? c.releaseCategoryId : "No category"}</button>
-                      {consequenceEdited(c) && <span className="ri-rowtable__tag">Typed</span>}
-                      <ByHandTag manual={c.manual} />
-                    </td>
-                    <td className="ri-rowtable__wrap">{c.measure}</td>
-                    <td>{c.unit.length > 0 ? c.unit : "—"}</td>
-                    <td>{statText(c.statistics.mean)}</td>
-                    <td>{statText(percentileOf(c.statistics, 5))}</td>
-                    <td>{statText(percentileOf(c.statistics, 50))}</td>
-                    <td>{statText(percentileOf(c.statistics, 95))}</td>
-                    <td>{dose ? probabilityText(chanceAbove100Mrem(c)) : "—"}</td>
-                    <td className="ri-rowtable__wrap">{users.length > 0 ? countedItems(users, 4) : "—"}</td>
-                  </tr>
-                );
-              })}
+              {pageRows(rows, page).map((c) => (
+                <tr key={consequenceKey(c)}>
+                  <td className="ri-rowtable__wrap">
+                    <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputConsequence", id: consequenceKey(c) })}>
+                      {c.releaseCategoryId.trim().length > 0 ? names.get(c.releaseCategoryId) ?? c.releaseCategoryId : "No category"}
+                    </button>
+                  </td>
+                  <td className="ri-rowtable__wrap">{c.measure}</td>
+                  <td>{meanWithUnit(c)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -1541,7 +1516,6 @@ function ConsequencesTable({ inputs, measures, openDrawer }: { inputs: RiInputs;
       {gaps.length > 0 && (
         <>
           <h4 className="ri-step__subhead">Measures without results</h4>
-          <p className="ri-step__note">These measures have no result for any release family. Record why, so the gap is documented rather than an error.</p>
           <div className="ricriteria__table-wrap">
             <table className="postable ri-rowtable" aria-label="Measures without results">
               <thead><tr><th>Measure</th><th>Families without a result</th><th>Why they are not available</th></tr></thead>
@@ -1565,61 +1539,6 @@ function ConsequencesTable({ inputs, measures, openDrawer }: { inputs: RiInputs;
   );
 }
 
-function ContributorInputsTable({ inputs, openDrawer }: { inputs: RiInputs; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const rows = inputs.contributors ?? [];
-  if (rows.length === 0) return <p className="posmuted">No contributor yet.</p>;
-  return (
-    <div className="ricriteria__table-wrap">
-      <table className="postable ri-rowtable" aria-label="Contributors">
-        <thead><tr><th>Contributor</th><th>Type</th><th>Family</th><th>Share of the family</th><th>From</th></tr></thead>
-        <tbody>
-          {rows.map((c, index) => (
-            <tr key={`${c.quantificationId}:${c.name}:${index}`}>
-              <td className="ri-rowtable__wrap">
-                {c.manual === undefined ? c.name : (
-                  <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputContributor", id: c.quantificationId })}>{c.name.trim().length > 0 ? c.name : "Unnamed contributor"}</button>
-                )}
-              </td>
-              <td>{contributorKindText(c.type)}</td>
-              <td>{c.familyId}</td>
-              <td>{c.manual === undefined ? `${shareText(c.fraction)} of ${c.quantificationId}` : shareText(c.fraction)}</td>
-              <td>{c.manual === undefined ? "ESQ" : "By hand"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function ImportanceInputsTable({ inputs, openDrawer }: { inputs: RiInputs; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const rows = inputs.importance ?? [];
-  if (rows.length === 0) return <p className="posmuted">No importance measure yet.</p>;
-  return (
-    <div className="ricriteria__table-wrap">
-      <table className="postable ri-rowtable" aria-label="Importance measures">
-        <thead><tr><th>Entity</th><th>Type</th><th>Scope</th><th>Fussell-Vesely</th><th>RAW</th><th>From</th></tr></thead>
-        <tbody>
-          {rows.map((m, index) => (
-            <tr key={`${m.analysisId}:${m.entity}:${index}`}>
-              <td className="ri-rowtable__wrap">
-                {m.manual === undefined ? m.entity : (
-                  <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputImportance", id: m.analysisId })}>{m.entity.trim().length > 0 ? m.entity : "Unnamed entity"}</button>
-                )}
-              </td>
-              <td>{IMPORTANCE_TYPE_LABELS[m.entityType] ?? m.entityType}</td>
-              <td>{m.scope === "OVERALL" ? "Overall" : m.scope === "PER_FAMILY" ? `Family ${m.familyRef ?? ""}` : `Sequence ${m.sequenceRef ?? ""}`}</td>
-              <td>{importanceNumber(m.fussellVesely)}</td>
-              <td>{importanceNumber(m.riskAchievementWorth)}</td>
-              <td>{m.manual === undefined ? "ESQ" : "By hand"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 function ChecksTable({ findings, openDrawer }: { findings: RiInputFinding[]; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
   const { editable, mutateRi } = useRiWorkbook();
   if (findings.length === 0) return <p className="posmuted">Every check passes.</p>;
@@ -1634,7 +1553,7 @@ function ChecksTable({ findings, openDrawer }: { findings: RiInputFinding[]; ope
             return (
               <tr key={`${f.check}:${f.item}:${index}`}>
                 <td className={`ri-severity ri-severity--${f.severity}`}>{SEVERITY_TEXT[f.severity]}</td>
-                <td>{f.check}</td>
+                <td className="ri-rowtable__wrap">{f.check}</td>
                 <td>
                   {target === undefined ? f.item : (
                     <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: target.kind, id: target.id })}>{f.item}</button>
@@ -1655,15 +1574,6 @@ function ChecksTable({ findings, openDrawer }: { findings: RiInputFinding[]; ope
   );
 }
 
-const INPUT_TAB_HEADS: Record<InputsTab, { title: string; sr: string; add?: string }> = {
-  families: { title: "Event sequence families", sr: "RI-B1", add: "Add family" },
-  sequences: { title: "Event sequences", sr: "RI-B5", add: "Add sequence" },
-  consequences: { title: "Consequences by release category", sr: "RI-B1", add: "Add result" },
-  contributors: { title: "Contributors", sr: "RI-B6", add: "Add contributor" },
-  importance: { title: "Importance measures", sr: "RI-B6", add: "Add measure" },
-  checks: { title: "Data checks", sr: "RI-B1 · B4 · B5" },
-};
-
 function doseUnitOf(measure: ConsequenceMeasure | undefined): string {
   if (measure?.quantity === undefined) return "";
   return rcMetricUnit({ quantity: measure.quantity, customUnit: measure.customUnit });
@@ -1671,7 +1581,8 @@ function doseUnitOf(measure: ConsequenceMeasure | undefined): string {
 
 function InputsScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
   const { ri, editable, mutateRi } = useRiWorkbook();
-  const [tab, setTab] = useState<InputsTab>("families");
+  const [saved, setTab] = useWorkbookView("inputs.tab", "families", TEXT_VIEW);
+  const tab = INPUT_TABS.find((t) => t === saved) ?? "families";
   const tabId = useId();
   const inputs = ri.inputs;
   const links = applicationContextOf(ri).linkedWorkbooks;
@@ -1679,8 +1590,6 @@ function InputsScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => vo
     families: links.ES,
     sequences: links.ES,
     consequences: links.RC,
-    contributors: links.ESQ,
-    importance: links.ESQ,
     checks: undefined,
   };
   const findings = riInputChecks(ri);
@@ -1689,15 +1598,12 @@ function InputsScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => vo
     { id: "families", label: `Families${count(inputs?.families.length ?? 0)}` },
     { id: "sequences", label: `Sequences${count(inputs?.sequences.length ?? 0)}` },
     { id: "consequences", label: `Consequences${count(inputs?.consequences.length ?? 0)}` },
-    { id: "contributors", label: `Contributors${count(inputs?.contributors?.length ?? 0)}` },
-    { id: "importance", label: `Importance${count(inputs?.importance?.length ?? 0)}` },
     { id: "checks", label: `Checks${count(findings.length)}` },
   ];
-  const head = INPUT_TAB_HEADS[tab];
 
   function add(): void {
     if (!editable) return;
-    const current = ri.inputs ?? { sources: [], families: [], sequences: [], consequences: [] };
+    const current = ri.inputs ?? EMPTY_INPUTS;
     if (tab === "families") {
       const id = nextId("FAM", current.families.map((f) => f.id));
       const family: RiInputFamily = { id, name: "", plantOperatingStateId: "", initiatingEventId: "", releaseCategoryIds: [], endState: EndState.RADIONUCLIDE_RELEASE, memberSequenceIds: [], quantificationIds: [], included: true, manual: { source: "" } };
@@ -1714,46 +1620,28 @@ function InputsScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => vo
       const consequence: RiInputConsequence = { releaseCategoryId: "", measure: measure?.name ?? "", rcMetricId: key, unit: doseUnitOf(measure), statistics: { percentiles: [], exceedances: [] }, manual: { source: "" } };
       mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, consequences: [...i.consequences, consequence] })));
       openDrawer({ kind: "inputConsequence", id: `manual:${key}` });
-    } else if (tab === "contributors") {
-      const key = nextId("C", (current.contributors ?? []).filter((c) => c.manual !== undefined).map((c) => c.quantificationId));
-      const contributor: RiInputContributor = { familyId: current.families[0]?.id ?? "", quantificationId: key, quantificationMean: 0, name: "", type: "BASIC_EVENT", fraction: 0, manual: { source: "" } };
-      mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, contributors: [...(i.contributors ?? []), contributor] })));
-      openDrawer({ kind: "inputContributor", id: key });
-    } else if (tab === "importance") {
-      const key = nextId("I", (current.importance ?? []).filter((m) => m.manual !== undefined).map((m) => m.analysisId));
-      const measure: RiInputImportance = { analysisId: key, scope: "OVERALL", entityType: "BASIC_EVENT", entity: "", manual: { source: "" } };
-      mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, importance: [...(i.importance ?? []), measure] })));
-      openDrawer({ kind: "inputImportance", id: key });
     }
   }
 
+  const addLabel = INPUT_ADD[tab];
+  const addButton = editable && addLabel !== undefined && owner[tab] === undefined
+    ? <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={add}>{addLabel}</button>
+    : undefined;
+  const shown = inputs ?? EMPTY_INPUTS;
+
   return (
     <div className="ri-step">
-      <InputSourcesCard />
       <RiTabs label="Input sections" tabs={tabs} active={tab} onChange={setTab} idBase={tabId} className="ri-step__tabs" />
       <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
         <div className="poscard">
-          <div className="poscard__head">
-            <WorkbookSectionHeading title={head.title} level={3} />
-            <div className="posrow" style={{ gap: 10 }}>
-              <RiProvenanceChip>{head.sr}</RiProvenanceChip>
-              {editable && head.add !== undefined && owner[tab] === undefined && (
-                <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={add}><RIIcon.Plus /> {head.add}</button>
-              )}
-            </div>
-          </div>
-          {inputs === undefined ? (
+          {inputs === undefined && addButton === undefined ? (
             <p className="posmuted">Nothing is linked or entered yet.</p>
           ) : tab === "families" ? (
-            <FamiliesTable inputs={inputs} openDrawer={openDrawer} />
+            <FamiliesTable inputs={shown} openDrawer={openDrawer} add={addButton} />
           ) : tab === "sequences" ? (
-            <SequencesTable inputs={inputs} openDrawer={openDrawer} />
+            <SequencesTable inputs={shown} openDrawer={openDrawer} add={addButton} />
           ) : tab === "consequences" ? (
-            <ConsequencesTable inputs={inputs} measures={ri.scopeDefinition.consequenceMeasures} openDrawer={openDrawer} />
-          ) : tab === "contributors" ? (
-            <ContributorInputsTable inputs={inputs} openDrawer={openDrawer} />
-          ) : tab === "importance" ? (
-            <ImportanceInputsTable inputs={inputs} openDrawer={openDrawer} />
+            <ConsequencesTable inputs={shown} measures={ri.scopeDefinition.consequenceMeasures} openDrawer={openDrawer} add={addButton} />
           ) : (
             <ChecksTable findings={findings} openDrawer={openDrawer} />
           )}
@@ -1908,7 +1796,7 @@ function InputFamilyDrawer({ id, onClose, onRetarget }: { id: string; onClose: (
   const states = ri.scopeDefinition.plantOperatingStateRefs;
   return (
     <>
-      <DrawerHead cap="Event sequence family · RI-B1" title={family.name.trim().length > 0 ? `${family.id} · ${family.name}` : family.id} onClose={onClose} />
+      <DrawerHead cap="Event sequence family" title={familyName(family)} onClose={onClose} />
       <div className="modal__body ri-form">
         {manual && (
           <>
@@ -1964,7 +1852,7 @@ function InputFamilyDrawer({ id, onClose, onRetarget }: { id: string; onClose: (
         {!manual && (typed || !linkedRow) && <ReasonRow value={family.changeReason ?? ""} disabled={dis} onChange={(changeReason) => patch({ changeReason })} />}
       </div>
       <FormFoot onClose={onClose}>
-        {editable && manual && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove family</button>}
+        {editable && manual && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove family</button>}
         {editable && !manual && !linkedRow && frequencyEdited(family) && (
           <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => patch({ frequency: family.imported === undefined ? undefined : { ...family.imported }, changeReason: undefined })}>Restore imported values</button>
         )}
@@ -2007,7 +1895,7 @@ function InputSequenceDrawer({ id, onClose, onRetarget }: { id: string; onClose:
   const failed = sequence.topEvents.filter((e) => e.state === "FAILURE").map((e) => e.event);
   return (
     <>
-      <DrawerHead cap="Event sequence · RI-B5" title={sequence.id} onClose={onClose} />
+      <DrawerHead cap="Event sequence" title={sequence.id} onClose={onClose} />
       <div className="modal__body ri-form">
         {manual && (
           <>
@@ -2021,7 +1909,7 @@ function InputSequenceDrawer({ id, onClose, onRetarget }: { id: string; onClose:
               <select id={fid("family")} className="posfield__select" value={sequence.familyId ?? ""} disabled={dis}
                 onChange={(e) => { if (!editable) return; const value = e.target.value; mutateRi((d) => withSequenceFamily(d, id, value.length === 0 ? undefined : value)); }}>
                 <option value="">No family</option>
-                {(ri.inputs?.families ?? []).map((f) => <option key={f.id} value={f.id}>{f.id}</option>)}
+                {(ri.inputs?.families ?? []).map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
               </select>
             </FormRow>
             <FormRow label="Operating state" htmlFor={fid("state")}>
@@ -2078,7 +1966,7 @@ function InputSequenceDrawer({ id, onClose, onRetarget }: { id: string; onClose:
         {!manual && (typed || !linkedRow) && <ReasonRow value={sequence.changeReason ?? ""} disabled={dis} onChange={(changeReason) => patch({ changeReason })} />}
       </div>
       <FormFoot onClose={onClose}>
-        {editable && manual && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove sequence</button>}
+        {editable && manual && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove sequence</button>}
         {editable && !manual && !linkedRow && frequencyEdited(sequence) && (
           <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => patch({ frequency: sequence.imported === undefined ? undefined : { ...sequence.imported }, changeReason: undefined })}>Restore imported values</button>
         )}
@@ -2104,6 +1992,7 @@ function withChanceAbove100Mrem(stats: RiConsequenceStats, unit: string, value: 
 function InputConsequenceDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
   const { ri, editable, mutateRi, upstream } = useRiWorkbook();
   const fieldId = useId();
+  const names = useReleaseNames();
   const item = ri.inputs?.consequences.find((c) => consequenceKey(c) === id);
   if (item === undefined) return null;
   const stats = item.statistics;
@@ -2136,7 +2025,7 @@ function InputConsequenceDrawer({ id, onClose }: { id: string; onClose: () => vo
   const dose = remPerUnit(item.unit) !== undefined;
   return (
     <>
-      <DrawerHead cap="Consequence result · RI-B1" title={`${item.releaseCategoryId.trim().length > 0 ? item.releaseCategoryId : "No category"} · ${item.measure}`} onClose={onClose} />
+      <DrawerHead cap="Consequence result" title={`${item.releaseCategoryId.trim().length > 0 ? names.get(item.releaseCategoryId) ?? item.releaseCategoryId : "No category"} · ${item.measure}`} onClose={onClose} />
       <div className="modal__body ri-form">
         {manual && (
           <>
@@ -2216,7 +2105,7 @@ function InputConsequenceDrawer({ id, onClose }: { id: string; onClose: () => vo
         {!manual && (typed || !linkedRow) && <ReasonRow value={item.changeReason ?? ""} disabled={dis} onChange={(changeReason) => patch({ changeReason })} />}
       </div>
       <FormFoot onClose={onClose}>
-        {editable && manual && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove result</button>}
+        {editable && manual && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove result</button>}
         {editable && !manual && !linkedRow && consequenceEdited(item) && item.imported !== undefined && (
           <button
             type="button"
@@ -2249,6 +2138,8 @@ function InputContributorDrawer({ id, onClose }: { id: string; onClose: () => vo
   if (item === undefined) return null;
   const dis = !editable;
   const fid = (name: string): string => `${fieldId}-${name}`;
+  const known = [...new Set((ri.sscAssignments ?? []).map((a) => a.ssc).filter((s) => s.trim().length > 0))].sort();
+  const name = item.name;
   function patch(next: Partial<RiInputContributor>): void {
     if (!editable) return;
     mutateRi((d) => withInputs(d, (inputs) => ({ ...inputs, contributors: (inputs.contributors ?? []).map((c) => (c.manual !== undefined && c.quantificationId === id ? { ...c, ...next } : c)) })));
@@ -2260,7 +2151,7 @@ function InputContributorDrawer({ id, onClose }: { id: string; onClose: () => vo
   }
   return (
     <>
-      <DrawerHead cap="Contributor · RI-B6" title={item.name.trim().length > 0 ? item.name : "Unnamed contributor"} onClose={onClose} />
+      <DrawerHead cap="Contributor" title={item.name.trim().length > 0 ? item.name : "Unnamed contributor"} onClose={onClose} />
       <div className="modal__body ri-form">
         <FormRow label="Name" htmlFor={fid("name")}>
           <WorkbookInput id={fid("name")} className="posfield__input" value={item.name} disabled={dis} onChange={(e) => patch({ name: e.target.value })} />
@@ -2270,9 +2161,28 @@ function InputContributorDrawer({ id, onClose }: { id: string; onClose: () => vo
             {Object.entries(CONTRIBUTOR_TYPE_SINGULAR).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </FormRow>
+        {isSscType(item.type) && (
+          <FormRow label="SSC" htmlFor={fid("ssc")}>
+            <WorkbookInput
+              id={fid("ssc")}
+              className="posfield__input"
+              list={fid("known")}
+              value={sscOf(ri, name) ?? ""}
+              disabled={dis}
+              onChange={(e) => {
+                if (!editable) return;
+                const ssc = e.target.value;
+                mutateRi((d) => withSscAssignment(d, name, ssc));
+              }}
+            />
+            <datalist id={fid("known")}>
+              {known.map((option) => <option key={option} value={option} />)}
+            </datalist>
+          </FormRow>
+        )}
         <FormRow label="Family" htmlFor={fid("family")}>
           <select id={fid("family")} className="posfield__select" value={item.familyId} disabled={dis} onChange={(e) => patch({ familyId: e.target.value })}>
-            {(ri.inputs?.families ?? []).map((f) => <option key={f.id} value={f.id}>{f.id}</option>)}
+            {(ri.inputs?.families ?? []).map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
           </select>
         </FormRow>
         <StatGridRow
@@ -2283,7 +2193,7 @@ function InputContributorDrawer({ id, onClose }: { id: string; onClose: () => vo
         <SourceRow value={item.manual?.source ?? ""} disabled={dis} onChange={(source) => patch({ manual: { source } })} />
       </div>
       <FormFoot onClose={onClose}>
-        {editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove contributor</button>}
+        {editable && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove contributor</button>}
       </FormFoot>
     </>
   );
@@ -2327,7 +2237,7 @@ function InputImportanceDrawer({ id, onClose }: { id: string; onClose: () => voi
   }
   return (
     <>
-      <DrawerHead cap="Importance measure · RI-B6" title={item.entity.trim().length > 0 ? item.entity : "Unnamed entity"} onClose={onClose} />
+      <DrawerHead cap="Importance measure" title={item.entity.trim().length > 0 ? item.entity : "Unnamed entity"} onClose={onClose} />
       <div className="modal__body ri-form">
         <FormRow label="Entity" htmlFor={fid("entity")}>
           <WorkbookInput id={fid("entity")} className="posfield__input" value={item.entity} disabled={dis} onChange={(e) => patch({ entity: e.target.value })} />
@@ -2346,7 +2256,7 @@ function InputImportanceDrawer({ id, onClose }: { id: string; onClose: () => voi
         {item.scope === "PER_FAMILY" && (
           <FormRow label="Family" htmlFor={fid("family")}>
             <select id={fid("family")} className="posfield__select" value={item.familyRef ?? ""} disabled={dis} onChange={(e) => patch({ familyRef: e.target.value })}>
-              {(ri.inputs?.families ?? []).map((f) => <option key={f.id} value={f.id}>{f.id}</option>)}
+              {(ri.inputs?.families ?? []).map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
             </select>
           </FormRow>
         )}
@@ -2363,7 +2273,7 @@ function InputImportanceDrawer({ id, onClose }: { id: string; onClose: () => voi
         <SourceRow value={item.manual?.source ?? ""} disabled={dis} onChange={(source) => patch({ manual: { source } })} />
       </div>
       <FormFoot onClose={onClose}>
-        {editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove measure</button>}
+        {editable && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove measure</button>}
       </FormFoot>
     </>
   );
@@ -2377,7 +2287,7 @@ function InputGapDrawer({ id, onClose }: { id: string; onClose: () => void }): J
   const reason = inputs.unavailable?.find((u) => u.measure === id)?.reason ?? "";
   return (
     <>
-      <DrawerHead cap="Measure without results · RI-B1" title={id} onClose={onClose} />
+      <DrawerHead cap="Measure without results" title={id} onClose={onClose} />
       <div className="modal__body ri-form">
         <FormRow label="Why they are not available" htmlFor={fieldId} top>
           <WorkbookTextarea
@@ -3751,11 +3661,30 @@ function BreakdownView({ metric }: { metric: RiIntegratedMetric }): JSX.Element 
   );
 }
 
+interface ContributorRow {
+  name: string;
+  type: string;
+  typedId?: string;
+}
+
+function contributorRows(ri: RiskIntegration): ContributorRow[] {
+  const rows = new Map<string, ContributorRow>();
+  for (const c of sscContributors(ri)) rows.set(c.name, { name: c.name, type: c.type });
+  for (const record of ri.inputs?.contributors ?? []) {
+    if (record.manual === undefined) continue;
+    const row = rows.get(record.name);
+    if (row === undefined) rows.set(record.name, { name: record.name, type: record.type, typedId: record.quantificationId });
+    else if (row.typedId === undefined) rows.set(record.name, { ...row, typedId: record.quantificationId });
+  }
+  return [...rows.values()];
+}
+
 function ComponentGroupsView({ metric, openDrawer }: { metric: RiIntegratedMetric; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
   const { ri } = useRiWorkbook();
-  if (ri.inputs?.contributors === undefined) return <p className="posmuted">Step 02 has no contributors yet.</p>;
-  const contributors = sscContributors(ri);
-  if (contributors.length === 0) return <p className="posmuted">ESQ reports no equipment or common-cause contributor to group.</p>;
+  const contributors = contributorRows(ri);
+  if (contributors.length === 0) {
+    return <p className="posmuted">{applicationContextOf(ri).linkedWorkbooks.ESQ === undefined ? "No contributor yet." : "ESQ reports no equipment or common-cause contributor to group."}</p>;
+  }
   const groups = sscGroups(ri, metric);
   const values = contributorValues(ri, metric);
   const share = (value: number): string => (metric.total > 0 ? shareText(value / metric.total) : "—");
@@ -3783,13 +3712,21 @@ function ComponentGroupsView({ metric, openDrawer }: { metric: RiIntegratedMetri
           <thead><tr><th>Contributor</th><th>Type</th><th>SSC</th><th>Contribution</th><th>Share</th></tr></thead>
           <tbody>
             {contributors.map((c) => {
-              const ssc = sscOf(ri, c.name);
+              const typedId = c.typedId;
               const value = values.get(c.name)?.value ?? 0;
               return (
                 <tr key={c.name}>
-                  <td className="ri-rowtable__wrap"><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "sscAssignment", id: c.name })}>{c.name}</button></td>
+                  <td className="ri-rowtable__wrap">
+                    <button
+                      type="button"
+                      className="ri-rowtable__name"
+                      onClick={() => openDrawer(typedId === undefined ? { kind: "sscAssignment", id: c.name } : { kind: "inputContributor", id: typedId })}
+                    >
+                      {c.name.trim().length > 0 ? c.name : "Unnamed contributor"}
+                    </button>
+                  </td>
                   <td>{contributorTypeLabel(c.type)}</td>
-                  <td>{ssc ?? NOT_ASSIGNED}</td>
+                  <td>{isSscType(c.type) ? sscOf(ri, c.name) ?? NOT_ASSIGNED : "—"}</td>
                   <td>{totalText(value)}</td>
                   <td>{share(value)}</td>
                 </tr>
@@ -3802,11 +3739,12 @@ function ComponentGroupsView({ metric, openDrawer }: { metric: RiIntegratedMetri
   );
 }
 
-function ImportanceView(): JSX.Element {
+function ImportanceView({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
   const { ri } = useRiWorkbook();
-  if (ri.inputs?.importance === undefined) return <p className="posmuted">Step 02 has no importance measures yet.</p>;
   const rows = importanceRows(ri);
-  if (rows.length === 0) return <p className="posmuted">ESQ reports no importance measures.</p>;
+  if (rows.length === 0) {
+    return <p className="posmuted">{applicationContextOf(ri).linkedWorkbooks.ESQ === undefined ? "No importance measure yet." : "ESQ reports no importance measures."}</p>;
+  }
   const relative = criteriaSetOf(ri).relative;
   const fixed = appTypeFromMef(ri) === "fixed_risk_target";
   return (
@@ -3821,7 +3759,11 @@ function ImportanceView(): JSX.Element {
               const scope = e.scope === "OVERALL" ? "Overall" : e.scope === "PER_FAMILY" ? `Family ${e.familyRef ?? ""}` : `Sequence ${e.sequenceRef ?? ""}`;
               return (
                 <tr key={`${e.analysisId}:${e.entity}:${index}`}>
-                  <td className="ri-rowtable__wrap">{e.entity}</td>
+                  <td className="ri-rowtable__wrap">
+                    {e.manual === undefined ? e.entity : (
+                      <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputImportance", id: e.analysisId })}>{e.entity.trim().length > 0 ? e.entity : "Unnamed entity"}</button>
+                    )}
+                  </td>
                   <td>{IMPORTANCE_TYPE_LABELS[e.entityType] ?? e.entityType}</td>
                   <td>{scope}</td>
                   <td>{importanceNumber(e.fussellVesely)}</td>
@@ -3870,7 +3812,7 @@ function SscAssignmentDrawer({ id, onClose }: { id: string; onClose: () => void 
 }
 
 function ContributorsScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri } = useRiWorkbook();
+  const { ri, editable, mutateRi } = useRiWorkbook();
   const [tab, setTab] = useState<ContributorsTab>("breakdown");
   const [choice, setChoice] = useState("");
   const tabId = useId();
@@ -3883,6 +3825,34 @@ function ContributorsScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext)
     { id: "importance", label: "Importance" },
   ];
   const head = CONTRIBUTOR_TAB_HEADS[tab];
+  const typing = editable && imported && applicationContextOf(ri).linkedWorkbooks.ESQ === undefined;
+  const grouping = metric !== undefined && metricCoverage(metric) !== "none";
+
+  function addContributor(): void {
+    const current = ri.inputs;
+    if (!typing || current === undefined) return;
+    const key = nextId("C", (current.contributors ?? []).filter((c) => c.manual !== undefined).map((c) => c.quantificationId));
+    const contributor: RiInputContributor = { familyId: current.families[0]?.id ?? "", quantificationId: key, quantificationMean: 0, name: "", type: "BASIC_EVENT", fraction: 0, manual: { source: "" } };
+    mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, contributors: [...(i.contributors ?? []), contributor] })));
+    openDrawer({ kind: "inputContributor", id: key });
+  }
+
+  function addMeasure(): void {
+    const current = ri.inputs;
+    if (!typing || current === undefined) return;
+    const key = nextId("I", (current.importance ?? []).filter((m) => m.manual !== undefined).map((m) => m.analysisId));
+    const measure: RiInputImportance = { analysisId: key, scope: "OVERALL", entityType: "BASIC_EVENT", entity: "", manual: { source: "" } };
+    mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, importance: [...(i.importance ?? []), measure] })));
+    openDrawer({ kind: "inputImportance", id: key });
+  }
+
+  const add = !typing
+    ? undefined
+    : tab === "groups" && grouping
+      ? <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addContributor}>Add contributor</button>
+      : tab === "importance"
+        ? <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addMeasure}>Add measure</button>
+        : undefined;
 
   return (
     <div className="ri-step">
@@ -3891,12 +3861,15 @@ function ContributorsScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext)
         <div className="poscard">
           <div className="poscard__head">
             <WorkbookSectionHeading title={head.title} level={3} />
-            <RiProvenanceChip>{head.sr}</RiProvenanceChip>
+            <div className="posrow">
+              <RiProvenanceChip>{head.sr}</RiProvenanceChip>
+              {add}
+            </div>
           </div>
           {!imported ? (
             <p className="posmuted">Step 02 has no inputs yet.</p>
           ) : tab === "importance" ? (
-            <ImportanceView />
+            <ImportanceView openDrawer={openDrawer} />
           ) : metric === undefined ? (
             <p className="posmuted">No total to break down yet.</p>
           ) : (

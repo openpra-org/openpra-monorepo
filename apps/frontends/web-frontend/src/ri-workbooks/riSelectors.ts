@@ -1105,15 +1105,6 @@ function withInputsCreated(ri: RiskIntegration, fn: (inputs: RiInputs) => RiInpu
   return { ...ri, inputs: fn(ri.inputs ?? emptyInputs()) };
 }
 
-function manualCount(inputs: RiInputs | undefined): number {
-  if (inputs === undefined) return 0;
-  return inputs.families.filter((f) => f.manual !== undefined).length
-    + inputs.sequences.filter((s) => s.manual !== undefined).length
-    + inputs.consequences.filter((c) => c.manual !== undefined).length
-    + (inputs.contributors ?? []).filter((c) => c.manual !== undefined).length
-    + (inputs.importance ?? []).filter((m) => m.manual !== undefined).length;
-}
-
 function withFamilyRenamed(ri: RiskIntegration, from: string, to: string): RiskIntegration {
   const next = to.trim();
   const inputs = ri.inputs;
@@ -1882,6 +1873,10 @@ const BASIC_EVENT_TYPES = ["CCF", "HUMAN_FAILURE_EVENT", "EQUIPMENT_FAILURE", "B
 
 const SSC_TYPES = ["CCF", "EQUIPMENT_FAILURE", "BASIC_EVENT", "MAINTENANCE_UNAVAILABILITY"];
 
+function isSscType(type: string): boolean {
+  return SSC_TYPES.includes(type);
+}
+
 function contributorTypeLabel(type: string): string {
   return CONTRIBUTOR_TYPE_LABELS[type] ?? type;
 }
@@ -1959,7 +1954,7 @@ function breakdownItems(ri: RiskIntegration, metric: RiIntegratedMetric): RiBrea
     const label = contributorTypeLabel(entry.type);
     categories.set(label, (categories.get(label) ?? 0) + entry.value);
   }
-  const reimport = imported ? undefined : "Step 02 has no contributors yet.";
+  const reimport = imported ? undefined : "No contributor yet.";
   const withNote = (item: RiBreakdownItem, note: string | undefined): RiBreakdownItem => (note === undefined ? item : { ...item, note });
   const maintenance = ofTypes(["MAINTENANCE_UNAVAILABILITY"]);
   return [
@@ -3099,7 +3094,6 @@ export {
   withInputs,
   metricCoverage,
   withInputsCreated,
-  manualCount,
   withFamilyRenamed,
   withSequenceRenamed,
   withSequenceFamily,
@@ -3154,6 +3148,7 @@ export {
   HANDOFF_RECEIVERS,
   contributorValues,
   contributorTypeLabel,
+  isSscType,
   sscContributors,
   sscOf,
   withSscAssignment,

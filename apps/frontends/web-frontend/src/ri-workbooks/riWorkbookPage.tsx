@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { useWorkbookSharing } from "../workbooks/useWorkbookSharing";
 import { WorkbookAccessRedirect } from "../workbooks/workbookAccessRedirect";
 import { WorkbookSharingProvider } from "../workbooks/workbookSharing";
+import { WorkbookViewMemory } from "../workbooks/workbookViewMemory";
 import { useWorkbookLiveUpdates } from "../workbooks/useWorkbookLiveUpdates";
 import { type RiskIntegration } from "interfaces-mef-types/ri/risk-integration";
 import { type PRAConfigurationControl } from "interfaces-mef-types/cross-cutting/pra-configuration-control";
@@ -203,6 +204,7 @@ function RiWorkbookPage(): JSX.Element {
   return (
     <WorkbookSharingProvider workbookId={id} workbookName={workbookName} sharing={sharing}>
     <RiWorkbookProvider data={viewData} editable={editable} mutateRi={mutateRi} upstream={upstream}>
+      <WorkbookViewMemory scope={`ri.${id}`}>
       <RiWorkbench
         data={viewData}
         persona={persona}
@@ -228,6 +230,7 @@ function RiWorkbookPage(): JSX.Element {
         renderRoster={() => <WorkbookRoster workbookId={id} refreshSignal={approvalRefresh} />}
         renderDocuments={() => <RiDocumentsCard workbookId={id} canEdit={sharing.authoring} />}
       />
+      </WorkbookViewMemory>
       {unavailableLinks.length > 0 && dismissedUnavailable !== unavailableLinks && (
         <div className="ie-savebar" role="alert">
           <span>Could not load a linked workbook: {unavailableLinks}</span>

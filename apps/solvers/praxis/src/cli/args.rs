@@ -322,6 +322,21 @@ pub struct Args {
     )]
     pub export_hcl_circuit: Option<PathBuf>,
 
+    #[arg(
+        long = "mcs-discovery-samples",
+        value_name = "N",
+        help = "Monte Carlo cut sets (--algorithm monte-carlo --analysis cutsets-only): the samples of discovery; by default ceil(ln(1/delta)/cut-off) crude samples, with delta from --fail-prob; under --vrt ce-is ceil(ln(1/delta) kappa P(top)/cut-off) samples from the CE-IS proposal, at least 2^20, with kappa the samples over the effective sample size of its final stage, or the crude rule when kappa P(top) >= 1"
+    )]
+    pub mcs_discovery_samples: Option<u64>,
+
+    #[arg(
+        long = "mcs-max-sets",
+        value_name = "N",
+        default_value_t = 10_000,
+        help = "Monte Carlo cut sets: discovery stops when its list holds this many cut sets whose bound (the product of the probabilities of their independent basic events) is at or above the cut-off, or ten times as many cut sets in all"
+    )]
+    pub mcs_max_sets: usize,
+
     #[arg(long = "saphire-project", value_name = "PROJECT")]
     pub saphire_project: Option<String>,
 

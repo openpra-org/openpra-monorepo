@@ -287,6 +287,14 @@ pub struct CeisOutcome {
     /// root of the circuit.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub joints: Vec<CeisJoint>,
+    /// The input probabilities of the refit component of the final stage, in the order of the
+    /// inputs.
+    #[serde(skip)]
+    pub proposal: Vec<f64>,
+    /// The input probabilities of the base component of the final stage, in the order of the
+    /// inputs.
+    #[serde(skip)]
+    pub base_proposal: Vec<f64>,
 }
 
 /// Multiplies the probability of the rarer value of each input by `c`, capped at 0.5.
@@ -983,6 +991,7 @@ where
     stages.push(report);
     let mut final_sums = s2.totals;
     let mut final_joints = s2.joints.clone();
+    let mut final_proposal = prop2.realized.clone();
 
     // Stage 3: the pooled refit, if Stage 2 missed its target by more than kappa.
     let mut refit_max_inflation = None;
@@ -1008,6 +1017,7 @@ where
             stages.push(report);
             final_sums = s3.totals;
             final_joints = s3.joints;
+            final_proposal = prop3.realized.clone();
         }
     }
 
@@ -1058,6 +1068,8 @@ where
         stages,
         peak_rss_mib: None,
         joints,
+        proposal: final_proposal,
+        base_proposal: base.realized.clone(),
     })
 }
 

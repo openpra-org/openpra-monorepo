@@ -88,6 +88,11 @@ impl FaultTree {
         &self.top_event
     }
 
+    /// Makes the gate, basic event or house event `top_event` the top event of the tree.
+    pub fn set_top_event(&mut self, top_event: impl Into<String>) {
+        self.top_event = top_event.into();
+    }
+
     pub fn add_gate(&mut self, gate: Gate) -> Result<()> {
         let id = gate.element().id().to_string();
         if self.gates.contains_key(&id) {

@@ -28,7 +28,7 @@
 //!   terms and of the uniform; the grid of the uniform moves it by less than `2^-70` when
 //!   `P(K > 0) < 2^-11`. Outside these stages, `Sparse` draws a word as `Sliced64` does.
 
-use crate::algorithms::pdag::{NodeIndex, Pdag, PdagNode};
+use crate::algorithms::pdag::{Connective, NodeIndex, Pdag, PdagNode};
 use crate::mc::bernoulli::threshold_from_probability;
 use crate::mc::counter::blueprint_counter_with_increment;
 use crate::mc::gpu_soa::GpuSoaPlan;
@@ -499,7 +499,7 @@ impl CpuCircuit {
         self.root < 0
     }
 
-    fn fresh_words(&self) -> Vec<u64> {
+    pub(crate) fn fresh_words(&self) -> Vec<u64> {
         let mut words = vec![0u64; self.num_nodes];
         for &(node, value) in &self.constants {
             words[node] = if value { !0u64 } else { 0u64 };
@@ -519,7 +519,7 @@ impl CpuCircuit {
 
     /// Draws the inputs of one word and evaluates every gate in order.
     #[inline]
-    fn eval_word(&self, t: u32, b: u32, p: u32, key: Philox4x32Key, words: &mut [u64]) {
+    pub(crate) fn eval_word(&self, t: u32, b: u32, p: u32, key: Philox4x32Key, words: &mut [u64]) {
         for ev in &self.events {
             words[ev.node] = draw_input_word(ev.rule, ev.ord, t, b, p, key);
         }
@@ -527,7 +527,7 @@ impl CpuCircuit {
     }
 
     #[inline]
-    fn eval_gates(&self, words: &mut [u64]) {
+    pub(crate) fn eval_gates(&self, words: &mut [u64]) {
         for (out_node, desc) in &self.gates {
             let w = eval_gate_word(desc, words);
             words[*out_node] = w;
@@ -536,13 +536,106 @@ impl CpuCircuit {
 
     /// The lanes of the word in which the event of interest occurs.
     #[inline]
-    fn root_word(&self, words: &[u64]) -> u64 {
+    pub(crate) fn root_word(&self, words: &[u64]) -> u64 {
         let w = words[self.root_index()];
         if self.root_is_negated() {
             !w
         } else {
             w
         }
+    }
+
+    /// Sets each input to its word in `inputs`, in the order of the inputs, evaluates every
+    /// gate, and returns the lanes in which the event of interest occurs. `words` must come from
+    /// [`Self::fresh_words`], which holds the constants.
+    pub(crate) fn eval_with_inputs(&self, inputs: &[u64], words: &mut [u64]) -> u64 {
+        for (ev, &x) in self.events.iter().zip(inputs) {
+            words[ev.node] = x;
+        }
+        self.eval_gates(words);
+        self.root_word(words)
+    }
+
+    /// The order of the input at `node`, if the node is an input.
+    pub(crate) fn input_ord(&self, node: usize) -> Option<usize> {
+        self.events.iter().position(|ev| ev.node == node)
+    }
+
+    /// For each node of `nodes`, the orders of the inputs that a path down from the node
+    /// reaches, sorted: two nodes with no common input are independent.
+    pub(crate) fn supports(&self, nodes: &[usize]) -> Vec<Vec<u32>> {
+        let mut gate_of = vec![usize::MAX; self.num_nodes];
+        for (g, (out_node, _)) in self.gates.iter().enumerate() {
+            gate_of[*out_node] = g;
+        }
+        let mut ord_of = vec![u32::MAX; self.num_nodes];
+        for ev in &self.events {
+            ord_of[ev.node] = ev.ord;
+        }
+        let mut seen = vec![false; self.num_nodes];
+        nodes
+            .iter()
+            .map(|&node| {
+                seen.iter_mut().for_each(|s| *s = false);
+                let mut stack = vec![node];
+                let mut out = Vec::new();
+                while let Some(n) = stack.pop() {
+                    if n >= self.num_nodes || seen[n] {
+                        continue;
+                    }
+                    seen[n] = true;
+                    if ord_of[n] != u32::MAX {
+                        out.push(ord_of[n]);
+                    } else if gate_of[n] != usize::MAX {
+                        stack.extend(
+                            self.gates[gate_of[n]]
+                                .1
+                                .operands
+                                .iter()
+                                .map(|op| op.index.unsigned_abs() as usize),
+                        );
+                    }
+                }
+                out.sort_unstable();
+                out
+            })
+            .collect()
+    }
+
+    /// The signs with which the event of interest reads each input, in the order of the inputs:
+    /// `(positive, negative)`. An input is positive when a path from the root reaches it through
+    /// an even number of negations, and negative when a path does through an odd number; an
+    /// operand of an XOR or IFF gate takes both signs of its gate. An input with only the
+    /// positive sign can only raise the event of interest.
+    pub(crate) fn input_signs(&self) -> Vec<(bool, bool)> {
+        let mut pos = vec![false; self.num_nodes];
+        let mut neg = vec![false; self.num_nodes];
+        let root = self.root_index();
+        if self.root_is_negated() {
+            neg[root] = true;
+        } else {
+            pos[root] = true;
+        }
+        // The plan orders the gates by depth, so a gate comes after all its operands; in the
+        // reverse order every gate has its signs before its operands take them.
+        for (out_node, desc) in self.gates.iter().rev() {
+            let (p, n) = (pos[*out_node], neg[*out_node]);
+            let (p, n) = match desc.connective {
+                Connective::Nand | Connective::Nor => (n, p),
+                Connective::Xor | Connective::Iff => (p || n, p || n),
+                _ => (p, n),
+            };
+            for op in &desc.operands {
+                let i = op.index.unsigned_abs() as usize;
+                let (a, b) = if op.is_negated { (n, p) } else { (p, n) };
+                pos[i] |= a;
+                neg[i] |= b;
+            }
+        }
+        self.events
+            .iter()
+            .map(|ev| (pos[ev.node], neg[ev.node]))
+            .collect()
     }
 }
 
@@ -597,7 +690,7 @@ impl WordSpace {
 
     /// The counter coordinates `(t, b, p)` of word `w`, with `t` counted from 1.
     #[inline]
-    fn coords(&self, w: u64) -> (u32, u32, u32) {
+    pub(crate) fn coords(&self, w: u64) -> (u32, u32, u32) {
         let per_iteration = u64::from(self.batches) * u64::from(self.bitpacks);
         let t = w / per_iteration;
         let rest = w % per_iteration;
@@ -607,7 +700,7 @@ impl WordSpace {
     }
 
     #[inline]
-    fn lane_mask(&self, w: u64) -> u64 {
+    pub(crate) fn lane_mask(&self, w: u64) -> u64 {
         let start = w.saturating_mul(64);
         if start.saturating_add(64) <= self.total_samples {
             !0u64
@@ -618,14 +711,14 @@ impl WordSpace {
         }
     }
 
-    fn samples_in(&self, start_word: u64, end_word: u64) -> u64 {
+    pub(crate) fn samples_in(&self, start_word: u64, end_word: u64) -> u64 {
         let a = start_word.saturating_mul(64).min(self.total_samples);
         let b = end_word.saturating_mul(64).min(self.total_samples);
         b - a
     }
 
     /// The number of words that hold the counted samples.
-    fn counted_words(&self) -> u64 {
+    pub(crate) fn counted_words(&self) -> u64 {
         self.total_samples.div_ceil(64).min(self.words())
     }
 }
@@ -665,7 +758,12 @@ impl Default for EngineSettings {
 
 /// Runs `work` on the chunks of `[start, end)` over the threads and returns the results in
 /// the order of the chunks.
-fn map_chunks<T, F>(settings: &EngineSettings, start: u64, end: u64, work: F) -> Result<Vec<T>>
+pub(crate) fn map_chunks<T, F>(
+    settings: &EngineSettings,
+    start: u64,
+    end: u64,
+    work: F,
+) -> Result<Vec<T>>
 where
     T: Send,
     F: Fn(u64, u64) -> T + Sync,

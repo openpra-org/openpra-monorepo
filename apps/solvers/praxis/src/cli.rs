@@ -3,6 +3,7 @@ pub mod event_tree;
 pub mod fault_tree;
 pub mod hcl;
 pub mod load;
+pub mod mc_cut_sets;
 pub mod metadata;
 pub mod optimize;
 pub mod output;

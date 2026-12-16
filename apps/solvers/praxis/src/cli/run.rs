@@ -212,10 +212,11 @@ pub fn run(cli: Args) -> Result<(), Box<dyn std::error::Error>> {
                 | Algorithm::ZbddDirect
                 | Algorithm::ZbddDelterm
                 | Algorithm::ZbddEndState
+                | Algorithm::MonteCarlo
         )
     {
         eprintln!(
-            "error: the argument '--analysis <ANALYSIS>' with cut set modes can only be used with '--algorithm mocus', '--algorithm zbdd', '--algorithm zbdd-direct' or '--algorithm zbdd-delterm'"
+            "error: the argument '--analysis <ANALYSIS>' with cut set modes can only be used with '--algorithm mocus', '--algorithm zbdd', '--algorithm zbdd-direct', '--algorithm zbdd-delterm' or '--algorithm monte-carlo'"
         );
         eprintln!();
         eprintln!("For more information, try '--help'.");
@@ -289,6 +290,16 @@ pub fn run(cli: Args) -> Result<(), Box<dyn std::error::Error>> {
             )
         })?
     };
+
+    if cli.algorithm == Algorithm::MonteCarlo && analysis_requires_cut_sets {
+        let fault_tree = match parsed_input {
+            ParsedInput::FaultTree(fault_tree) => fault_tree,
+            ParsedInput::EventTreeModel(_) => {
+                return Err("Monte Carlo cut sets currently require a fault-tree input".into());
+            }
+        };
+        return crate::cli::mc_cut_sets::run_mc_cut_sets(&cli, fault_tree, verbose);
+    }
 
     if let (Some(request_path), Some(crate::cli::args::HclCircuit::Inference)) =
         (cli.hcl_request.as_deref(), cli.hcl_circuit)

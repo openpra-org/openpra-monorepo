@@ -116,6 +116,18 @@ impl CountsRunOutcome {
     }
 }
 
+/// Circuits of one fault tree that draw their inputs by product rules; see
+/// [`DpMonteCarloAnalysis::product_circuits`].
+pub(crate) struct ProductCircuits {
+    pub circuits: Vec<CpuCircuit>,
+    pub inputs: Vec<String>,
+    /// The probabilities of the inputs in the fault tree, in the order of the inputs.
+    pub probabilities: Vec<f64>,
+    pub watch: Vec<SignedNode>,
+    pub key: Philox4x32Key,
+    pub threads: usize,
+}
+
 struct BuiltDpmc {
     pdag: Pdag,
     plan: DpMcPlan,
@@ -487,6 +499,81 @@ impl<'a> DpMonteCarloAnalysis<'a> {
             })
             .collect::<Result<Vec<String>>>()?;
         Ok((built, circuit, names))
+    }
+
+    /// Circuits of the analysis that draw their inputs by product rules: one for each element
+    /// of `components`, which gives the probability of each input in the order of the inputs,
+    /// or one with the probabilities of the fault tree when `components` is empty. Each input
+    /// takes the rule of the sampler of the analysis (`Sliced64` for `Sparse`). The result also
+    /// gives the names of the inputs, their probabilities in the fault tree, the node of each
+    /// element of `watch` (a gate, a basic event or a house event that the top event reaches),
+    /// and the key of the seed of the analysis.
+    pub(crate) fn product_circuits(
+        &self,
+        components: &[Vec<f64>],
+        watch: &[String],
+    ) -> Result<ProductCircuits> {
+        let built =
+            self.build_dpmc(RunParams::new(1, 1, 1, RunParams::DEFAULT_OMEGA, self.seed))?;
+        let n = built.event_probabilities.len();
+        let sampler = match self.sampler {
+            InputSampler::Sparse => InputSampler::Sliced64,
+            sampler => sampler,
+        };
+        let nominal = [built.event_probabilities.clone()];
+        let components = if components.is_empty() {
+            &nominal[..]
+        } else {
+            components
+        };
+        let circuits = components
+            .iter()
+            .map(|probabilities| {
+                if probabilities.len() != n {
+                    return Err(crate::error::PraxisError::Logic(format!(
+                        "A product rule gives {} probabilities for {n} inputs",
+                        probabilities.len()
+                    )));
+                }
+                let rules: Vec<InputRule> = probabilities
+                    .iter()
+                    .map(|&p| InputRule::from_probability(p, sampler))
+                    .collect();
+                CpuCircuit::new(&built.pdag, &built.plan, &built.soa, &rules)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let inputs = built
+            .soa
+            .event_nodes
+            .iter()
+            .map(|&node| match built.pdag.get_node(node.abs()) {
+                Some(PdagNode::BasicEvent { id, .. }) => Ok(id.clone()),
+                other => Err(crate::error::PraxisError::Logic(format!(
+                    "Expected basic event node {node} in DPMC plan, got {other:?}"
+                ))),
+            })
+            .collect::<Result<Vec<String>>>()?;
+        let watch = watch
+            .iter()
+            .map(|name| {
+                let node = SignedNode::from_signed(spliced_node(&built.pdag, name)?);
+                if circuits[0].evaluates(node.index) {
+                    Ok(node)
+                } else {
+                    Err(crate::error::PraxisError::Settings(format!(
+                        "The top event does not reach '{name}'"
+                    )))
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(ProductCircuits {
+            circuits,
+            inputs,
+            probabilities: built.event_probabilities,
+            watch,
+            key: built.key,
+            threads: self.threads,
+        })
     }
 
     /// Runs cross-entropy importance sampling ([`crate::mc::ceis`]) on the CPU with the rule of

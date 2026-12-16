@@ -4,6 +4,7 @@ pub mod ceis;
 pub mod core;
 pub mod count_rule;
 pub mod counter;
+pub mod cut_sets;
 pub mod cpu_engine;
 pub mod diagnostics;
 pub mod gpu_exec;

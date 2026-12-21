@@ -3,16 +3,12 @@ import type { Workbook } from "interfaces-shared-types";
 import type { EventSequenceAnalysis } from "interfaces-mef-types/es/event-sequence-analysis";
 import type { MechanisticSourceTermAnalysis } from "interfaces-mef-types/ms/mechanistic-source-term-analysis";
 import type { RadiologicalConsequenceAnalysis, RcLinkedWorkbooks } from "interfaces-mef-types/rc/radiological-consequence-analysis";
-import type { RiskIntegration } from "interfaces-mef-types/ri/risk-integration";
 import type { RcStepLinks } from "interfaces-shared-types/rc-workbooks/step-checks";
 import {
   rcCategoriesNotListed,
-  rcFeedbackIsTyped,
   rcListedCategoryIds,
-  rcSourceStandsIn,
   rcTypedSourceCategories,
   rcWithCategoriesReplaced,
-  rcWithTypedFeedbackReplaced,
   rcWithTypedSourcesReplaced,
   type RcLinkedData,
 } from "interfaces-shared-types/rc-workbooks/linked-data";
@@ -20,7 +16,6 @@ import { fetchJson } from "../api/client";
 import { listWorkbooks } from "../workbooks/workbookApi";
 import { getEsWorkbook } from "../es-workbooks/esWorkbookApi";
 import { getMsWorkbook } from "../ms-workbooks/msWorkbookApi";
-import { getRiWorkbook } from "../ri-workbooks/riWorkbookApi";
 
 type RcLinkCode = keyof RcLinkedWorkbooks;
 type RcMutation = (rc: RadiologicalConsequenceAnalysis) => RadiologicalConsequenceAnalysis;
@@ -29,8 +24,6 @@ interface RcLinks {
   options: Record<RcLinkCode, Workbook[]>;
   es?: EventSequenceAnalysis;
   ms?: MechanisticSourceTermAnalysis;
-  ri?: RiskIntegration;
-  riMeasures?: string[];
   unavailable?: readonly RcLinkCode[];
 }
 
@@ -50,8 +43,12 @@ interface LinkedMef<T> {
   mef?: T;
 }
 
-const RC_LINK_CODES: RcLinkCode[] = ["ES", "MS", "RI"];
-const NO_RC_LINKS: RcLinks = { options: { ES: [], MS: [], RI: [] } };
+const RC_LINK_CODES: RcLinkCode[] = ["ES", "MS"];
+const RC_LINK_ROUTES: Record<RcLinkCode, string> = {
+  ES: "/es-workbooks",
+  MS: "/ms-workbooks",
+};
+const NO_RC_LINKS: RcLinks = { options: { ES: [], MS: [] } };
 const NO_RC_LINKED_DATA: RcLinkedData = {};
 
 const RC_EXAMPLE_VARIANT_LABELS: Record<string, string> = {
@@ -78,7 +75,7 @@ async function listRcLinkOptions(projectId: string): Promise<Record<RcLinkCode, 
       return [];
     }
   }));
-  return { ES: lists[0] ?? [], MS: lists[1] ?? [], RI: lists[2] ?? [] };
+  return { ES: lists[0] ?? [], MS: lists[1] ?? [] };
 }
 
 async function loadRcLinkedEs(id: string): Promise<EventSequenceAnalysis> {
@@ -91,12 +88,6 @@ async function loadRcLinkedMs(id: string): Promise<MechanisticSourceTermAnalysis
   const variant = rcExampleLinkVariant(id);
   if (variant !== undefined) return (await fetchJson<{ ms: { mef: MechanisticSourceTermAnalysis } }>(`/api/example-workbooks/ms-bundle?example=${variant}`)).ms.mef;
   return (await getMsWorkbook(id)).mef;
-}
-
-async function loadRcLinkedRi(id: string): Promise<RiskIntegration> {
-  const variant = rcExampleLinkVariant(id);
-  if (variant !== undefined) return (await fetchJson<{ ri: { mef: RiskIntegration } }>(`/api/example-workbooks/ri-bundle?example=${variant}`)).ri.mef;
-  return (await getRiWorkbook(id)).mef;
 }
 
 function useRcLinkedMef<T>(id: string | undefined, load: (id: string) => Promise<T>, reading: number): LinkedMef<T> | undefined {
@@ -126,7 +117,6 @@ function useRcLinkedWorkbooks(ids: RcLinkedWorkbooks | undefined, options: Recor
   const [reading, setReading] = useState(0);
   const es = useRcLinkedMef(linkId(ids?.ES), loadRcLinkedEs, reading);
   const ms = useRcLinkedMef(linkId(ids?.MS), loadRcLinkedMs, reading);
-  const ri = useRcLinkedMef(linkId(ids?.RI), loadRcLinkedRi, reading);
   const refresh = useCallback((): Promise<void> => {
     setReading((count) => count + 1);
     return Promise.resolve();
@@ -135,37 +125,30 @@ function useRcLinkedWorkbooks(ids: RcLinkedWorkbooks | undefined, options: Recor
     const read: Record<RcLinkCode, boolean> = {
       ES: es === undefined || es.mef !== undefined,
       MS: ms === undefined || ms.mef !== undefined,
-      RI: ri === undefined || ri.mef !== undefined,
     };
     const unavailable = RC_LINK_CODES.filter((code) => !read[code]);
     return {
       options,
       ...(es?.mef === undefined ? {} : { es: es.mef }),
       ...(ms?.mef === undefined ? {} : { ms: ms.mef }),
-      ...(ri?.mef === undefined ? {} : { ri: ri.mef, riMeasures: ri.mef.scopeDefinition.consequenceMeasures.map((measure) => measure.name).filter((name) => name.trim().length > 0) }),
       ...(unavailable.length === 0 ? {} : { unavailable }),
     };
-  }, [options, es, ms, ri]);
+  }, [options, es, ms]);
   const linked = useMemo<RcLinkedData>(() => ({
     ...(es?.mef === undefined ? {} : { es: { workbookId: es.id, analysis: es.mef } }),
     ...(ms?.mef === undefined ? {} : { ms: { workbookId: ms.id, analysis: ms.mef } }),
-    ...(ri?.mef === undefined ? {} : { ri: { workbookId: ri.id, analysis: ri.mef } }),
-  }), [es, ms, ri]);
+  }), [es, ms]);
   return useMemo<RcLinkedReading>(() => ({ links, linked, refresh }), [links, linked, refresh]);
 }
 
-function rcStepLinks(rc: RadiologicalConsequenceAnalysis, links: RcLinks, linked: RcLinkedData): RcStepLinks {
+function rcStepLinks(links: RcLinks, linked: RcLinkedData): RcStepLinks {
   const es = linked.es;
-  const typedSources = linked.ms === undefined ? [] : rc.releaseCategoryToConsequence.releaseCategoryInputs.filter((category) => rcSourceStandsIn(category, linked)).map((category) => category.releaseCategory);
   const unavailable = links.unavailable ?? [];
   return {
     ...(es === undefined ? {} : { es: {
       workbookId: es.workbookId,
-      families: es.analysis.eventSequenceFamilies.map((family) => ({ uuid: family.uuid, name: family.name, releaseCategoryIds: family.releaseCategoryIds ?? [], memberSequenceIds: family.memberSequenceIds })),
       categoryIds: rcListedCategoryIds(es.analysis),
     } }),
-    ...(linked.ri === undefined || links.riMeasures === undefined ? {} : { riMeasures: links.riMeasures }),
-    ...(typedSources.length === 0 ? {} : { typedSources }),
     ...(unavailable.length === 0 ? {} : { unavailable: [...unavailable] }),
   };
 }
@@ -182,19 +165,15 @@ async function loadRcLinkReplacement(code: RcLinkCode, workbookId: string, rc: R
     if (dropped.length === 0) return { replace: (draft) => draft };
     return { replaced: `the release categories entered here (${namedList(dropped)})`, replace: (draft) => rcWithCategoriesReplaced(draft, es) };
   }
-  if (code === "MS") {
-    const ms = await loadRcLinkedMs(workbookId);
-    const typed = firstLink ? rcTypedSourceCategories(rc, ms) : [];
-    if (typed.length === 0) return { replace: (draft) => draft };
-    return { replaced: `the source terms entered here (${namedList(typed)})`, replace: (draft) => rcWithTypedSourcesReplaced(draft, ms) };
-  }
-  await loadRcLinkedRi(workbookId);
-  if (!firstLink || !rcFeedbackIsTyped(rc)) return { replace: (draft) => draft };
-  return { replaced: "the RI feedback entered in Step 08", replace: rcWithTypedFeedbackReplaced };
+  const ms = await loadRcLinkedMs(workbookId);
+  const typed = firstLink ? rcTypedSourceCategories(rc, ms) : [];
+  if (typed.length === 0) return { replace: (draft) => draft };
+  return { replaced: `the source terms entered here (${namedList(typed)})`, replace: (draft) => rcWithTypedSourcesReplaced(draft, ms) };
 }
 
 export {
   RC_LINK_CODES,
+  RC_LINK_ROUTES,
   NO_RC_LINKS,
   NO_RC_LINKED_DATA,
   listRcLinkOptions,

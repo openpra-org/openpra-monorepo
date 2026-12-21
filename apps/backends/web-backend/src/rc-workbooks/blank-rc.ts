@@ -33,7 +33,6 @@ export function createBlankRc(name: string, owner: string): RadiologicalConseque
     praScope: "",
     scope: {
       metrics: [],
-      evaluationDecisions: [],
       protectiveActionsModellingDegree: "",
       meteorologyModellingDegree: "",
       atmosphericDispersionModellingDegree: "",
@@ -43,7 +42,6 @@ export function createBlankRc(name: string, owner: string): RadiologicalConseque
       implementsSrs: [],
     },
     releaseCategoryToConsequence: {
-      siteInformation: { isBounding: false, siteReference: "" },
       releaseCategoryInputs: [],
       releaseCategoryAndSourceTermReviewed: false,
       implementsSrs: [],

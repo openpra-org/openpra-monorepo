@@ -7,9 +7,8 @@ import {
   CAPABILITY_CATEGORIES,
   type RcPersona,
   type RcStep,
-  type SiteBasis,
 } from "./rcViewData";
-import { ccScore, commentsView, filterConformance, groupBySection, siteFromMef, stepsFromMef, type CommentView, type RcStepChecks } from "./rcSelectors";
+import { ccScore, commentsView, filterConformance, groupBySection, stepsFromMef, type CommentView, type RcStepChecks } from "./rcSelectors";
 import { rcSubElementChecks } from "interfaces-shared-types/rc-workbooks/step-checks";
 import { ScopeScreen, ProtectiveScreen, WeatherScreen, type RcDrawerContext } from "./rcScreens";
 import { DispersionScreen, DosimetryScreen, HealthEffectsScreen, EconomicsScreen } from "./rcScreens2";
@@ -32,7 +31,7 @@ interface StepHeader {
 
 function headersFor(stepId: string): StepHeader {
   switch (stepId) {
-    case "scope": return { eyebrow: "Step 01 · RCRE", title: "Scope" };
+    case "scope": return { eyebrow: "Step 01", title: "Scope" };
     case "protective": return { eyebrow: "Step 02 · RCPA", title: "Site, Population & Response" };
     case "weather": return { eyebrow: "Step 03 · RCME", title: "Meteorology" };
     case "dispersion": return { eyebrow: "Step 04 · RCAD", title: "Atmospheric Dispersion" };
@@ -169,10 +168,7 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
               <button type="button" className={`posrail__step${active ? " posrail__step--active" : ""}${complete ? " posrail__step--complete" : ""}${idle && s.terminal === true ? " posrail__step--idle" : ""}${excluded ? " posrail__step--excluded" : ""}`} disabled={excluded} onClick={() => setStepId(s.id)}>
                 <span className="posrail__step-num">{complete ? <RCIcon.Check /> : s.num}</span>
                 <span>
-                  <span className="posrail__step-label">
-                    {s.label}
-                    {s.se !== undefined && <span className={`rcse rcse--${s.seTone ?? "primary"}`} style={{ marginLeft: 6 }}>{s.se}</span>}
-                  </span>
+                  <span className="posrail__step-label">{s.label}</span>
                   {excluded && <span className="posrail__step-sub">Excluded</span>}
                 </span>
                 <span className="posrail__step-warn" style={{ background: "transparent" }} />
@@ -188,19 +184,18 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
   );
 }
 
-function ConformanceDock({ ccId, site, checks, onGoToScope, onClose, mobileOpen }: {
+function ConformanceDock({ ccId, checks, onChangeCategory, onClose, mobileOpen }: {
   ccId: string;
-  site: SiteBasis;
   checks: RcStepChecks;
-  onGoToScope: () => void;
+  onChangeCategory: () => void;
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
   const { rc } = useRcWorkbook();
   const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-  const items = useMemo(() => filterConformance(rc, ccId, site, checks), [rc, ccId, site, checks]);
+  const items = useMemo(() => filterConformance(rc, ccId, checks), [rc, ccId, checks]);
   const sections = useMemo(() => groupBySection(items), [items]);
-  const scores = ccScore(rc, ccId, site, checks);
+  const scores = ccScore(rc, ccId, checks);
   const dashTotal = 99.9;
   const dash = (scores.percent * dashTotal) / 100;
   return (
@@ -214,7 +209,7 @@ function ConformanceDock({ ccId, site, checks, onGoToScope, onClose, mobileOpen 
           <div className="posdock__profile-display">
             <span className="posdock__profile-name">{cc.name}</span>
             <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onGoToScope}>Change</button>
+            <button type="button" className="posdock__profile-change" onClick={onChangeCategory}>Change</button>
           </div>
         </div>
         <div className="posdock__gauge">
@@ -260,7 +255,7 @@ function ConformanceDock({ ccId, site, checks, onGoToScope, onClose, mobileOpen 
 }
 
 function RcDrawer({ context, onClose }: { context: RcDrawerContext; onClose: () => void }): JSX.Element {
-  const modalLabel = ({ metric: "Consequence metric details", category: "Category details", protaction: "Protective action details", cohort: "Cohort details", sourcedoc: "Source document details", phase: "Incident phase details", evacdelay: "Evacuation delay details", protparam: "Protection parameter details", sitedata: "Site details", metbasis: "Meteorology source and period", metquality: "Meteorology quality controls", metdata: "Meteorological data quality", metparams: "Extracted parameters", dispersion: "Dispersion model and sampling", deposition: "Deposition matrix", pathway: "Exposure pathway", dosetreatment: "Dose treatment", healthparams: "Health-effect treatment", riskfactor: "Risk-factor source", costcategory: "Cost category", costparam: "Cost parameter", econreview: "Economic input review", code: "Consequence code", family: "Event sequence family", uncertainty: "Model uncertainty", sensitivity: "Sensitivity study", bounding: "Bounding-site assumption", preop: "Pre-operational assumption", rifeedback: "Risk-integration feedback" } as Record<string, string | undefined>)[context.kind];
+  const modalLabel = ({ category: "Category details", protaction: "Protective action details", cohort: "Cohort details", sourcedoc: "Source document details", phase: "Incident phase details", evacdelay: "Evacuation delay details", protparam: "Protection parameter details", sitedata: "Site details", metbasis: "Meteorology source and period", metquality: "Meteorology quality controls", metdata: "Meteorological data quality", metparams: "Extracted parameters", dispersion: "Dispersion model and sampling", deposition: "Deposition matrix", pathway: "Exposure pathway", dosetreatment: "Dose treatment", healthparams: "Health-effect treatment", riskfactor: "Risk-factor source", costcategory: "Cost category", costparam: "Cost parameter", econreview: "Economic input review", code: "Consequence code", family: "Event sequence family", uncertainty: "Model uncertainty", sensitivity: "Sensitivity study", bounding: "Bounding-site assumption", preop: "Pre-operational assumption", rifeedback: "Risk-integration feedback" } as Record<string, string | undefined>)[context.kind];
   const centered = modalLabel !== undefined;
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -278,7 +273,7 @@ function RcDrawer({ context, onClose }: { context: RcDrawerContext; onClose: () 
   }, [onClose]);
   return (
     <div className={centered ? "modal__backdrop" : "posdrawer-backdrop"} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={dialog} className={centered ? `modal ${context.kind === "category" ? "rc-category-modal" : "rc-details-modal"}${context.kind === "dispersion" || context.kind === "deposition" ? " rc-transport-modal" : ""}${context.kind === "pathway" || context.kind === "dosetreatment" ? " rc-dose-modal" : ""}${context.kind === "metric" ? " rc-metric-modal" : ""}` : "posdrawer"} role="dialog" aria-modal="true" aria-label={modalLabel} tabIndex={centered ? -1 : undefined}
+      <div ref={dialog} className={centered ? `modal ${context.kind === "category" ? "rc-category-modal" : "rc-details-modal"}${context.kind === "dispersion" || context.kind === "deposition" ? " rc-transport-modal" : ""}${context.kind === "pathway" || context.kind === "dosetreatment" ? " rc-dose-modal" : ""}` : "posdrawer"} role="dialog" aria-modal="true" aria-label={modalLabel} tabIndex={centered ? -1 : undefined}
         onKeyDown={e => {
           if (!centered || e.key !== "Tab") return;
           const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]')).filter(el => el.getClientRects().length > 0);
@@ -328,11 +323,8 @@ function RcWorkbench({
   const visibleSteps = useMemo(() => stepsFromMef(data.rc, persona, checks), [data.rc, persona, checks]);
   const enabledSteps = useMemo(() => visibleSteps.filter((step) => !step.excluded), [visibleSteps]);
   const mefCcId = data.rc.capabilityCategory === "CC-I" ? "cc-i" : "cc-ii";
-  const mefSite = siteFromMef(data.rc);
   const [ccId, setCcId] = useState<string>(mefCcId);
-  const [site, setSite] = useState<SiteBasis>(mefSite);
   useEffect(() => { setCcId(mefCcId); }, [mefCcId]);
-  useEffect(() => { setSite(mefSite); }, [mefSite]);
 
   const [selectedStepId, setStepIdState] = useWorkbookView<string>("rc.step", enabledSteps[0]?.id ?? "scope", TEXT_VIEW);
   const stepId = enabledSteps.some((step) => step.id === selectedStepId) ? selectedStepId : enabledSteps[0]?.id ?? "scope";
@@ -378,7 +370,7 @@ function RcWorkbench({
   const submitted = actions === undefined ? demoSubmittedLocal : (workflowState === "INTERNAL_APPROVAL" || workflowState === "FINAL");
   const approved = actions === undefined ? demoApprovedLocal : workflowState === "FINAL";
   const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-  const scores = ccScore(data.rc, ccId, site, checks);
+  const scores = ccScore(data.rc, ccId, checks);
   const openCount = comments.filter((c) => !c.resolved).length;
   const resolvedCount = comments.filter((c) => c.resolved).length;
 
@@ -410,13 +402,7 @@ function RcWorkbench({
 
   function renderScreen(): JSX.Element {
     switch (stepId) {
-      case "scope":
-        return (
-          <>
-            <ScopeScreen ccId={ccId} setCcId={setCcId} site={site} setSite={setSite} openDrawer={setDrawer} />
-            {renderDocuments?.()}
-          </>
-        );
+      case "scope": return <ScopeScreen openDrawer={setDrawer} />;
       case "protective": return <ProtectiveScreen openDrawer={setDrawer} initialSiteTab={initialSiteTab} />;
       case "weather": return <WeatherScreen openDrawer={setDrawer} onReviewSite={() => { setInitialSiteTab("location"); setStepId("protective"); }} />;
       case "dispersion": return <DispersionScreen openDrawer={setDrawer} />;
@@ -425,7 +411,7 @@ function RcWorkbench({
       case "economics": return <EconomicsScreen openDrawer={setDrawer} />;
       case "quantify": return <QuantifyScreen key={caseView} openDrawer={setDrawer} onOpenStep={setStepId} initialCaseTab={caseView === "default" ? undefined : "prepared"} />;
       case "handoff": return <RcHandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} site={site} conformance={filterConformance(data.rc, ccId, site, checks)} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} />;
+      case "draft": return <DraftScreen cc={cc} scores={scores} conformance={filterConformance(data.rc, ccId, checks)} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
       case "review":
       case "approval": return (
         <InternalReviewScreen
@@ -498,7 +484,7 @@ function RcWorkbench({
         </main>
 
         {dockOpen && (
-          <ConformanceDock ccId={ccId} site={site} checks={checks} onGoToScope={() => setStepId("scope")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
+          <ConformanceDock ccId={ccId} checks={checks} onChangeCategory={() => setStepId("draft")} onClose={() => { setDockOpen(false); setDockMobileOpen(false); }} mobileOpen={dockMobileOpen} />
         )}
         {(railMobileOpen || dockMobileOpen) && (
           <div className="posw__mobile-scrim" onClick={() => { setRailMobileOpen(false); setDockMobileOpen(false); }} aria-hidden="true" />

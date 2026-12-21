@@ -23,7 +23,8 @@ export const RcReceptorGeometrySchema: z.ZodType<RcReceptorGeometry> = z.discrim
     ctx.addIssue({ code: "custom", message: "Grid dimensions must match unique receptor directions" });
 });
 export const RcSiteSettingsSchema: z.ZodType<RcSiteSettings> = z.object({ latitude: finite.min(-90).max(90).optional(), longitude: finite.min(-180).max(180).optional(),
-  releaseX: finite.optional(), releaseY: finite.optional(), receptorHeightMetres: finite.nonnegative().optional(), cellPoint: z.enum(["mid", "outer"]).optional() }).strict();
+  releaseX: finite.optional(), releaseY: finite.optional(), receptorHeightMetres: finite.nonnegative().optional(), cellPoint: z.enum(["mid", "outer"]).optional(),
+  boundaryDistanceMetres: finite.positive().optional() }).strict();
 const file = z.object({ documentId: z.string().uuid(), filename: z.string().min(1).max(255), sha256: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().positive(), uploadedAt: z.string().datetime() });
 export const RcSiteReceptorsSchema: z.ZodType<RcSiteReceptors> = z.object({ revision: z.number().int().positive(), settings: RcSiteSettingsSchema,
   geometry: RcReceptorGeometrySchema.optional(), locationOrigin: z.string().max(200).optional(), locationFile: file.optional(), geometryFile: file.optional() });

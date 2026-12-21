@@ -3,62 +3,62 @@ import { useState } from "react";
 import { createBlankRc } from "../../../../../backends/web-backend/src/rc-workbooks/blank-rc";
 import type { RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import { RadiologicalConsequenceAnalysisSchema } from "interfaces-mef-types/zod/rc/radiological-consequence-analysis";
-import { RcMetricDrawer, RcMetricsCard } from "../rcMetrics";
+import { RcMetricsCard } from "../rcMetrics";
 import { RcWorkbookProvider, type RcWorkbookData } from "../rcWorkbookContext";
 
-it("adds published metrics, edits them in the drawer and keeps the workbook valid", () => {
+it("adds the published metrics that the engine can run, edits them in their rows and keeps the workbook valid", () => {
   const initial = createBlankRc("RC metrics test", "analyst");
   let current: RadiologicalConsequenceAnalysis = initial;
 
   function Harness() {
     const [rc, setRc] = useState(initial);
-    const [openId, setOpenId] = useState<string>();
     return <RcWorkbookProvider data={{ rc, cc: {}, nms: [] } as unknown as RcWorkbookData} editable mutateRc={(change) => setRc((previous) => {
       current = change(previous);
       return current;
     })}>
-      <RcMetricsCard openDrawer={(context) => setOpenId(context.id)} />
-      {openId !== undefined && <RcMetricDrawer key={openId} id={openId} onClose={() => setOpenId(undefined)} centered />}
+      <RcMetricsCard />
     </RcWorkbookProvider>;
   }
 
   render(<Harness />);
-  expect(screen.getByText("No consequence metrics yet.")).toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Consequence metrics" })).not.toBeInTheDocument();
+  expect(within(screen.getByLabelText("Metric to add")).getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "30-day dose at the EAB (NEI 18-04 F-C Target)", "96-hour dose by distance (RG 1.242 EPZ size)", "Custom metric",
+  ]);
 
   fireEvent.click(screen.getByRole("button", { name: "Add metric" }));
   const table = screen.getByRole("table", { name: "Consequence metrics" });
-  const lmpRow = within(table).getByRole("button", { name: "30-day dose at the EAB" }).closest("tr") as HTMLTableRowElement;
-  expect(lmpRow).toHaveTextContent("Highest value on the EAB");
-  expect(lmpRow).toHaveTextContent("30 days from release onset");
-  expect(lmpRow).toHaveTextContent("Not credited");
-  expect(lmpRow).toHaveTextContent("Chance of exceeding 0.001 Sv (100 mrem)");
-  expect(lmpRow).toHaveTextContent("YesOpenRC returns TEDE per weather trial at each receptor.");
+  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Metric", "Receptors", "Exposure window", "Percentiles", "Thresholds (Sv)", ""]);
+  expect(within(table).getByDisplayValue("30-day dose at the EAB")).toHaveAttribute("aria-label", "Metric name");
+  expect(screen.getByLabelText("Receptors of 30-day dose at the EAB")).toHaveValue("EAB_MAXIMUM");
+  expect(screen.getByLabelText("Exposure window of 30-day dose at the EAB")).toHaveValue(30);
+  expect(screen.getByLabelText("Exposure window unit of 30-day dose at the EAB")).toHaveValue("days");
+  expect(screen.getByLabelText("Percentiles of 30-day dose at the EAB")).toHaveValue("5, 50, 95");
+  expect(screen.getByLabelText("Thresholds of 30-day dose at the EAB (Sv)")).toHaveValue("0.001");
   expect(screen.getByRole("option", { name: "30-day dose at the EAB (NEI 18-04 F-C Target)" })).toBeDisabled();
-  expect(screen.getByDisplayValue("30-day dose at the EAB")).toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText("Metric to add"), { target: { value: "qho-early" } });
+  fireEvent.change(screen.getByLabelText("Metric to add"), { target: { value: "epz" } });
   fireEvent.click(screen.getByRole("button", { name: "Add metric" }));
-  const earlyRow = within(table).getByRole("button", { name: "Early fatality risk within 1 mile of the EAB" }).closest("tr") as HTMLTableRowElement;
-  expect(earlyRow).toHaveTextContent("Average individual within 1.609 km (1 mi) of the EAB");
-  expect(earlyRow).toHaveTextContent("Not yetOpenRC has no health-effect model yet.");
+  expect(screen.getByLabelText("Receptors of 96-hour dose by distance")).toHaveValue("DISTANCE_PROFILE");
   expect(current.scope.metrics?.map((metric) => metric.id)).toEqual(["RCM-01", "RCM-02"]);
 
-  const percentiles = screen.getByDisplayValue("5, 50, 95");
+  const percentiles = screen.getByLabelText("Percentiles of 96-hour dose by distance");
+  expect(percentiles).toHaveValue("50, 95");
   fireEvent.change(percentiles, { target: { value: "95, 5, 150" } });
   fireEvent.blur(percentiles);
   expect(current.scope.metrics?.[1].statistics.percentiles).toEqual([5, 95]);
 
-  const windowValue = screen.getByLabelText("Exposure window");
-  expect(windowValue).toHaveValue(30);
-  fireEvent.change(windowValue, { target: { value: "4" } });
+  const windowValue = screen.getByLabelText("Exposure window of 96-hour dose by distance");
+  expect(windowValue).toHaveValue(96);
+  fireEvent.change(windowValue, { target: { value: "48" } });
   fireEvent.blur(windowValue);
-  expect(current.scope.metrics?.[1].window).toEqual({ seconds: 345600, start: "PLUME_ARRIVAL" });
-  fireEvent.change(screen.getByLabelText("Exposure window unit"), { target: { value: "hours" } });
-  expect(current.scope.metrics?.[1].window?.seconds).toBe(345600);
-  expect(screen.getByLabelText("Exposure window")).toHaveValue(96);
+  expect(current.scope.metrics?.[1].window).toEqual({ seconds: 172800, start: "RELEASE_ONSET" });
+  fireEvent.change(screen.getByLabelText("Exposure window unit of 96-hour dose by distance"), { target: { value: "days" } });
+  expect(current.scope.metrics?.[1].window?.seconds).toBe(172800);
+  expect(screen.getByLabelText("Exposure window of 96-hour dose by distance")).toHaveValue(2);
 
-  fireEvent.click(screen.getByRole("button", { name: "Remove metric" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove 96-hour dose by distance" }));
   expect(current.scope.metrics?.map((metric) => metric.name)).toEqual(["30-day dose at the EAB"]);
-  expect(within(table).queryByText("Early fatality risk within 1 mile of the EAB")).not.toBeInTheDocument();
+  expect(within(table).queryByDisplayValue("96-hour dose by distance")).not.toBeInTheDocument();
   expect(RadiologicalConsequenceAnalysisSchema.safeParse(current).success).toBe(true);
 });

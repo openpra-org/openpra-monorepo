@@ -27,25 +27,6 @@ export const ModelUncertaintyIdentificationSchema = z.object({
   alternatives: z.array(z.string()),
 });
 
-export const BoundingSiteSchema = z.object({
-  description: z.string(),
-  characteristics: z.object({
-    siteBoundaryDistance: z.number().optional(),
-    populationCentreDistance: z.number().optional(),
-    terrain: z.string().optional(),
-    additionalCharacteristics: z
-      .array(
-        z.object({
-          name: z.string(),
-          value: z.string(),
-        }),
-      )
-      .optional(),
-  }),
-  boundingJustification: z.string(),
-  boundedSites: z.array(z.string()).optional(),
-});
-
 export const ReleaseCharacteristicsSchema = z.object({
   numberOfPlumes: z.number().optional(),
   radionuclideGroupFractions: z
@@ -79,11 +60,6 @@ export const ReleaseCharacteristicsSchema = z.object({
   releaseUncertainties: z.string().optional(),
 });
 
-export const RcBoundingMemberSchema = z.object({
-  sequenceId: z.string(),
-  basis: z.string(),
-});
-
 export const RcLinkedSourceTermSchema = z.object({
   sourceTermId: z.string(),
   inventoryIds: z.array(z.string()),
@@ -91,37 +67,22 @@ export const RcLinkedSourceTermSchema = z.object({
   fingerprint: z.number().optional(),
 });
 
-export const RcFamilyMapOverrideSchema = z.object({
-  familyId: z.string(),
-  releaseCategory: z.string().optional(),
-  reason: z.string().optional(),
-});
-
 export const ReleaseCategoryInputsSchema = z.object({
   releaseCategory: z.string(),
   sourceTerm: RcSourceTermSchema.optional(),
   linkedSourceTerm: RcLinkedSourceTermSchema.optional(),
-  sourceTermOverrideReason: z.string().optional(),
   sourceTermDefinitionRef: z.string().optional(),
   eventSequenceFamilyReferences: z.array(EventSequenceFamilyWorkbookReferenceSchema).optional(),
-  boundingMember: RcBoundingMemberSchema.optional(),
   releaseCharacteristics: ReleaseCharacteristicsSchema,
 });
 
 export const RcLinkedWorkbooksSchema = z.object({
   ES: z.string().optional(),
   MS: z.string().optional(),
-  RI: z.string().optional(),
 });
 
 export const RcScopeSchema = z.object({
   metrics: RcConsequenceMetricsSchema.optional(),
-  metricSelectionApplicationBasis: z.string().optional(),
-  evaluationDecisions: z.array(z.object({
-    subElement: z.enum(["RCPA", "RCME", "RCAD", "RCDO", "RCHE", "RCEC", "RCQ"]),
-    included: z.boolean(),
-    exclusionReason: z.string().optional(),
-  })).optional(),
   protectiveActionsModellingDegree: z.string(),
   meteorologyModellingDegree: z.string(),
   atmosphericDispersionModellingDegree: z.string(),
@@ -132,18 +93,7 @@ export const RcScopeSchema = z.object({
 });
 
 export const ReleaseCategoryToConsequenceAnalysisSchema = z.object({
-  siteInformation: z.union([
-    z.object({
-      isBounding: z.literal(false),
-      siteReference: z.string(),
-    }),
-    z.object({
-      isBounding: z.literal(true),
-      boundingSite: BoundingSiteSchema,
-    }),
-  ]),
   releaseCategoryInputs: z.array(ReleaseCategoryInputsSchema),
-  familyMapOverrides: z.array(RcFamilyMapOverrideSchema).optional(),
   releaseCategoryAndSourceTermReviewed: z.boolean(),
   reviewBasis: z.string().optional(),
   implementsSrs: z.array(SRReferenceSchema),

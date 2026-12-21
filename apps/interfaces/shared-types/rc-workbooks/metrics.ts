@@ -121,13 +121,6 @@ export function rcMetricStatisticsText(metric: RcConsequenceMetric): string {
   return parts.join(" · ") || "None selected";
 }
 
-export function rcMetricMatchesMeasure(metricName: string, measureName: string): boolean {
-  const a = metricName.trim().toLowerCase(), b = measureName.trim().toLowerCase();
-  if (!a || !b) return false;
-  if (a === b) return true;
-  return [["latent", "cancer"], ["early", "fatal"], ["boundary", "dose"], ["population", "dose"]].some((tokens) => tokens.every((token) => a.includes(token) && b.includes(token)));
-}
-
 export type RcMetricEngineSupport = { status: "YES" | "NO" | "UNKNOWN"; reason: string };
 
 export function rcMetricOpenRcSupport(metric: RcConsequenceMetric): RcMetricEngineSupport {
@@ -152,8 +145,6 @@ export function rcMetricIssues(metric: RcConsequenceMetric): string[] {
   if (metric.receptor.kind === "OTHER" && !metric.receptor.description.trim()) issues.push("Describe the receptors.");
   if (metric.quantity !== "CUSTOM" && metric.window === undefined) issues.push("Set the exposure window.");
   if (!metric.statistics.mean && !metric.statistics.percentiles.length && !metric.statistics.exceedanceThresholds.length) issues.push("Choose at least one statistic.");
-  if (!metric.criterion.trim()) issues.push("State the criterion or use.");
-  if (!metric.basis.trim()) issues.push("Cite the basis.");
   return issues;
 }
 
@@ -173,20 +164,16 @@ function metricsKnown(metrics: readonly RcConsequenceMetric[]): boolean {
 
 export interface RcAspectDecision {
   included: boolean | undefined;
-  required: boolean;
   neededBy: RcConsequenceMetric[];
   exclusionReason?: string;
-  defaulted: boolean;
 }
 
-export function rcAspectDecision(scope: Pick<RcScope, "metrics" | "evaluationDecisions">, aspect: RcEvaluationSubElement): RcAspectDecision {
+export function rcAspectDecision(scope: Pick<RcScope, "metrics">, aspect: RcEvaluationSubElement): RcAspectDecision {
   const metrics = scope.metrics ?? [];
   const neededBy = metrics.filter((metric) => rcMetricAspects(metric).includes(aspect));
-  if (neededBy.length) return { included: true, required: true, neededBy, defaulted: false };
-  const stored = scope.evaluationDecisions?.find((decision) => decision.subElement === aspect);
-  if (stored) return { included: stored.included, required: false, neededBy, exclusionReason: stored.included ? undefined : stored.exclusionReason, defaulted: false };
-  if (metricsKnown(metrics)) return { included: false, required: false, neededBy, exclusionReason: RC_METRIC_DEFAULT_EXCLUSION, defaulted: true };
-  return { included: undefined, required: false, neededBy, defaulted: false };
+  if (neededBy.length) return { included: true, neededBy };
+  if (metricsKnown(metrics)) return { included: false, neededBy, exclusionReason: RC_METRIC_DEFAULT_EXCLUSION };
+  return { included: undefined, neededBy };
 }
 
 export function rcMetricsCreditingProtectiveActions(metrics: readonly RcConsequenceMetric[] | undefined): RcConsequenceMetric[] {
@@ -209,14 +196,15 @@ export function rcMetricNumberList(text: string, accept: (value: number) => bool
 
 export const blankRcMetric: Omit<RcConsequenceMetric, "id"> = {
   name: "",
-  quantity: "CUSTOM",
-  customUnit: "",
-  receptor: { kind: "OTHER", description: "" },
+  quantity: "INDIVIDUAL_DOSE",
+  receptor: { kind: "EAB_MAXIMUM" },
   protectiveActionsCredited: false,
   statistics: { mean: true, percentiles: [], exceedanceThresholds: [] },
   criterion: "",
   basis: "",
 };
+
+export const rcMetricOpenRcReceptors = ["EAB_MAXIMUM", "DISTANCE_PROFILE"] as const satisfies readonly RcMetricReceptor["kind"][];
 
 export const rcMetricPresets: { key: string; label: string; metric: Omit<RcConsequenceMetric, "id"> }[] = [
   {
@@ -276,3 +264,5 @@ export const rcMetricPresets: { key: string; label: string; metric: Omit<RcConse
     },
   },
 ];
+
+export const rcMetricOpenRcPresets = rcMetricPresets.filter((preset) => rcMetricOpenRcSupport({ id: "", ...preset.metric }).status === "YES");

@@ -19,9 +19,8 @@ interface RcDosePanelProps {
   canAddPathway?: boolean;
   onEditPathway?: (index: number) => void;
   onEditTreatment?: () => void;
-  onEditMetric?: (id: string) => void;
 }
-export function RcDosePanel({ onAddPathway, canAddPathway = false, onEditPathway, onEditTreatment, onEditMetric }: RcDosePanelProps): JSX.Element {
+export function RcDosePanel({ onAddPathway, canAddPathway = false, onEditPathway, onEditTreatment }: RcDosePanelProps): JSX.Element {
   const { rc, editable, doseInputs: actions } = useRcWorkbook();
   const dose = rc.dosimetry, inputs = dose.doseInputs, categories = rc.releaseCategoryToConsequence.releaseCategoryInputs;
   const [categoryId, setCategoryId] = useState(categories[0]?.releaseCategory ?? "");
@@ -103,7 +102,7 @@ export function RcDosePanel({ onAddPathway, canAddPathway = false, onEditPathway
           ])}
           <div className="ds-section-title"><h3>Exposure windows</h3></div>
           {windowed.length ? <table className="ds-review-table ds-window-table" aria-label="Metric exposure windows"><thead><tr><th scope="col">Metric</th><th scope="col">Window</th><th scope="col">Starts at</th></tr></thead><tbody>{windowed.map(metric => <tr key={metric.id}>
-            <th scope="row">{onEditMetric ? <button type="button" className="ds-metric-link" onClick={() => onEditMetric(metric.id)}>{metric.name.trim() || metric.id}</button> : metric.name.trim() || metric.id}</th>
+            <th scope="row">{metric.name.trim() || metric.id}</th>
             <td>{metric.window ? rcMetricDurationText(metric.window.seconds) : ""}</td><td>{metric.window ? rcMetricWindowStartLabels[metric.window.start] : ""}</td></tr>)}</tbody></table>
             : <p className="ds-note">No metric has an exposure window yet. Add metrics in Step 01.</p>}
           <div className="ds-file"><div className="ds-file-info"><span className="ds-small">Exposure settings file</span><strong>{saved?.exposure?.file.filename ?? "No file selected"}</strong><span className="ds-small">.inp · .txt</span>{exposureSeconds !== undefined && <span className="ds-small">Covers {rcMetricDurationText(exposureSeconds)}</span>}</div><div className="ds-file-actions">{uploadButton("exposure", Boolean(saved?.exposure))}{saved?.exposure && viewButton(saved.exposure.file)}</div></div>{fileView()}

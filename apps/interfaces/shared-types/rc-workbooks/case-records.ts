@@ -26,7 +26,7 @@ export const caseDatasets: Record<RcCaseDataset, { label: string; step: typeof c
 export function currentRcCase(rc: RadiologicalConsequenceAnalysis, categoryId: string): RcCaseData {
   const transport = rc.atmosphericTransportAndDispersion.transportInputs, dose = rc.dosimetry.doseInputs;
   const aspectSteps = { RCPA: "site", RCME: "weather", RCAD: "transport", RCDO: "dose", RCHE: "health", RCEC: "economy" } as const;
-  const scope = { metrics: rc.scope?.metrics, evaluationDecisions: rc.scope?.evaluationDecisions };
+  const scope = { metrics: rc.scope?.metrics };
   const excludedSteps: RcCaseStep[] = (Object.keys(aspectSteps) as (keyof typeof aspectSteps)[]).filter(aspect => rcAspectDecision(scope, aspect).included === false)
     .map(aspect => aspectSteps[aspect]);
   return { schemaVersion: 3, categoryId, metrics: scope.metrics ?? [], source: rc.releaseCategoryToConsequence.releaseCategoryInputs.find(c => c.releaseCategory === categoryId)?.sourceTerm,

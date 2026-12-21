@@ -45,28 +45,6 @@ const PUBLISHED_METRICS: RcConsequenceMetric[] = [
     criterion: "The plume exposure pathway EPZ covers the area where this dose can exceed 10 mSv (1 rem). Outside the EPZ, design-basis accidents and most release sequences must stay below 1 rem. Etter (2026) takes the first distance where the 95th percentile falls below 1 rem.",
     basis: "Etter (2026), printed pp. 47, 48, 70 and 71: 96-hour TEDE by radial interval, with the first interval where the 95th percentile falls below 1 rem reported as an upper bound. 10 CFR 50.160. RG 1.242 Rev. 0, Appendix A: A-2(e) and A-3.5 to A-3.7.",
   },
-  {
-    id: "RCM-03",
-    name: "Early fatality risk within 1 mile of the EAB",
-    quantity: "INDIVIDUAL_EARLY_FATALITY_RISK",
-    receptor: { kind: "AVERAGE_BEYOND_EAB", distanceKm: 1.609344 },
-    window: { seconds: 2592000, start: "PLUME_ARRIVAL" },
-    protectiveActionsCredited: true,
-    statistics: { mean: true, percentiles: [5, 50, 95], exceedanceThresholds: [] },
-    criterion: "RI multiplies this conditional risk by each LBE frequency and sums the products. The mean sum must stay below 5E-7 per plant-year (NRC safety goal QHO for early fatality).",
-    basis: "Etter (2026), printed pp. 43, 48 and 62: population-weighted early fatality risk from the EAB ring to one mile beyond it, 30-day early phase from plume arrival, three response cohorts weighted 0.8955, 0.0995 and 0.005. NEI 18-04 Rev. 1, Section 3.3.5.",
-  },
-  {
-    id: "RCM-04",
-    name: "Latent cancer fatality risk within 10 miles of the EAB",
-    quantity: "INDIVIDUAL_LATENT_CANCER_FATALITY_RISK",
-    receptor: { kind: "AVERAGE_BEYOND_EAB", distanceKm: 16.09344 },
-    window: { seconds: 2592000, start: "PLUME_ARRIVAL" },
-    protectiveActionsCredited: true,
-    statistics: { mean: true, percentiles: [5, 50, 95], exceedanceThresholds: [] },
-    criterion: "RI multiplies this conditional risk by each LBE frequency and sums the products. The mean sum must stay below 2E-6 per plant-year (NRC safety goal QHO for latent cancer).",
-    basis: "Etter (2026), printed pp. 43, 48 and 62: population-weighted latent cancer fatality risk out to 10 miles, 30-day early phase from plume arrival, no long-term phase. NEI 18-04 Rev. 1, Section 3.3.5. SOARCA (NUREG-1935, Section 5.5) adds a 50-year long-term phase.",
-  },
 ];
 
 export const RC_PUBLISHED_SOURCES = {
@@ -149,11 +127,10 @@ export function createPublishedRcSeed() {
   rc.modelUncertainty.uuid = "rc-published-input-uncertainty";
   const scope = "RC interface review using published input examples. The source term, site/weather examples and reference libraries have separate origins; together they are not a validated accident calculation for one plant. Numeric inputs are traced to the files and sources below. No solver has been run for this example.";
   rc.metadata.scope = scope; rc.praScope = scope;
-  rc.scope = { ...rc.scope, metrics: PUBLISHED_METRICS, evaluationDecisions: [{ subElement: "RCEC", included: true }], metricSelectionApplicationBasis: "The thesis output set (Etter 2026, Table 5) defines four metrics: the LMP 30-day EAB dose, the 96-hour EPZ dose by distance and the two QHO risks. No results are calculated for this input-review example.", protectiveActionsModellingDegree: "Published MACCS cohort weights, 90th-percentile response timing and shielding records for reference", meteorologyModellingDegree: "24 published hourly records plus their 2020 generation configuration", atmosphericDispersionModellingDegree: "Published source segments, MACCS coefficient references and documented OpenRC deposition defaults", dosimetryModellingDegree: "30-day integration and original EPA inhalation, cloudshine and groundshine coefficient files", healthEffectsModellingDegree: "Published MACCS model parameters for reference", economicFactorsModellingDegree: "Published SecPop excerpt; no reconstructed cost or population arrays" };
+  rc.scope = { ...rc.scope, metrics: PUBLISHED_METRICS, protectiveActionsModellingDegree: "Published MACCS cohort weights, 90th-percentile response timing and shielding records for reference", meteorologyModellingDegree: "24 published hourly records plus their 2020 generation configuration", atmosphericDispersionModellingDegree: "Published source segments, MACCS coefficient references and documented OpenRC deposition defaults", dosimetryModellingDegree: "30-day integration and original EPA inhalation, cloudshine and groundshine coefficient files", healthEffectsModellingDegree: "Published MACCS model parameters for reference", economicFactorsModellingDegree: "Published SecPop excerpt; no reconstructed cost or population arrays" };
   const source = { revision: 1, values: parseRcSource(text("MelMACCS-published-source-term.inp")), originalFile: file("MelMACCS-published-source-term.inp") };
   rc.releaseCategoryToConsequence.releaseCategoryInputs = [withSourceTermSummary({ releaseCategory: RC_PUBLISHED_CATEGORY, sourceTermDefinitionRef: "MelMACCS 4.0.0 User Guide · Appendix C", releaseCharacteristics: { releaseUncertainties: "Published sample output, not a reactor-specific mechanistic source-term claim. Release heights are explicitly zero in the original cards." }, sourceTerm: source })];
   rc.releaseCategoryToConsequence.reviewBasis = "Imported numeric values are published; expert review is pending.";
-  rc.releaseCategoryToConsequence.siteInformation = { isBounding: false, siteReference: "Noah Etter NRC methodology example · Appendix B.6–B.7" };
   const location = parseRcSiteCoordinates(text("MACCS-Noah-site-coordinates-excerpt.txt")), geometry = parseRcReceptorGeometry(text("SecPop-Noah-published-site-excerpt.txt"));
   rc.protectiveActionParameters.siteAndReceptors = { revision: 1, settings: { latitude: location.latitude, longitude: location.longitude }, geometry, locationOrigin: location.origin, locationFile: file("MACCS-Noah-site-coordinates-excerpt.txt"), geometryFile: file("SecPop-Noah-published-site-excerpt.txt") };
   rc.protectiveActionParameters.releaseSourceGeographicLocation = "Published MACCS site: 35.31028°, −93.23194°. SecPop grid: 14 distance bands × 64 sectors = 896 cells.";

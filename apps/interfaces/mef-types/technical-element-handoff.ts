@@ -107,10 +107,10 @@ const HANDOFF_SECTIONS = [
   { element: "RC", key: "responses", name: "Responses", contents: "Responses to RI feedback.", readers: ["RI"] },
 
   { element: "RI", key: "criteria", name: "Criteria", contents: "Relative importance criteria for Fussell-Vesely, risk achievement worth, the aggregate and individual limits, and the minimum reporting frequency.", readers: ["ESQ"] },
-  { element: "RI", key: "consequence-measures", name: "Consequence measures", contents: "The consequence measures in scope.", readers: ["RC"] },
+  { element: "RI", key: "consequence-measures", name: "Consequence measures", contents: "The consequence measures in scope.", readers: [] },
   { element: "RI", key: "feedback-to-esq", name: "Feedback to ESQ", contents: "Family and contributor feedback.", readers: ["ESQ"] },
   { element: "RI", key: "feedback-to-ms", name: "Feedback to MS", contents: "Release category and source term feedback.", readers: ["MS"] },
-  { element: "RI", key: "feedback-to-rc", name: "Feedback to RC", contents: "Metric and release category feedback.", readers: ["RC"] },
+  { element: "RI", key: "feedback-to-rc", name: "Feedback to RC", contents: "Metric and release category feedback.", readers: [] },
   { element: "RI", key: "feedback-to-other-elements", name: "Feedback to other elements", contents: "Significance, reasons, recommendations and messages for POS, IE, ES, SC, SY, HR and DA.", readers: ["POS", "IE", "ES", "SC", "SY", "HRA", "DA"] },
 ] as const satisfies readonly HandoffSectionSpec[];
 

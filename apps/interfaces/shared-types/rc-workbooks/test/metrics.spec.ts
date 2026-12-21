@@ -9,6 +9,8 @@ import {
   rcProtectiveActionsNeeded,
   rcMetricIssues,
   rcMetricNumberList,
+  rcMetricOpenRcPresets,
+  rcMetricOpenRcReceptors,
   rcMetricOpenRcSupport,
   rcMetricPresets,
   rcMetricReceptorText,
@@ -50,44 +52,47 @@ describe("Consequence metric presets", () => {
     expect(rcMetricOpenRcSupport(preset("epz")).status).toBe("YES");
     expect(rcMetricOpenRcSupport(preset("qho-early"))).toEqual({ status: "NO", reason: "OpenRC has no health-effect model yet." });
     expect(rcMetricOpenRcSupport({ ...preset("lmp-fc"), protectiveActionsCredited: true })).toEqual({ status: "NO", reason: "OpenRC has no protective-action model yet." });
-    expect(rcMetricOpenRcSupport({ id: "RCM-02", ...blankRcMetric }).status).toBe("UNKNOWN");
+    expect(rcMetricOpenRcSupport({ id: "RCM-02", ...blankRcMetric }).status).toBe("YES");
+    expect(rcMetricOpenRcSupport({ id: "RCM-02", ...blankRcMetric, quantity: "CUSTOM" }).status).toBe("UNKNOWN");
+    expect(rcMetricOpenRcPresets.map((item) => item.key)).toEqual(["lmp-fc", "epz"]);
+    expect(rcMetricOpenRcReceptors).toEqual(["EAB_MAXIMUM", "DISTANCE_PROFILE"]);
   });
 });
 
 describe("Metric-driven evaluation aspects", () => {
-  it("requires the aspects a metric needs and defaults the rest to excluded", () => {
+  it("requires the aspects a metric needs and excludes the rest", () => {
     const lmp = preset("lmp-fc"), early = { ...preset("qho-early"), id: "RCM-02" };
     expect(rcMetricAspects(lmp)).toEqual(["RCPA", "RCME", "RCAD", "RCDO", "RCQ"]);
     expect(rcMetricAspects(early)).toContain("RCHE");
     expect(rcMetricAspects({ ...lmp, quantity: "ECONOMIC_COST" })).toContain("RCEC");
-    const scope = { metrics: [lmp], evaluationDecisions: [{ subElement: "RCAD" as const, included: false, exclusionReason: "Old choice" }] };
-    expect(rcAspectDecision(scope, "RCAD")).toMatchObject({ included: true, required: true, neededBy: [lmp] });
-    expect(rcAspectDecision(scope, "RCHE")).toEqual({ included: false, required: false, neededBy: [], exclusionReason: RC_METRIC_DEFAULT_EXCLUSION, defaulted: true });
-    expect(rcAspectDecision({ ...scope, evaluationDecisions: [{ subElement: "RCHE", included: true }] }, "RCHE")).toMatchObject({ included: true, required: false, defaulted: false });
-    expect(rcAspectDecision({ metrics: [lmp, early] }, "RCHE")).toMatchObject({ included: true, required: true, neededBy: [early] });
+    const scope = { metrics: [lmp] };
+    expect(rcAspectDecision(scope, "RCAD")).toEqual({ included: true, neededBy: [lmp] });
+    expect(rcAspectDecision(scope, "RCHE")).toEqual({ included: false, neededBy: [], exclusionReason: RC_METRIC_DEFAULT_EXCLUSION });
+    expect(rcAspectDecision({ metrics: [lmp, early] }, "RCHE")).toEqual({ included: true, neededBy: [early] });
   });
 
   it("leaves aspects unset without metrics or with custom measures", () => {
-    const custom = { id: "RCM-01", ...blankRcMetric };
+    const custom: RcConsequenceMetric = { id: "RCM-01", ...blankRcMetric, quantity: "CUSTOM" };
     expect(rcAspectDecision({ metrics: [] }, "RCEC").included).toBeUndefined();
     expect(rcAspectDecision({ metrics: [custom] }, "RCEC").included).toBeUndefined();
-    expect(rcAspectDecision({ metrics: [custom], evaluationDecisions: [{ subElement: "RCEC", included: false, exclusionReason: "Dose only" }] }, "RCEC"))
-      .toMatchObject({ included: false, exclusionReason: "Dose only" });
   });
 
   it("asks for protective actions only when a metric credits them", () => {
     expect(rcProtectiveActionsNeeded(undefined)).toBe(true);
     expect(rcProtectiveActionsNeeded([preset("lmp-fc"), { ...preset("epz"), id: "RCM-02" }])).toBe(false);
     expect(rcProtectiveActionsNeeded([preset("lmp-fc"), { ...preset("qho-latent"), id: "RCM-02" }])).toBe(true);
-    expect(rcProtectiveActionsNeeded([{ id: "RCM-01", ...blankRcMetric }])).toBe(true);
+    expect(rcProtectiveActionsNeeded([{ id: "RCM-01", ...blankRcMetric }])).toBe(false);
+    expect(rcProtectiveActionsNeeded([{ id: "RCM-01", ...blankRcMetric, quantity: "CUSTOM" }])).toBe(true);
   });
 });
 
 describe("Consequence metric records", () => {
-  it("lists what a new custom metric still needs", () => {
+  it("lists what a new metric still needs", () => {
     const metric: RcConsequenceMetric = { id: "RCM-01", ...blankRcMetric };
-    expect(rcMetricIssues(metric)).toEqual(["Name the metric.", "Give the unit of the custom measure.", "Describe the receptors.", "State the criterion or use.", "Cite the basis."]);
-    expect(rcMetricUnit({ ...metric, customUnit: "index per event" })).toBe("index per event");
+    expect(rcMetricIssues(metric)).toEqual(["Name the metric.", "Set the exposure window."]);
+    const custom: RcConsequenceMetric = { ...metric, quantity: "CUSTOM", receptor: { kind: "OTHER", description: "" } };
+    expect(rcMetricIssues(custom)).toEqual(["Name the metric.", "Give the unit of the custom measure.", "Describe the receptors."]);
+    expect(rcMetricUnit({ ...custom, customUnit: "index per event" })).toBe("index per event");
     expect(rcMetricIssues({ ...preset("qho-early"), receptor: { kind: "AVERAGE_BEYOND_EAB" }, window: undefined, statistics: { mean: false, percentiles: [], exceedanceThresholds: [] } }))
       .toEqual(["Set the distance beyond the EAB.", "Set the exposure window.", "Choose at least one statistic."]);
   });

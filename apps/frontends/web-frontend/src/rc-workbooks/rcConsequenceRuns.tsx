@@ -643,9 +643,7 @@ function RcConsequenceRunsTab({ categoryId, feed }: { categoryId: string; feed: 
   });
   const metrics = setup.data?.snapshotId === snapshotId ? setup.data.metrics : [];
   const metric = metrics.find((entry) => entry.id === composer.metricId && entry.runnable) ?? metrics.find((entry) => entry.runnable);
-  const boundary = rc.releaseCategoryToConsequence.siteInformation.isBounding
-    ? rc.releaseCategoryToConsequence.siteInformation.boundingSite.characteristics.siteBoundaryDistance
-    : undefined;
+  const boundary = rc.protectiveActionParameters.siteAndReceptors?.settings.boundaryDistanceMetres;
   const siteDistances = setup.data?.snapshotId === snapshotId ? setup.data.distancesMetres : [];
   const single = metric?.receptorKind !== "DISTANCE_PROFILE";
   const linked = single

@@ -12,8 +12,7 @@ import { MS_ANALYSIS_HTGR } from "../../example-workbooks/seeds/ms-seed-htgr";
 import { ES_ANALYSIS_HTGR } from "../../example-workbooks/seeds/es-seed-htgr";
 import { createSourceTermTestApp } from "./source-term-test-app";
 
-const esLinks = (): RcStepLinks => ({ es: { workbookId: "example-es-htgr", families: ES_ANALYSIS_HTGR.eventSequenceFamilies.map((family) => ({
-  uuid: family.uuid, name: family.name, releaseCategoryIds: family.releaseCategoryIds ?? [], memberSequenceIds: family.memberSequenceIds })), categoryIds: rcListedCategoryIds(ES_ANALYSIS_HTGR) } });
+const esLinks = (): RcStepLinks => ({ es: { workbookId: "example-es-htgr", categoryIds: rcListedCategoryIds(ES_ANALYSIS_HTGR) } });
 const shown = (saved: RadiologicalConsequenceAnalysis = RC_ANALYSIS_HTGR): RadiologicalConsequenceAnalysis => structuredClone(rcWithLinkedData(saved, RC_LINKED_HTGR));
 
 describe("Generic HTGR consequence example", () => {
@@ -30,29 +29,25 @@ describe("Generic HTGR consequence example", () => {
   });
   afterEach(() => { jest.restoreAllMocks(); });
 
-  it("saves links and no copy of the source terms, the family map, the bounding members or the RI feedback", () => {
+  it("saves links and no copy of the source terms or the family map", () => {
     expect(RadiologicalConsequenceAnalysisSchema.safeParse(RC_ANALYSIS_HTGR).success).toBe(true);
-    expect(RC_ANALYSIS_HTGR.linkedWorkbooks).toEqual({ ES: "example-es-htgr", MS: "example-ms-htgr", RI: "example-ri-htgr" });
+    expect(RC_ANALYSIS_HTGR.linkedWorkbooks).toEqual({ ES: "example-es-htgr", MS: "example-ms-htgr" });
     const saved = RC_ANALYSIS_HTGR.releaseCategoryToConsequence;
-    expect(saved.releaseCategoryInputs.map((c) => [c.releaseCategory, c.sourceTerm, c.sourceTermDefinitionRef, c.boundingMember, c.eventSequenceFamilyReferences])).toEqual([
-      ["RC-1", undefined, undefined, undefined, undefined], ["RC-2", undefined, undefined, undefined, undefined], ["RC-3", undefined, undefined, undefined, undefined],
+    expect(saved.releaseCategoryInputs.map((c) => [c.releaseCategory, c.sourceTerm, c.sourceTermDefinitionRef, c.eventSequenceFamilyReferences])).toEqual([
+      ["RC-1", undefined, undefined, undefined], ["RC-2", undefined, undefined, undefined], ["RC-3", undefined, undefined, undefined],
     ]);
     expect(saved.releaseCategoryInputs.map((c) => c.linkedSourceTerm)).toEqual([
       { sourceTermId: "ST-3", inventoryIds: ["SRC-H1", "SRC-H2"] }, undefined, { sourceTermId: "ST-1", inventoryIds: ["SRC-H1", "SRC-H2"] },
     ]);
-    expect(saved.familyMapOverrides).toBeUndefined();
     expect(saved.releaseCategoryInputs[0].releaseCharacteristics.radionuclideGroupFractions).toBeUndefined();
-    expect(RC_ANALYSIS_HTGR.riskIntegrationFeedback?.metricFeedback).toBeUndefined();
-    expect(RC_ANALYSIS_HTGR.riskIntegrationFeedback?.generalFeedback).toBeUndefined();
-    expect(RC_ANALYSIS_HTGR.riskIntegrationFeedback?.releaseCategoryFeedback).toHaveLength(2);
     expect(rcSavedForm(rcWithLinkedData(RC_ANALYSIS_HTGR, RC_LINKED_HTGR), RC_LINKED_HTGR)).toEqual(RC_ANALYSIS_HTGR);
   });
 
-  it("shows each category from the linked MS source term with its families, bounding member and structured inputs", () => {
+  it("shows each category from the linked MS source term with its families and structured inputs", () => {
     const view = shown();
     const categories = view.releaseCategoryToConsequence.releaseCategoryInputs;
-    expect(categories.map((c) => [c.releaseCategory, c.sourceTerm?.msSource?.sourceTermId, c.boundingMember?.sequenceId, (c.eventSequenceFamilyReferences ?? []).map((f) => f.entityId).join(",")])).toEqual([
-      ["RC-1", "ST-3", "EHP-4", "ESF-EARLY,ESF-ATWS"], ["RC-2", "ST-2", "EHP-3", "ESF-LATE"], ["RC-3", "ST-1", "EHP-P02-3", "ESF-LEAK"],
+    expect(categories.map((c) => [c.releaseCategory, c.sourceTerm?.msSource?.sourceTermId, (c.eventSequenceFamilyReferences ?? []).map((f) => f.entityId).join(",")])).toEqual([
+      ["RC-1", "ST-3", "ESF-EARLY,ESF-ATWS"], ["RC-2", "ST-2", "ESF-LATE"], ["RC-3", "ST-1", "ESF-LEAK"],
     ]);
     const definition = MS_ANALYSIS_HTGR.sourceTermDefinitions.find((entry) => entry.uuid === "ST-3")!;
     const converted = rcSourceTermFromMs(definition, MS_ANALYSIS_HTGR.sourceInventories.filter((entry) => ["SRC-H1", "SRC-H2"].includes(entry.uuid))).values!;
@@ -60,7 +55,6 @@ describe("Generic HTGR consequence example", () => {
     expect(categories[0].sourceTerm!.revision).toBe(rcSourceFingerprint(converted));
     expect(categories[0].sourceTermDefinitionRef).toBe("ST-3");
     expect(categories[0].releaseCharacteristics.radionuclideGroupFractions?.find((row) => row.group === "H-3")?.fraction).toBeCloseTo(0.15, 12);
-    expect(view.riskIntegrationFeedback?.metricFeedback?.length).toBeGreaterThan(0);
     const geometry = RC_ANALYSIS_HTGR.protectiveActionParameters.siteAndReceptors?.geometry;
     expect(geometry?.kind === "cells" && [geometry.radiiKm, geometry.sectors]).toEqual([[0.425, 2.034344, 6, 16.51844, 80], 16]);
     const people = geometry?.kind === "cells" ? (geometry.populationByCell ?? []).reduce((sum, count) => sum + count, 0) : 0;
@@ -76,7 +70,7 @@ describe("Generic HTGR consequence example", () => {
   it("records one illustrative result per category and metric and copies it to every family", () => {
     const records = RC_ANALYSIS_HTGR.consequenceQuantification.caseRecords!;
     expect(records.snapshots.map((snapshot) => [snapshot.label, snapshot.categoryId])).toEqual([["Case 01", "RC-1"], ["Case 02", "RC-2"], ["Case 03", "RC-3"]]);
-    expect(records.results).toHaveLength(12);
+    expect(records.results).toHaveLength(3);
     const dose = records.results.find((result) => result.categoryId === "RC-1" && result.metricId === "RCM-01")!;
     expect(dose.statistics).toEqual({ mean: 0.0125, percentiles: [{ percentile: 5, value: 0.003333 }, { percentile: 50, value: 0.01 }, { percentile: 95, value: 0.03 }], exceedances: [{ threshold: 0.001, probability: 0.9997 }] });
     const families = RC_ANALYSIS_HTGR.consequenceQuantification.eventSequenceConsequences;
@@ -92,30 +86,16 @@ describe("Generic HTGR consequence example", () => {
     expect(checks.RCDO).toEqual([]);
   });
 
-  it("checks the family map, bounding members and RI measures against the linked workbooks", () => {
+  it("leaves the family map to ES", () => {
     expect(rcScopeChecks(shown(), esLinks())).toEqual([]);
     const moved = shown(), categories = moved.releaseCategoryToConsequence.releaseCategoryInputs;
     categories[1].eventSequenceFamilyReferences = [categories[0].eventSequenceFamilyReferences![1]];
-    categories[0].boundingMember = { sequenceId: "EHP-3", basis: "" };
-    const items = rcScopeChecks(moved, { ...esLinks(), riMeasures: ["Individual dose at boundary", "Land contamination area"] });
-    expect([...items].sort()).toEqual([
-      "ESF-ATWS (Unprotected (failure-to-trip) transients) is in more than one release category.",
-      "ESF-LATE (Heat removal lost, delayed filtered release) releases into RC-2 in the ES workbook but is in no release category here.",
-      "No metric supplies the RI measure \"Land contamination area\".",
-      "RC-1: EHP-3 is not a member of the category's families.",
-      "RC-1: state why EHP-3 bounds the category.",
-      "RC-2: EHP-3 is not a member of the category's families.",
-    ]);
+    expect(rcScopeChecks(moved, esLinks())).toEqual([]);
   });
 
-  it("flags a typed family assignment or a typed source term that has no reason", () => {
-    const typed = shown();
-    typed.releaseCategoryToConsequence.familyMapOverrides = [{ familyId: "ESF-LATE", releaseCategory: "RC-1" }, { familyId: "ESF-GONE", releaseCategory: "RC-2" }];
-    const items = rcScopeChecks(typed, { ...esLinks(), typedSources: ["RC-3"], unavailable: ["RI"] });
-    expect(items).toContain("ESF-LATE (Heat removal lost, delayed filtered release): give the reason for the release category typed over the ES assignment.");
-    expect(items).toContain("ESF-GONE: linked row not found. The typed release category is kept until the family returns or it is removed in Step 01.");
-    expect(items).toContain("RC-3: give the reason for the source term typed over the MS source term.");
-    expect(items).toContain("The linked RI workbook is unavailable. Fix the link in Step 01.");
+  it("flags an unavailable link", () => {
+    const items = rcScopeChecks(shown(), { ...esLinks(), unavailable: ["MS"] });
+    expect(items).toEqual(["The linked MS workbook is unavailable. Fix the link in Step 01."]);
   });
 
   it("flags stale results and hand-typed family values without a reason", () => {
@@ -123,7 +103,7 @@ describe("Generic HTGR consequence example", () => {
     changed.releaseCategoryToConsequence.releaseCategoryInputs[0].sourceTerm!.revision = 2;
     changed.consequenceQuantification.eventSequenceConsequences[1] = { ...changed.consequenceQuantification.eventSequenceConsequences[1], origin: "OVERRIDE", overrideReason: " " };
     const items = rcQuantificationChecks(changed);
-    expect(items.filter((item) => item.includes("changed after"))).toHaveLength(4);
+    expect(items.filter((item) => item.includes("changed after"))).toHaveLength(1);
     expect(items).toContain("ESF-ATWS: give the reason for the hand-typed values.");
   });
 
@@ -131,7 +111,7 @@ describe("Generic HTGR consequence example", () => {
     const mef: RadiologicalConsequenceAnalysis = (await request(http()).post(`${root}/load-example`).send({ example: "htgr" }).expect(200)).body.mef;
     const records = mef.consequenceQuantification.caseRecords!;
     expect(records.snapshots.map((snapshot) => snapshot.label)).toEqual(["Case 01", "Case 02", "Case 03"]);
-    expect(records.results).toHaveLength(12);
+    expect(records.results).toHaveLength(3);
     expect(t.storage.size).toBe(11);
     expect(records.results.every((result) => records.snapshots.some((snapshot) => snapshot.id === result.snapshotId && snapshot.categoryId === result.categoryId))).toBe(true);
     const output = (await request(http()).get(`${root}/case-records/results/${records.results[0].id}/output`).expect(200)).body.text;
@@ -147,21 +127,23 @@ describe("Generic HTGR consequence example", () => {
     expect(review.checks.find((check: { key: string }) => check.key === "source").items).toEqual([]);
   });
 
-  it("accepts a typed family assignment after loading and moves the family's copied result with it", async () => {
+  it("reads the family assignment from ES only and drops an old typed assignment at the next save", async () => {
     const mef: RadiologicalConsequenceAnalysis = (await request(http()).post(`${root}/load-example`).send({ example: "htgr" }).expect(200)).body.mef;
     const view = shown(mef);
-    const categories = view.releaseCategoryToConsequence.releaseCategoryInputs;
-    const [early, atws] = categories[0].eventSequenceFamilyReferences!;
-    categories[0].eventSequenceFamilyReferences = [early];
-    categories[1].eventSequenceFamilyReferences = [...categories[1].eventSequenceFamilyReferences!, atws];
+    const [first, second] = view.releaseCategoryToConsequence.releaseCategoryInputs;
+    const atws = (first.eventSequenceFamilyReferences ?? []).filter((reference) => reference.entityId === "ESF-ATWS");
+    first.eventSequenceFamilyReferences = (first.eventSequenceFamilyReferences ?? []).filter((reference) => reference.entityId !== "ESF-ATWS");
+    second.eventSequenceFamilyReferences = [...(second.eventSequenceFamilyReferences ?? []), ...atws];
     const stored = rcSavedForm(view, RC_LINKED_HTGR);
-    expect(stored.releaseCategoryToConsequence.familyMapOverrides).toEqual([{ familyId: "ESF-ATWS", releaseCategory: "RC-2" }]);
     expect(stored.releaseCategoryToConsequence.releaseCategoryInputs.every((category) => category.eventSequenceFamilyReferences === undefined)).toBe(true);
-    const next: RadiologicalConsequenceAnalysis = (await request(http()).patch(root).send({ operations: createWorkbookPatch(mef, stored) }).expect(200)).body.mef;
-    const rows = next.consequenceQuantification.eventSequenceConsequences;
-    const moved = rows.find((row) => row.eventSequenceFamily === "ESF-ATWS")!;
-    expect(moved).toMatchObject({ uuid: "RCQ-ESF-ATWS", releaseCategoryReference: "RC-2", origin: "CATEGORY_RESULT", riskSignificance: "HIGH" });
-    expect(moved.consequenceResults).toEqual(rows.find((row) => row.eventSequenceFamily === "ESF-LATE")!.consequenceResults);
-    expect(shown(next).releaseCategoryToConsequence.releaseCategoryInputs[1].eventSequenceFamilyReferences?.map((reference) => reference.entityId)).toEqual(["ESF-LATE", "ESF-ATWS"]);
+    expect(shown(stored).releaseCategoryToConsequence.releaseCategoryInputs.map((category) => (category.eventSequenceFamilyReferences ?? []).map((reference) => reference.entityId))).toEqual([["ESF-EARLY", "ESF-ATWS"], ["ESF-LATE"], ["ESF-LEAK"]]);
+
+    await t.workbooks.updateOne({ workbookId: "rc-test" }, { $set: { "mef.releaseCategoryToConsequence.familyMapOverrides": [{ familyId: "ESF-ATWS", releaseCategory: "RC-2" }] } }).exec();
+    const old: RadiologicalConsequenceAnalysis = (await request(http()).get(root).expect(200)).body.mef;
+    expect(Object.keys(old.releaseCategoryToConsequence)).toContain("familyMapOverrides");
+    const reviewed: RadiologicalConsequenceAnalysis = { ...old, releaseCategoryToConsequence: { ...old.releaseCategoryToConsequence, reviewBasis: "Checked against the linked ES workbook." } };
+    const next: RadiologicalConsequenceAnalysis = (await request(http()).patch(root).send({ operations: createWorkbookPatch(old, reviewed) }).expect(200)).body.mef;
+    expect(next.releaseCategoryToConsequence.reviewBasis).toBe("Checked against the linked ES workbook.");
+    expect(Object.keys(next.releaseCategoryToConsequence)).not.toContain("familyMapOverrides");
   });
 });

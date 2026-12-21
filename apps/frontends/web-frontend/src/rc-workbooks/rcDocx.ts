@@ -62,21 +62,19 @@ function val(v: number | undefined): string {
 
 function buildChildren(a: RadiologicalConsequenceAnalysis, final: boolean, conformance: ConformanceItem[]): (Paragraph | Table)[] {
   const out: (Paragraph | Table)[] = [];
-  const isBounding = a.releaseCategoryToConsequence.siteInformation.isBounding;
-  const siteLabel = isBounding ? "Bounding site" : "Identified site";
   const ccLabel = a.capabilityCategory ?? "N/A";
   const doc = a.documentation;
   const q = a.consequenceQuantification;
 
   out.push(
-    new Paragraph({ children: [new TextRun({ text: `${a.name} — ${siteLabel}`, bold: true, size: 48 })], spacing: { after: 60 } }),
+    new Paragraph({ children: [new TextRun({ text: a.name, bold: true, size: 48 })], spacing: { after: 60 } }),
     new Paragraph({ children: [new TextRun({ text: "Preliminary Radiological Consequence Analysis", size: 28, color: "4C4452" })], spacing: { after: 120 } }),
-    para(`Capability category target: ${ccLabel}. Scope: ${a.praScope}`),
+    para(`Capability category target: ${ccLabel}.`),
     para(final ? "Status: final — all required items satisfied." : "Status: draft — open items flagged inline."),
   );
 
   out.push(heading("Executive Summary", HeadingLevel.HEADING_1));
-  out.push(para(`This document presents the preliminary Radiological Consequence Analysis (RC) for ${a.name}, prepared against a ${siteLabel.toLowerCase()}. It records ${a.releaseCategoryToConsequence.releaseCategoryInputs.length} release categories and ${q.eventSequenceConsequences.length} event sequence families against the ${ccLabel} capability target.`));
+  out.push(para(`This document presents the preliminary Radiological Consequence Analysis (RC) for ${a.name}. It records ${a.releaseCategoryToConsequence.releaseCategoryInputs.length} release categories and ${q.eventSequenceConsequences.length} event sequence families against the ${ccLabel} capability target.`));
   out.push(para(doc.resultsSummary));
 
   out.push(heading("Introduction", HeadingLevel.HEADING_1));
@@ -86,7 +84,6 @@ function buildChildren(a: RadiologicalConsequenceAnalysis, final: boolean, confo
   out.push(para(doc.praTaskInterfaces));
   out.push(heading("Consequence Metrics", HeadingLevel.HEADING_2));
   const metrics = a.scope.metrics ?? [];
-  if (a.scope.metricSelectionApplicationBasis?.trim()) out.push(para(a.scope.metricSelectionApplicationBasis));
   if (metrics.length) {
     out.push(dataTable(
       ["Metric", "Quantity", "Receptors", "Exposure window", "Protective actions", "Statistics"],
@@ -102,7 +99,7 @@ function buildChildren(a: RadiologicalConsequenceAnalysis, final: boolean, confo
       const decision = rcAspectDecision(a.scope, aspect.subElement);
       return [
         `${aspect.label} (Step ${aspect.step})`,
-        decision.required ? `Required by ${decision.neededBy.map((m) => m.id).join(", ")}` : decision.included === undefined ? "Not set" : decision.included ? "Included" : "Excluded",
+        decision.included ? `Required by ${decision.neededBy.map((m) => m.id).join(", ")}` : decision.included === undefined ? "Not set" : "Excluded",
         decision.included === false ? "—" : rcScopeTreatment(a, aspect.subElement) || "Not recorded",
         decision.included === false ? decision.exclusionReason?.trim() || "Not recorded" : "—",
       ];
@@ -119,10 +116,6 @@ function buildChildren(a: RadiologicalConsequenceAnalysis, final: boolean, confo
 
   out.push(heading("Release Category to Radiological Consequence", HeadingLevel.HEADING_1));
   out.push(para(doc.rcreProcess));
-  if (isBounding) {
-    const site = a.releaseCategoryToConsequence.siteInformation;
-    out.push(para(`${site.boundingSite.description} ${site.boundingSite.boundingJustification}`));
-  }
   out.push(heading("Release Characterization", HeadingLevel.HEADING_2));
   out.push(dataTable(
     ["Category", "Source term", "Important radionuclides", "Warning time"],

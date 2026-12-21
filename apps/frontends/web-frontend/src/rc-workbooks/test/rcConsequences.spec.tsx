@@ -37,7 +37,7 @@ function setup() {
   function Harness() {
     const [data, setData] = useState({ rc: latest, cc: {}, nms: [] } as unknown as RcWorkbookData);
     const [drawer, setDrawer] = useState<RcDrawerContext | null>(null);
-    return <RcWorkbookProvider data={data} editable links={{ options: { ES: [], MS: [], RI: [] }, es }} mutateRc={(mutator) => setData((previous) => { latest = withRcFamilyConsequences(mutator(previous.rc)); return { ...previous, rc: latest }; })}>
+    return <RcWorkbookProvider data={data} editable links={{ options: { ES: [], MS: [] }, es }} mutateRc={(mutator) => setData((previous) => { latest = withRcFamilyConsequences(mutator(previous.rc)); return { ...previous, rc: latest }; })}>
       <QuantifyScreen openDrawer={setDrawer} />
       {drawer && <div role="dialog" aria-label="Family drawer"><DrawerContent context={drawer} onClose={() => setDrawer(null)} centered /></div>}
     </RcWorkbookProvider>;

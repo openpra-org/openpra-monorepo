@@ -115,7 +115,7 @@ describe("RC-only published input example", () => {
     expect(caseTable(data, "costs", 0).total).toBe(data.economy!.costParameterEstimates.length);
     expect(files).toHaveLength(12); expect(t.storage.size).toBe(13); expect(saved.snapshots).toHaveLength(1); expect(saved.results).toEqual([]);
     expect(saved.snapshots[0]).toMatchObject({ inventoryCount: 69, receptorCount: 0, trialCount: 24 });
-    expect(saved.snapshots[0].metrics.map((m: { id: string; windowSeconds?: number }) => [m.id, m.windowSeconds])).toEqual([["RCM-01", 2592000], ["RCM-02", 345600], ["RCM-03", 2592000], ["RCM-04", 2592000]]);
+    expect(saved.snapshots[0].metrics.map((m: { id: string; windowSeconds?: number }) => [m.id, m.windowSeconds])).toEqual([["RCM-01", 2592000], ["RCM-02", 345600]]);
     expect(saved.snapshots[0].reviewItems).toBeGreaterThan(0);
     for (const entry of files) expect([...t.storage.values()].some(bytes => bytes.equals(readRcPublishedFile(entry.file.filename)))).toBe(true);
     const selection = { categoryId: RC_PUBLISHED_CATEGORY, versions: caseVersions(data), snapshotId: saved.snapshots[0].id };

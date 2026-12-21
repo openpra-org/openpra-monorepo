@@ -1,19 +1,16 @@
 import type { RadiologicalConsequenceAnalysis, ReleaseCategoryInputs } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import {
-  rcLostFamilyOverrides,
   rcSavedForm,
   rcShowsSavedCopies,
   rcSourceFingerprint,
   rcSourceIsLinked,
   rcSourceStandsIn,
-  rcWithFamilyReason,
   rcWithLinkedData,
   rcWithSourceChoice,
   rcWithSourceLinked,
   type RcLinkedData,
   type RcLinkedEsAnalysis,
   type RcLinkedMsAnalysis,
-  type RcLinkedRiAnalysis,
 } from "../linked-data";
 
 const sourceTerm = (uuid: string, releaseCategoryReference: string, fraction: number) => ({ uuid, releaseCategoryReference,
@@ -34,12 +31,10 @@ const msWith = (firstFraction: number) => ({
   transportBarrierAssessments: [],
   sourceTermDefinitions: [sourceTerm("ST-1", "RC-1", firstFraction), sourceTerm("ST-2", "RC-2", 5e-6)],
 }) as unknown as RcLinkedMsAnalysis;
-const ri = { uuid: "ri-1", riskIntegrationFeedbackDispatch: { dispatchDate: "2026-10-01T00:00:00.000Z",
-  radiologicalConsequenceFeedback: { metricFeedback: [{ metric: "Dose", riskSignificance: "LOW", recommendations: ["Keep."] }], generalFeedback: "Nothing significant." } } } as unknown as RcLinkedRiAnalysis;
-const linked: RcLinkedData = { es: { workbookId: "es-1", analysis: es }, ms: { workbookId: "ms-1", analysis: msWith(1e-4) }, ri: { workbookId: "ri-1", analysis: ri } };
+const linked: RcLinkedData = { es: { workbookId: "es-1", analysis: es }, ms: { workbookId: "ms-1", analysis: msWith(1e-4) } };
 
 const workbook = (categories: ReleaseCategoryInputs[] = [], extra: Partial<RadiologicalConsequenceAnalysis> = {}) => ({
-  linkedWorkbooks: { ES: "es-1", MS: "ms-1", RI: "ri-1" }, scope: { metrics: [] },
+  linkedWorkbooks: { ES: "es-1", MS: "ms-1" }, scope: { metrics: [] },
   releaseCategoryToConsequence: { releaseCategoryInputs: categories }, consequenceQuantification: { eventSequenceConsequences: [] }, ...extra,
 }) as unknown as RadiologicalConsequenceAnalysis;
 const categoriesOf = (rc: RadiologicalConsequenceAnalysis) => rc.releaseCategoryToConsequence.releaseCategoryInputs;
@@ -58,37 +53,21 @@ describe("RC data read from linked workbooks", () => {
     expect(first.sourceTerm!.msSource).toEqual({ workbookId: "ms-1", sourceTermId: "ST-1", inventoryIds: ["SRC-1"] });
     expect(first.sourceTerm!.revision).toBe(rcSourceFingerprint(first.sourceTerm!.values));
     expect(first.sourceTermDefinitionRef).toBe("ST-1");
-    expect(first.boundingMember).toEqual({ sequenceId: "S-2", basis: "Largest release." });
     expect([familiesOf(first), familiesOf(second)]).toEqual([["ESF-EARLY"], ["ESF-LATE"]]);
-    expect(view.riskIntegrationFeedback).toEqual({ analysisRef: "ri-1", feedbackDate: "2026-10-01T00:00:00.000Z",
-      metricFeedback: [{ metric: "Dose", riskSignificance: "LOW", recommendations: ["Keep."] }], generalFeedback: "Nothing significant." });
     expect(rcSavedForm(view, linked)).toEqual(saved);
   });
 
-  it("keeps a typed family assignment with its reason until the linked value is chosen again", () => {
+  it("reads the family assignment from ES only and saves none of it", () => {
     const moved = structuredClone(rcWithLinkedData(workbook(), linked));
     const [first, second] = categoriesOf(moved);
     first.eventSequenceFamilyReferences = [...(first.eventSequenceFamilyReferences ?? []), ...(second.eventSequenceFamilyReferences ?? [])];
     second.eventSequenceFamilyReferences = [];
-    const stored = rcSavedForm(rcWithFamilyReason(moved, "ESF-LATE", "Bounded by the early release."), linked);
-    const typed = [{ familyId: "ESF-LATE", releaseCategory: "RC-1", reason: "Bounded by the early release." }];
-    expect(stored.releaseCategoryToConsequence.familyMapOverrides).toEqual(typed);
-    expect(categoriesOf(stored)).toEqual([]);
-    expect(familiesOf(categoriesOf(rcWithLinkedData(stored, linked))[0])).toEqual(["ESF-EARLY", "ESF-LATE"]);
+    const stored = rcSavedForm(moved, linked);
+    expect(stored).toEqual(workbook());
+    expect(categoriesOf(rcWithLinkedData(stored, linked)).map(familiesOf)).toEqual([["ESF-EARLY"], ["ESF-LATE"]]);
 
-    const regrouped: RcLinkedData = { ...linked, es: { workbookId: "es-1", analysis: { ...es, eventSequenceFamilies: es.eventSequenceFamilies.map((family) => (family.uuid === "ESF-LATE" ? { ...family, releaseCategoryIds: [] } : family)) } } };
-    expect(familiesOf(categoriesOf(rcWithLinkedData(stored, regrouped))[0])).toEqual(["ESF-EARLY", "ESF-LATE"]);
-
-    const removed: RcLinkedData = { ...linked, es: { workbookId: "es-1", analysis: { ...es, eventSequenceFamilies: es.eventSequenceFamilies.filter((family) => family.uuid !== "ESF-LATE") } } };
-    const orphaned = rcWithLinkedData(stored, removed);
-    expect(rcLostFamilyOverrides(orphaned, removed).map((entry) => entry.familyId)).toEqual(["ESF-LATE"]);
-    expect(rcSavedForm(orphaned, removed).releaseCategoryToConsequence.familyMapOverrides).toEqual(typed);
-
-    const back = structuredClone(rcWithLinkedData(stored, linked));
-    const [early, late] = categoriesOf(back);
-    late.eventSequenceFamilyReferences = (early.eventSequenceFamilyReferences ?? []).filter((reference) => reference.entityId === "ESF-LATE");
-    early.eventSequenceFamilyReferences = (early.eventSequenceFamilyReferences ?? []).filter((reference) => reference.entityId !== "ESF-LATE");
-    expect(rcSavedForm(back, linked).releaseCategoryToConsequence.familyMapOverrides).toBeUndefined();
+    const regrouped: RcLinkedData = { ...linked, es: { workbookId: "es-1", analysis: { ...es, eventSequenceFamilies: es.eventSequenceFamilies.map((family) => (family.uuid === "ESF-LATE" ? { ...family, releaseCategoryIds: ["RC-1"] } : family)) } } };
+    expect(categoriesOf(rcWithLinkedData(stored, regrouped)).map(familiesOf)).toEqual([["ESF-EARLY", "ESF-LATE"], []]);
   });
 
   it("reads an old copy as linked while MS still gives its values and keeps its revision until MS changes", () => {
@@ -122,23 +101,17 @@ describe("RC data read from linked workbooks", () => {
     expect(categoriesOf(picked)).toEqual([{ releaseCategory: "RC-1", linkedSourceTerm: { sourceTermId: "ST-2", inventoryIds: ["SRC-1"] }, releaseCharacteristics: {} }]);
     expect(categoriesOf(rcWithLinkedData(picked, linked))[0].sourceTermDefinitionRef).toBe("ST-2");
 
-    const typed = rcWithLinkedData(workbook([{ releaseCategory: "RC-1", sourceTerm: { revision: 3, values: linkedValues() }, sourceTermOverrideReason: "Site inventory.", releaseCharacteristics: {} }]), linked);
+    const typed = rcWithLinkedData(workbook([{ releaseCategory: "RC-1", sourceTerm: { revision: 3, values: linkedValues() }, releaseCharacteristics: {} }]), linked);
     expect(rcSourceStandsIn(categoriesOf(typed)[0], linked)).toBe(true);
-    expect(categoriesOf(rcSavedForm(typed, linked))[0].sourceTermOverrideReason).toBe("Site inventory.");
+    expect(categoriesOf(rcSavedForm(typed, linked))[0].sourceTerm).toEqual({ revision: 3, values: linkedValues() });
     expect(categoriesOf(rcSavedForm(rcWithSourceLinked(typed, "RC-1"), linked))).toEqual([]);
   });
 
-  it("saves only the response to the feedback that RI sends", () => {
-    const view = rcWithLinkedData(workbook(), linked);
-    const answered: RadiologicalConsequenceAnalysis = { ...view, riskIntegrationFeedback: { ...view.riskIntegrationFeedback!, response: { description: "Deposition model kept under review.", status: "IN_PROGRESS" } } };
-    expect(rcSavedForm(answered, linked).riskIntegrationFeedback).toEqual({ analysisRef: "ri-1", response: { description: "Deposition model kept under review.", status: "IN_PROGRESS" } });
-  });
-
   it("shows nothing for an element whose link cannot be read and leaves the saved work alone", () => {
-    const saved = workbook([], { releaseCategoryToConsequence: { releaseCategoryInputs: [], familyMapOverrides: [{ familyId: "ESF-LATE", releaseCategory: "RC-1", reason: "Typed." }] } } as unknown as Partial<RadiologicalConsequenceAnalysis>);
+    const saved = workbook([{ releaseCategory: "RC-9", eventSequenceFamilyReferences: [{ referenceType: "EVENT_SEQUENCE_FAMILY", workbookId: "es-1", entityId: "ESF-LATE" }], releaseCharacteristics: {} }]);
     const unread: RcLinkedData = { ms: linked.ms };
     const view = rcWithLinkedData(saved, unread);
-    expect(categoriesOf(view)).toEqual([]);
+    expect(categoriesOf(view)).toEqual(categoriesOf(saved));
     expect(rcSavedForm(view, unread)).toEqual(saved);
   });
 

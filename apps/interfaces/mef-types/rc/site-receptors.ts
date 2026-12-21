@@ -21,7 +21,7 @@ export type RcReceptorGeometry = {
 };
 export interface RcSiteSettings {
   latitude?: number; longitude?: number; releaseX?: number; releaseY?: number;
-  receptorHeightMetres?: number; cellPoint?: "mid" | "outer";
+  receptorHeightMetres?: number; cellPoint?: "mid" | "outer"; boundaryDistanceMetres?: number;
 }
 export interface RcSiteReceptors {
   revision: number;

@@ -10,7 +10,7 @@ export function coordinateReference(a: RcCoordinateAnchor): string {
 }
 export function siteReceptorIssues(settings: RcSiteSettings, geometry?: RcReceptorGeometry): string[] {
   const errors: string[] = [];
-  if (!RcSiteSettingsSchema.safeParse(settings).success) errors.push("Check coordinate ranges and the nonnegative receptor height.");
+  if (!RcSiteSettingsSchema.safeParse(settings).success) errors.push("Check the coordinate ranges, the nonnegative receptor height and the positive site boundary distance.");
   if (settings.latitude === undefined || settings.longitude === undefined) errors.push("Enter the release latitude and longitude in Site location.");
   if (!geometry) return [...errors, "Import the receptor geometry."];
   if (geometry.kind === "cells") {

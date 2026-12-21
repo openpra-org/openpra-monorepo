@@ -12,7 +12,6 @@ import {
   type ConformanceItem,
   type RcPersona,
   type RcStep,
-  type SiteBasis,
 } from "./rcViewData";
 
 interface CommentView {
@@ -69,17 +68,10 @@ function relativeFrom(iso: string, now: Date): string {
   return `${d} days ago`;
 }
 
-function siteFromMef(rc: RadiologicalConsequenceAnalysis): SiteBasis {
-  return rc.releaseCategoryToConsequence.siteInformation.isBounding ? "bounding_site" : "actual_site";
-}
-
 type RcStepChecks = Record<RcSubElement, string[]>;
 
-function filterConformance(rc: RadiologicalConsequenceAnalysis, ccId: string, site: SiteBasis, checks: RcStepChecks): ConformanceItem[] {
+function filterConformance(rc: RadiologicalConsequenceAnalysis, ccId: string, checks: RcStepChecks): ConformanceItem[] {
   return CONFORMANCE_ITEMS.filter((it) => it.requiredAt.includes(ccId)).map((it) => {
-    if (it.boundingOnly && site === "actual_site") {
-      return { ...it, status: "na" as const, meta: "Not applicable to the identified site" };
-    }
     const decision = it.subElement === "RCRE" || it.subElement === "RCQ" ? undefined : rcAspectDecision(rc.scope, it.subElement);
     if (decision?.included === false) return { ...it, status: "na" as const, meta: decision.exclusionReason?.trim() ? `Excluded · ${decision.exclusionReason.trim()}` : "Excluded" };
     const items = checks[it.subElement];
@@ -98,8 +90,8 @@ function groupBySection(items: ConformanceItem[]): [string, ConformanceItem[]][]
   return Array.from(sections.entries());
 }
 
-function ccScore(rc: RadiologicalConsequenceAnalysis, ccId: string, site: SiteBasis, checks: RcStepChecks): CcScore {
-  const items = filterConformance(rc, ccId, site, checks);
+function ccScore(rc: RadiologicalConsequenceAnalysis, ccId: string, checks: RcStepChecks): CcScore {
+  const items = filterConformance(rc, ccId, checks);
   const total = items.length;
   const na = items.filter((it) => it.status === "na").length;
   const met = items.filter((it) => it.status === "ok").length;
@@ -142,7 +134,7 @@ function stepsForPersona(persona: RcPersona): RcStep[] {
 
 function stepsFromMef(rc: RadiologicalConsequenceAnalysis, persona: RcPersona, checks: RcStepChecks): RcStep[] {
   const base = stepsForPersona(persona);
-  const scopeComplete = rc.praScope.length > 0 && rc.releaseCategoryToConsequence.releaseCategoryInputs.length > 0 && checks.RCRE.length === 0;
+  const scopeComplete = rc.releaseCategoryToConsequence.releaseCategoryInputs.length > 0 && checks.RCRE.length === 0;
   const protectiveComplete = protectiveStepComplete(rc.protectiveActionParameters, rcProtectiveActionsNeeded(rc.scope.metrics));
   const weatherComplete = weatherQualityIssues(rc.meteorologicalData).length === 0
     && weatherIsReviewed(rc.meteorologicalData.weatherInputs, rc.protectiveActionParameters.siteAndReceptors?.settings ?? {}, rc.protectiveActionParameters.siteAndReceptors?.geometry);
@@ -204,7 +196,6 @@ export {
   stepsForPersona,
   stepsFromMef,
   initialsOf,
-  siteFromMef,
   categoryInputById,
   lognormalBounds,
   type CommentView,

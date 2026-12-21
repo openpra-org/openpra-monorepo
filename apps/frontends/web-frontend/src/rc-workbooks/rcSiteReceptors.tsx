@@ -77,7 +77,7 @@ export function RcSiteReceptorsPanel({ initialTab = "receptors" }: { initialTab?
       </div>
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${tab}`} tabIndex={0}>
         {tab === "location" ? <>{fileBox("location")}<h3>Release location</h3>
-          <div className="sr-fields">{field("Latitude (°)", "latitude", -90, 90)}{field("Longitude (°)", "longitude", -180, 180)}</div>
+          <div className="sr-fields">{field("Latitude (°)", "latitude", -90, 90)}{field("Longitude (°)", "longitude", -180, 180)}{field("Site boundary distance (m)", "boundaryDistanceMetres", 0)}</div>
           {geometry && geometry.kind !== "cells" && <>
             <div className="sr-section-title"><h3>Release point in the receptor coordinate system</h3>{geometry.kind === "grid" && editable && <button type="button" className="posnav__btn posnav__btn--sm" disabled={disabled} onClick={() => edit({ releaseX: geometry.originX, releaseY: geometry.originY })}>Use grid origin</button>}</div>
             <p className="sr-small">{coordinateReference(geometry.anchor)}</p><div className="sr-fields">{field("Release X (m)", "releaseX")}{field("Release Y (m)", "releaseY")}</div>

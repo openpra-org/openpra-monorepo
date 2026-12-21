@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import type { RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import type { EventSequenceAnalysis } from "interfaces-mef-types/es/event-sequence-analysis";
+import type { MechanisticSourceTermAnalysis } from "interfaces-mef-types/ms/mechanistic-source-term-analysis";
 import type { RcCaseSnapshot, RcCategoryResult, RcResultStatistics } from "interfaces-mef-types/rc/case-records";
 import type { RcConsequenceMetric } from "interfaces-mef-types/rc/metrics";
 import { DistributionType, type ParameterDistribution } from "interfaces-mef-types/core/events";
@@ -64,7 +65,7 @@ export function exampleResultsText(title: string, categoryId: string, snapshotLa
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const size = (text: string) => Buffer.byteLength(text, "utf8");
 
-export function withExampleCaseRecords(rc: RadiologicalConsequenceAnalysis, es: EventSequenceAnalysis, title: string, date: string): RadiologicalConsequenceAnalysis {
+export function withExampleCaseRecords(rc: RadiologicalConsequenceAnalysis, es: EventSequenceAnalysis, ms: Pick<MechanisticSourceTermAnalysis, "releaseCategories">, title: string, date: string): RadiologicalConsequenceAnalysis {
   const metrics = rc.scope.metrics ?? [], owner = rc.owner ?? "example";
   const legacy = rc.consequenceQuantification.eventSequenceConsequences;
   const snapshots: RcCaseSnapshot[] = [], results: RcCategoryResult[] = [];
@@ -80,8 +81,8 @@ export function withExampleCaseRecords(rc: RadiologicalConsequenceAnalysis, es: 
       metrics: caseSnapshotMetrics(data), versions: caseVersions(data),
     };
     snapshots.push(snapshot);
-    const bounding = category.boundingMember?.sequenceId;
-    const family = es.eventSequenceFamilies.find((entry) => bounding !== undefined && entry.memberSequenceIds.includes(bounding) && (category.eventSequenceFamilyReferences ?? []).some((reference) => reference.entityId === entry.uuid));
+    const bounding = ms.releaseCategories.find((entry) => entry.uuid === categoryId)?.boundingSequenceReference.trim() ?? "";
+    const family = es.eventSequenceFamilies.find((entry) => bounding.length > 0 && entry.memberSequenceIds.includes(bounding) && (category.eventSequenceFamilyReferences ?? []).some((reference) => reference.entityId === entry.uuid));
     const values = legacy.find((entry) => entry.eventSequenceFamily === family?.uuid)?.consequenceResults ?? [];
     const rows = metrics.flatMap((metric): RcCategoryResult[] => {
       const value = values.find((entry) => entry.metric === metric.name);

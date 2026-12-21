@@ -77,6 +77,3 @@
 
 .rc-dose .ds-window-table thead th{width:auto;background:var(--color-surface-low);color:var(--color-text-muted);font-weight:500;text-align:left}
 .rc-dose .ds-window-table tbody th{width:auto;background:none;color:var(--color-text);font-weight:500}
-.rc-dose .ds-metric-link{padding:0;border:0;background:none;font:inherit;color:var(--color-primary);text-align:left;cursor:pointer}
-.rc-dose .ds-metric-link:hover{text-decoration:underline}
-.rc-dose .ds-metric-link:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}

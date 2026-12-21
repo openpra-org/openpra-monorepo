@@ -162,7 +162,7 @@ function RcWorkbookProvider({ data, editable, mutateRc, links = NO_RC_LINKS, lin
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [sourceTermDrafts, siteReceptorDraft, weatherDraft, weatherDates, transportDrafts, resultDraft]);
-  const stepLinks = useMemo(() => rcStepLinks(data.rc, links, linked), [data.rc, links, linked]);
+  const stepLinks = useMemo(() => rcStepLinks(links, linked), [links, linked]);
   const value = useMemo<RcWorkbookContextValue>(
     () => ({ ...data, caseRecords, consequenceRuns, resultDraft, setResultDraft, editable, mutateRc, links, linked, stepLinks, sourceTerms, sourceTermDrafts, setSourceTermDraft, siteReceptors, earlyResponse, siteReceptorDraft, setSiteReceptorDraft,
       weather, weatherDraft, setWeatherDraft, weatherDates, setWeatherDates, transport, transportDrafts, setTransportDraft, rebaseTransportDrafts, doseInputs }),

@@ -1,5 +1,4 @@
 import type { MechanisticSourceTermAnalysis, SourceInventory, SourceTermDefinition } from "interfaces-mef-types/ms/mechanistic-source-term-analysis";
-import type { RcBoundingMember } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import type { RcSourceTermValues } from "interfaces-mef-types/rc/source-term";
 import { RcSourceTermValuesSchema } from "interfaces-mef-types/zod/rc/source-term";
 
@@ -34,12 +33,6 @@ export function rcMsInventoryIds(ms: Pick<MechanisticSourceTermAnalysis, "source
   const cited = new Set(ms.transportBarrierAssessments.filter((barrier) => barrier.releaseCategoryReference === categoryId).flatMap((barrier) => barrier.sourceInventoryRefs));
   const ids = ms.sourceInventories.filter((inventory) => cited.has(inventory.uuid)).map((inventory) => inventory.uuid);
   return ids.length ? ids : ms.sourceInventories.slice(0, 1).map((inventory) => inventory.uuid);
-}
-
-export function rcMsBoundingMember(ms: Pick<MechanisticSourceTermAnalysis, "releaseCategories">, categoryId: string): RcBoundingMember | undefined {
-  const category = ms.releaseCategories.find((entry) => entry.uuid === categoryId);
-  if (!category?.boundingSequenceReference.trim()) return undefined;
-  return { sequenceId: category.boundingSequenceReference.trim(), basis: category.boundingSequenceJustification?.trim() ?? "" };
 }
 
 export function rcSourceTermFromMs(definition: SourceTermDefinition, inventories: readonly SourceInventory[]): RcMsSourceTermConversion {

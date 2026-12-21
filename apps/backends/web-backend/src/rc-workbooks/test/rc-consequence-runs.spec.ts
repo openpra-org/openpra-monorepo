@@ -228,7 +228,7 @@ describe("OpenRC runs of an RC case", () => {
     expect((await request(http()).get(`${RUNS}/setup`).query({ snapshotId: saved.snapshotId }).set("x-test-user", "reviewer").expect(200)).body).toEqual(setup);
   });
 
-  it("offers no site distances or height when the snapshot has an incomplete site, and marks the published risk metrics", async () => {
+  it("offers no site distances or height when the snapshot has an incomplete site", async () => {
     const snapshotId = await loadPublished();
     const setup: RcConsequenceRunSetup = (await request(http()).get(`${RUNS}/setup`).query({ snapshotId }).expect(200)).body;
     expect(setup.distancesMetres).toEqual([]);
@@ -237,10 +237,7 @@ describe("OpenRC runs of an RC case", () => {
     expect(setup.metrics.map((metric) => [metric.id, metric.receptorKind, metric.runnable])).toEqual([
       ["RCM-01", "EAB_MAXIMUM", true],
       ["RCM-02", "DISTANCE_PROFILE", true],
-      ["RCM-03", null, false],
-      ["RCM-04", null, false],
     ]);
-    expect(setup.metrics[2].reason).toBe("OpenRC has no health-effect model yet.");
   });
 
   it("refuses a run that cannot be written and says why", async () => {

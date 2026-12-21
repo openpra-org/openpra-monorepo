@@ -1227,19 +1227,15 @@ describe("the published source term, site and weather through OpenRC", () => {
     return sectionOf(adapted.requests[part].request.configText, "source_term").map((line) => line.slice(0, line.indexOf(" = ")));
   }
 
-  it("runs the two published dose metrics as saved and refuses the two health risk metrics", () => {
+  it("runs the two published dose metrics as saved", () => {
     expect((saved.metrics ?? []).map((metric) => [metric.id, metric.window?.start])).toEqual([
       ["RCM-01", "PLUME_ARRIVAL"],
       ["RCM-02", "PLUME_ARRIVAL"],
-      ["RCM-03", "PLUME_ARRIVAL"],
-      ["RCM-04", "PLUME_ARRIVAL"],
     ]);
     const distance = adaptRcCaseRequests({ caseData: saved, metricId: "RCM-02", receptor, trials: hourly });
     expect(distance.requests).toHaveLength(3);
     expect(distance.notes.map((note) => note.code)).toEqual(["NUCLIDES_WITHOUT_CHEMICAL_GROUP", "WINDOW_COUNTED_FROM_RELEASE_ONSET"]);
     expect(distance.notes[1].details).toEqual({ metricId: "RCM-02" });
-    expect(refusal(() => adaptRcCaseRequests({ caseData: saved, metricId: "RCM-03", receptor, trials: hourly })).code).toBe("RC_METRIC_NOT_SUPPORTED");
-    expect(refusal(() => adaptRcCaseRequests({ caseData: saved, metricId: "RCM-04", receptor, trials: hourly })).code).toBe("RC_METRIC_NOT_SUPPORTED");
   });
 
   it("counts the published plume arrival window from release onset, as the engine does", () => {
@@ -1362,8 +1358,7 @@ describe("the published source term, site and weather through OpenRC", () => {
 });
 
 describe("the HTGR and SFR example workbooks through OpenRC", () => {
-  const site = RC_ANALYSIS_HTGR.releaseCategoryToConsequence.siteInformation;
-  const boundaryMetres = site.isBounding ? (site.boundingSite.characteristics.siteBoundaryDistance ?? Number.NaN) : Number.NaN;
+  const boundaryMetres = RC_ANALYSIS_HTGR.protectiveActionParameters.siteAndReceptors?.settings.boundaryDistanceMetres ?? Number.NaN;
   const receptor = { distanceMetres: boundaryMetres, heightMetres: 0 };
   const categories = ["RC-1", "RC-2", "RC-3"];
 
@@ -1408,16 +1403,6 @@ describe("the HTGR and SFR example workbooks through OpenRC", () => {
       return summed;
     });
     expect(doses[0].every((dose, trialIndex) => dose > doses[1][trialIndex] && doses[1][trialIndex] > doses[2][trialIndex])).toBe(true);
-  });
-
-  it("refuses the HTGR metrics that the engine cannot quantify", () => {
-    const caseData = currentRcCase(RC_ANALYSIS_HTGR, "RC-1");
-    const reasons = ["RCM-02", "RCM-03", "RCM-04"].map((metricId) => {
-      const error = refusal(() => adaptRcCaseRequests({ caseData, metricId, receptor, trials: FOUR_TRIALS }));
-      expect(error.code).toBe("RC_METRIC_NOT_SUPPORTED");
-      return error.details["reason"];
-    });
-    expect(reasons).toEqual(["OpenRC has no health-effect model yet.", "OpenRC has no health-effect model yet.", "OpenRC reports dose at receptors, not population dose."]);
   });
 
   it("refuses the SFR example, whose deposition velocities are not saved yet", () => {

@@ -1,5 +1,5 @@
 import type { MechanisticSourceTermAnalysis, SourceInventory, SourceTermDefinition } from "interfaces-mef-types/ms/mechanistic-source-term-analysis";
-import { rcMsBoundingMember, rcMsInventoryIds, rcMsSourceTermFor, rcSourceTermFromMs } from "../ms-source-term";
+import { rcMsInventoryIds, rcMsSourceTermFor, rcSourceTermFromMs } from "../ms-source-term";
 
 const inventory = (uuid: string, rows: [string, number, string][]): SourceInventory => ({ uuid, name: uuid, description: "", calculationBasis: "PLANT_SPECIFIC_CALCULATION",
   inventory: rows.map(([radionuclide, quantity, unit]) => ({ radionuclide, quantity, unit })), implementsSrs: [] });
@@ -49,20 +49,16 @@ describe("Mechanistic source term import", () => {
     expect(result.values).toBeUndefined();
     expect(result.issues.join(" ")).toContain("H-3: fractions across all segments exceed 1");
   });
-  it("defaults to the MS source term, inventories and bounding member of the category", () => {
+  it("defaults to the MS source term and inventories of the category", () => {
     const ms = {
       sourceTermDefinitions: [definition()], sourceInventories: [core, circuit, inventory("SRC-H3", [["Cs-137", 2e16, "Bq"]])],
       transportBarrierAssessments: [
         { uuid: "BAR-1", name: "Fuel", releaseCategoryReference: "RC-1", sourceInventoryRefs: ["SRC-H1"], description: "", barrierType: "" },
         { uuid: "BAR-2", name: "Circuit", releaseCategoryReference: "RC-1", sourceInventoryRefs: ["SRC-H2", "SRC-H1"], description: "", barrierType: "" },
       ],
-      releaseCategories: [{ uuid: "RC-1", name: "Unfiltered", description: "", technicalBasis: "", differentiationBasis: "CONSEQUENCE_METRIC", boundingSequenceReference: " EHP-4 ",
-        boundingSequenceJustification: "Worst unfiltered sequence.", releaseTerminationTime: { value: 96, unit: "h", justification: "" }, implementsSrs: [] }],
-    } as Pick<MechanisticSourceTermAnalysis, "sourceTermDefinitions" | "sourceInventories" | "transportBarrierAssessments" | "releaseCategories">;
+    } as Pick<MechanisticSourceTermAnalysis, "sourceTermDefinitions" | "sourceInventories" | "transportBarrierAssessments">;
     expect(rcMsSourceTermFor(ms, "RC-1")?.uuid).toBe("ST-3");
     expect(rcMsInventoryIds(ms, "RC-1")).toEqual(["SRC-H1", "SRC-H2"]);
     expect(rcMsInventoryIds(ms, "RC-3")).toEqual(["SRC-H1"]);
-    expect(rcMsBoundingMember(ms, "RC-1")).toEqual({ sequenceId: "EHP-4", basis: "Worst unfiltered sequence." });
-    expect(rcMsBoundingMember(ms, "RC-2")).toBeUndefined();
   });
 });

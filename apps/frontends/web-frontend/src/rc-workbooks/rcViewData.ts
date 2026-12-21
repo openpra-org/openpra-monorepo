@@ -11,19 +11,18 @@ interface RcStep {
   status: StepStatus;
   excluded?: boolean;
   se?: RcSubElement;
-  seTone?: SubElementTone;
   terminal?: boolean;
 }
 
 const RC_STEPS: RcStep[] = [
-  { id: "scope", num: "01", se: "RCRE", seTone: "primary", label: "Scope", sub: "Receive the source term", status: "idle" },
-  { id: "protective", num: "02", se: "RCPA", seTone: "site", label: "Protective Actions & Site", sub: "Model the people (A, B)", status: "idle" },
-  { id: "weather", num: "03", se: "RCME", seTone: "atmos", label: "Meteorology", sub: "Compile the weather (A, B)", status: "idle" },
-  { id: "dispersion", num: "04", se: "RCAD", seTone: "atmos", label: "Atmospheric Dispersion", sub: "Transport the plume (A to F)", status: "idle" },
-  { id: "dose", num: "05", se: "RCDO", seTone: "health", label: "Dosimetry", sub: "Concentration to dose (A to C)", status: "idle" },
-  { id: "health", num: "06", se: "RCHE", seTone: "health", label: "Health Effects", sub: "Dose to risk (A to C)", status: "idle" },
-  { id: "economics", num: "07", se: "RCEC", seTone: "site", label: "Economic Factors", sub: "Regional inputs and cost parameters", status: "idle" },
-  { id: "quantify", num: "08", se: "RCQ", seTone: "credit", label: "Quantification", sub: "Integrate and own it (A to D)", status: "idle" },
+  { id: "scope", num: "01", se: "RCRE", label: "Scope", sub: "Receive the source term", status: "idle" },
+  { id: "protective", num: "02", se: "RCPA", label: "Protective Actions & Site", sub: "Model the people (A, B)", status: "idle" },
+  { id: "weather", num: "03", se: "RCME", label: "Meteorology", sub: "Compile the weather (A, B)", status: "idle" },
+  { id: "dispersion", num: "04", se: "RCAD", label: "Atmospheric Dispersion", sub: "Transport the plume (A to F)", status: "idle" },
+  { id: "dose", num: "05", se: "RCDO", label: "Dosimetry", sub: "Concentration to dose (A to C)", status: "idle" },
+  { id: "health", num: "06", se: "RCHE", label: "Health Effects", sub: "Dose to risk (A to C)", status: "idle" },
+  { id: "economics", num: "07", se: "RCEC", label: "Economic Factors", sub: "Regional inputs and cost parameters", status: "idle" },
+  { id: "quantify", num: "08", se: "RCQ", label: "Quantification", sub: "Integrate and own it (A to D)", status: "idle" },
   { id: "handoff", num: "09", label: "Technical Element Handoff", sub: "Exported sections", status: "idle" },
   { id: "draft", num: "10", label: "Draft", sub: "Produce RC report", status: "idle", terminal: true },
   { id: "review", num: "11", label: "Review", sub: "Reviewer comments", status: "idle", terminal: true },
@@ -64,7 +63,13 @@ const CAPABILITY_CATEGORIES: CapabilityCategory[] = [
   { id: "cc-ii", name: "CC-II", tag: "Resolved and propagated", description: "Resolve the population and switch on the physics modules, with the uncertainty propagated through the pipeline." },
 ];
 
-type SiteBasis = "actual_site" | "bounding_site";
+type PlantStageId = "pre_operational" | "operational";
+
+const PLANT_STAGES: { id: PlantStageId; name: string }[] = [
+  { id: "pre_operational", name: "Pre-operational" },
+  { id: "operational", name: "Operational" },
+];
+
 type ConformanceStatus = "ok" | "warn" | "blocked" | "na";
 
 interface ConformanceItem {
@@ -75,7 +80,6 @@ interface ConformanceItem {
   text: string;
   status: ConformanceStatus;
   requiredAt: string[];
-  boundingOnly: boolean;
   meta?: string;
   linkedNM?: string;
 }
@@ -231,9 +235,9 @@ const RC_SR_DESCRIPTIONS: Record<string, string> = {
 };
 
 const RC_SR_META: Record<string, string> = {
-  "RCRE-A1": "Site fork",
-  "RCRE-A2": "Release inputs",
-  "RCRE-B2": "Evaluation scope",
+  "RCRE-A1": "Site location",
+  "RCRE-A2": "Source terms",
+  "RCRE-B2": "Consequence metrics",
   "RCPA-A1": "Protective actions",
   "RCPA-A4": "Population cohorts",
   "RCPA-A5": "Judgment SR",
@@ -272,9 +276,8 @@ const RC_SR_LINKED_NM: Record<string, string> = {
 };
 
 function buildConformanceItems(): ConformanceItem[] {
-  return Object.keys(RC_SR_CATALOG).map((code) => {
+  return Object.keys(RC_SR_CATALOG).filter((code) => !RC_BOUNDING_SRS.has(code)).map((code) => {
     const meta = RC_SR_CATALOG[code];
-    const boundingOnly = RC_BOUNDING_SRS.has(code);
     return {
       id: code,
       section: SUB_ELEMENT_SECTIONS[meta.subElement],
@@ -283,8 +286,7 @@ function buildConformanceItems(): ConformanceItem[] {
       text: `${code}: ${RC_SR_DESCRIPTIONS[code] ?? code}`,
       status: "warn" as const,
       requiredAt: ["cc-i", "cc-ii"],
-      boundingOnly,
-      meta: RC_SR_META[code] ?? (boundingOnly ? "Bounding site" : undefined),
+      meta: RC_SR_META[code],
       linkedNM: RC_SR_LINKED_NM[code],
     };
   });
@@ -307,19 +309,6 @@ const RC_METHODS: Record<string, MethodSpec> = {
   doseresp: { id: "doseresp", abbr: "Dose-risk", name: "Dose-response health-risk calculation", ref: "Internationally recognized risk models" },
   economic: { id: "economic", abbr: "Economic", name: "Off-site economic-cost calculation", ref: "Regional cost data and indices" },
 };
-
-interface SiteOptionSpec {
-  id: SiteBasis;
-  name: string;
-  tag: string;
-  icon: string;
-  desc: string;
-}
-
-const SITE_OPTIONS: SiteOptionSpec[] = [
-  { id: "actual_site", name: "Identify the actual site", tag: "Site selected", icon: "Pin", desc: "Use the identified site and its real population, land use and geography." },
-  { id: "bounding_site", name: "Describe a bounding site", tag: "Prior to site selection", icon: "Globe", desc: "Use a bounding site and justify that it bounds every site in the PRA scope." },
-];
 
 const CONSEQUENCE_METRIC_NOTES: Record<string, string> = {
   "Individual early fatality risk": "The risk of an early fatality for the individual at the exclusion-area boundary.",
@@ -577,9 +566,8 @@ export type {
   CapabilityCategory,
   ConformanceItem,
   ConformanceStatus,
-  SiteBasis,
+  PlantStageId,
   MethodSpec,
-  SiteOptionSpec,
   LadderSpec,
   CreditFenceSpec,
   DepositionRowSpec,
@@ -592,13 +580,12 @@ export {
   RC_PERSONAS,
   RC_PERSONA_STEPS,
   CAPABILITY_CATEGORIES,
+  PLANT_STAGES,
   CONFORMANCE_ITEMS,
   SUB_ELEMENT_SECTIONS,
   SUB_ELEMENT_TONES,
-  RC_BOUNDING_SRS,
   RC_SR_LINKED_NM,
   RC_METHODS,
-  SITE_OPTIONS,
   CONSEQUENCE_METRIC_NOTES,
   PROTECTIVE_ACTION_LABELS,
   INCIDENT_PHASE_LABELS,

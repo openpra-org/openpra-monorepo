@@ -24,7 +24,6 @@ import type {
 export type ReleaseCategoryReference = string;
 export type SourceTermDefinitionReference = string;
 export type EventSequenceFamilyReference = string;
-export type SiteReference = string;
 
 export type RcSubElement = "RCRE" | "RCPA" | "RCME" | "RCAD" | "RCDO" | "RCHE" | "RCEC" | "RCQ";
 
@@ -32,21 +31,6 @@ export interface ModelUncertaintyIdentification {
   sources: string[];
   assumptions: string[];
   alternatives: string[];
-}
-
-export interface BoundingSite {
-  description: string;
-  characteristics: {
-    siteBoundaryDistance?: number;
-    populationCentreDistance?: number;
-    terrain?: string;
-    additionalCharacteristics?: {
-      name: string;
-      value: string;
-    }[];
-  };
-  boundingJustification: string;
-  boundedSites?: string[];
 }
 
 export interface ReleaseCharacteristics {
@@ -74,11 +58,6 @@ export interface ReleaseCharacteristics {
   releaseUncertainties?: string;
 }
 
-export interface RcBoundingMember {
-  sequenceId: string;
-  basis: string;
-}
-
 export interface RcLinkedSourceTerm {
   sourceTermId: string;
   inventoryIds: string[];
@@ -86,35 +65,24 @@ export interface RcLinkedSourceTerm {
   fingerprint?: number;
 }
 
-export interface RcFamilyMapOverride {
-  familyId: string;
-  releaseCategory?: ReleaseCategoryReference;
-  reason?: string;
-}
-
 export interface ReleaseCategoryInputs {
   releaseCategory: ReleaseCategoryReference;
   sourceTerm?: RcSourceTerm;
   linkedSourceTerm?: RcLinkedSourceTerm;
-  sourceTermOverrideReason?: string;
   sourceTermDefinitionRef?: SourceTermDefinitionReference;
   eventSequenceFamilyReferences?: EventSequenceFamilyWorkbookReference[];
-  boundingMember?: RcBoundingMember;
   releaseCharacteristics: ReleaseCharacteristics;
 }
 
 export interface RcLinkedWorkbooks {
   ES?: string;
   MS?: string;
-  RI?: string;
 }
 
 export type RcFamilyConsequenceOrigin = "CATEGORY_RESULT" | "OVERRIDE";
 
 export interface RcScope {
   metrics?: RcConsequenceMetric[];
-  metricSelectionApplicationBasis?: string;
-  evaluationDecisions?: RcScopeDecision[];
   protectiveActionsModellingDegree: string;
   meteorologyModellingDegree: string;
   atmosphericDispersionModellingDegree: string;
@@ -126,24 +94,8 @@ export interface RcScope {
 
 export type RcEvaluationSubElement = Exclude<RcSubElement, "RCRE">;
 
-export interface RcScopeDecision {
-  subElement: RcEvaluationSubElement;
-  included: boolean;
-  exclusionReason?: string;
-}
-
 export interface ReleaseCategoryToConsequenceAnalysis {
-  siteInformation:
-    | {
-        isBounding: false;
-        siteReference: SiteReference;
-      }
-    | {
-        isBounding: true;
-        boundingSite: BoundingSite;
-      };
   releaseCategoryInputs: ReleaseCategoryInputs[];
-  familyMapOverrides?: RcFamilyMapOverride[];
   releaseCategoryAndSourceTermReviewed: boolean;
   reviewBasis?: string;
   implementsSrs: SRReference[];

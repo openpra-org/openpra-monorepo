@@ -123,16 +123,12 @@ function workbook(records?: RcCaseRecords, boundary: number | null = 425): RcWor
     JSON.stringify({
       rc: {
         releaseCategoryToConsequence: {
-          siteInformation:
-            boundary === null
-              ? { isBounding: false, siteReference: "SITE-1" }
-              : { isBounding: true, boundingSite: { description: "", characteristics: { siteBoundaryDistance: boundary }, boundingJustification: "" } },
           releaseCategoryInputs: [
             { releaseCategory: "RC-1", releaseCharacteristics: {} },
             { releaseCategory: "RC-2", releaseCharacteristics: {} },
           ],
         },
-        protectiveActionParameters: {},
+        protectiveActionParameters: boundary === null ? {} : { siteAndReceptors: { revision: 1, settings: { boundaryDistanceMetres: boundary } } },
         meteorologicalData: {},
         atmosphericTransportAndDispersion: {},
         dosimetry: {},

@@ -13,12 +13,11 @@ import {
   RC_SR_CATALOG,
 } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import { TechnicalElementTypes } from "interfaces-mef-types/technical-element";
-import { rcMsBoundingMember, rcSourceTermFromMs } from "interfaces-shared-types/rc-workbooks/ms-source-term";
+import { rcSourceTermFromMs } from "interfaces-shared-types/rc-workbooks/ms-source-term";
 import { withSourceTermSummary } from "interfaces-shared-types/rc-workbooks/source-term-summary";
 import { rcSavedForm, rcSourceFingerprint, type RcLinkedData } from "interfaces-shared-types/rc-workbooks/linked-data";
 import { MS_ANALYSIS_HTGR } from "./ms-seed-htgr";
 import { ES_ANALYSIS_HTGR } from "./es-seed-htgr";
-import { RI_ANALYSIS_HTGR } from "./ri-seed-htgr";
 import { rcHealthEffectLabel } from "interfaces-shared-types/rc-workbooks/health-input-parser";
 import { nobleGasGroup } from "interfaces-shared-types/rc-workbooks/transport";
 import type { RcTransportSettings } from "interfaces-mef-types/rc/transport";
@@ -92,7 +91,7 @@ const conformanceMatrix: SRConformance[] = Object.keys(RC_SR_CATALOG).flatMap((c
 });
 
 const MS_INVENTORY_IDS = ["SRC-H1", "SRC-H2"];
-const RC_LINKS_HTGR = { ES: "example-es-htgr", MS: "example-ms-htgr", RI: "example-ri-htgr" };
+const RC_LINKS_HTGR = { ES: "example-es-htgr", MS: "example-ms-htgr" };
 
 function msCategory(releaseCategory: string, sourceTermDefinitionRef: string, releaseCharacteristics: ReleaseCharacteristics): ReleaseCategoryInputs {
   const definition = MS_ANALYSIS_HTGR.sourceTermDefinitions.find((entry) => entry.uuid === sourceTermDefinitionRef)!;
@@ -105,7 +104,6 @@ function msCategory(releaseCategory: string, sourceTermDefinitionRef: string, re
     eventSequenceFamilyReferences: ES_ANALYSIS_HTGR.eventSequenceFamilies
       .filter((family) => family.releaseCategoryIds?.includes(releaseCategory) === true)
       .map((family) => ({ referenceType: "EVENT_SEQUENCE_FAMILY" as const, workbookId: RC_LINKS_HTGR.ES, entityId: family.uuid })),
-    boundingMember: rcMsBoundingMember(MS_ANALYSIS_HTGR, releaseCategory),
     releaseCharacteristics,
   });
 }
@@ -270,7 +268,7 @@ const protectiveActionParameters: ProtectiveActionAnalysis = {
   releaseSourceGeographicLocation: "The release enters the atmosphere at the reactor building, 10 m above grade at ground level for every category.",
   siteAndReceptors: {
     revision: 1,
-    settings: {},
+    settings: { boundaryDistanceMetres: 425 },
     geometry: { kind: "cells", radiiKm: SITE_RINGS_KM, sectors: SITE_SECTORS, abridged: false, populationByCell: sitePopulation },
   },
   boundingSiteLocationJustification: "The bounding-site location, a flat inland site with a 425 m exclusion-area boundary and the nearest population centre at 6 km, is justified to bound the off-site data of every candidate site.",
@@ -886,42 +884,7 @@ const BASE_ANALYSIS: RadiologicalConsequenceAnalysis = {
         criterion: "Plotted with its frequency against the NEI 18-04 F-C Target, using the mean and the 5th to 95th percentile range. The LBE is risk significant when its 95th percentile dose exceeds 2.5 mrem and lies within 1% of the target. The chance of exceeding 100 mrem feeds the cumulative target of 1 per plant-year.",
         basis: "NEI 18-04 Rev. 1, Section 3.2.1 and Figure 3-1 (dose at the EAB for the 30 days after release onset), Section 3.2.2 (mean dose against the target), Section 3.3.5 (5th and 95th percentiles, cumulative targets, 2.5 mrem floor). The EAB of this bounding site is at 425 m.",
       },
-      {
-        id: "RCM-02",
-        name: "Individual early fatality risk",
-        quantity: "INDIVIDUAL_EARLY_FATALITY_RISK",
-        receptor: { kind: "AVERAGE_BEYOND_EAB", distanceKm: 1.609344 },
-        window: { seconds: 345600, start: "PLUME_ARRIVAL" },
-        protectiveActionsCredited: true,
-        statistics: { mean: true, percentiles: [5, 50, 95], exceedanceThresholds: [] },
-        criterion: "RI multiplies this conditional risk by each LBE frequency and sums the products. The mean sum must stay below 5E-7 per plant-year (NRC safety goal QHO for early fatality).",
-        basis: "NEI 18-04 Rev. 1, Section 3.3.5. RG 1.253 Rev. 0, Section C.5. The window is the early phase of this analysis, the first 4 days from plume arrival, as in the EPA PAG Manual (EPA-400/R-17/001) and RG 1.242.",
-      },
-      {
-        id: "RCM-03",
-        name: "Individual latent cancer fatality risk",
-        quantity: "INDIVIDUAL_LATENT_CANCER_FATALITY_RISK",
-        receptor: { kind: "AVERAGE_BEYOND_EAB", distanceKm: 16.09344 },
-        window: { seconds: 1577880000, start: "RELEASE_ONSET" },
-        protectiveActionsCredited: true,
-        statistics: { mean: true, percentiles: [5, 50, 95], exceedanceThresholds: [] },
-        criterion: "RI multiplies this conditional risk by each LBE frequency and sums the products. The mean sum must stay below 2E-6 per plant-year (NRC safety goal QHO for latent cancer).",
-        basis: "NEI 18-04 Rev. 1, Section 3.3.5. RG 1.253 Rev. 0, Section C.5. The window spans the early, intermediate and long-term phases of this analysis, with the 50-year long-term phase of SOARCA (NUREG-1935, Section 5.5).",
-      },
-      {
-        id: "RCM-04",
-        name: "Population dose to 80 km",
-        quantity: "POPULATION_DOSE",
-        receptor: { kind: "WITHIN_RADIUS", radiusKm: 80 },
-        window: { seconds: 1577880000, start: "RELEASE_ONSET" },
-        protectiveActionsCredited: true,
-        statistics: { mean: true, percentiles: [5, 50, 95], exceedanceThresholds: [] },
-        criterion: "Reported as a total. The guidance sets no cumulative target for population dose.",
-        basis: "The 80 km analysis radius of this bounding site. The window matches the latent cancer metric, with the 50-year long-term phase of SOARCA (NUREG-1935, Section 5.5).",
-      },
     ],
-    metricSelectionApplicationBasis: "The metric set comes from the intended application, the licensing frequency-consequence target and the quantitative health objectives.",
-    evaluationDecisions: [{ subElement: "RCEC", included: true }],
     protectiveActionsModellingDegree: "Evacuation, sheltering, relocation and interdiction are modeled with multiple cohorts and the EPA protective-action guides.",
     meteorologyModellingDegree: "A representative weather year is compiled from the onsite tower with the delta-T stability classification.",
     atmosphericDispersionModellingDegree: "A ground-level segmented-plume model is run over the sampled weather year on a two-dimensional grid.",
@@ -931,25 +894,6 @@ const BASE_ANALYSIS: RadiologicalConsequenceAnalysis = {
     implementsSrs: srs("RCRE-B1", "RCRE-B2"),
   },
   releaseCategoryToConsequence: {
-    siteInformation: {
-      isBounding: true,
-      boundingSite: {
-        description: "A bounding generic inland site with a conservative population density and a representative inland terrain, sized for the compact emergency planning zone.",
-        characteristics: {
-          siteBoundaryDistance: 425,
-          populationCentreDistance: 6,
-          terrain: "Flat inland terrain with no nearby large water body.",
-          additionalCharacteristics: [
-            { name: "Site boundary distance", value: "425 m, the exclusion-area boundary distance" },
-            { name: "Population centre distance", value: "6 km to the nearest population centre" },
-            { name: "Analysis radius", value: "80 km outer grid radius" },
-            { name: "Population density", value: "100 persons per square kilometre, uniform bounding" },
-          ],
-        },
-        boundingJustification: "The assumed uniform density and the 425 m boundary distance bound every candidate site in the PRA scope.",
-        boundedSites: ["Candidate inland site A", "Candidate inland site B"],
-      },
-    },
     releaseCategoryInputs,
     releaseCategoryAndSourceTermReviewed: true,
     reviewBasis: "The category definitions and the source-term parameters are reviewed against the nine-input list, traceable to the MS source-term table, including the tritium and the silver species.",
@@ -1011,7 +955,6 @@ const BASE_ANALYSIS: RadiologicalConsequenceAnalysis = {
 export const RC_LINKED_HTGR: RcLinkedData = {
   es: { workbookId: RC_LINKS_HTGR.ES, analysis: ES_ANALYSIS_HTGR },
   ms: { workbookId: RC_LINKS_HTGR.MS, analysis: MS_ANALYSIS_HTGR },
-  ri: { workbookId: RC_LINKS_HTGR.RI, analysis: RI_ANALYSIS_HTGR },
 };
 
-export const RC_ANALYSIS_HTGR: RadiologicalConsequenceAnalysis = rcSavedForm(withExampleCaseRecords(BASE_ANALYSIS, ES_ANALYSIS_HTGR, "Generic HTGR", NOW), RC_LINKED_HTGR);
+export const RC_ANALYSIS_HTGR: RadiologicalConsequenceAnalysis = rcSavedForm(withExampleCaseRecords(BASE_ANALYSIS, ES_ANALYSIS_HTGR, MS_ANALYSIS_HTGR, "Generic HTGR", NOW), RC_LINKED_HTGR);

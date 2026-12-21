@@ -26,7 +26,7 @@
 .rc-meteorology .mw-fields{display:grid;grid-template-columns:repeat(2,minmax(0,180px));gap:14px;margin:14px 0;align-items:end}
 .rc-meteorology .mw-encoding-fields{grid-template-columns:minmax(0,180px) minmax(0,230px)}
 .rc-meteorology .mw-encoding-fields input[type="number"]{max-width:110px}
-.rc-meteorology .mw-treatment-head{grid-template-columns:minmax(220px,300px) minmax(220px,300px)}
+.rc-meteorology .mw-treatment-head{grid-template-columns:minmax(max-content,300px) minmax(max-content,300px)}
 .rc-meteorology .mw-sampling-fields,.rc-meteorology .mw-constant-fields,.rc-meteorology .mw-boundary-fields{grid-template-columns:repeat(3,minmax(0,180px))}
 .rc-meteorology .mw-unit{white-space:nowrap}
 .rc-meteorology table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px;font-variant-numeric:tabular-nums}
@@ -48,6 +48,10 @@
 .rc-meteorology .mw-source-table th:first-child{width:25%}
 .rc-meteorology .mw-source-table th:nth-child(2){width:35%}
 .rc-meteorology .mw-source-table td:last-child{color:var(--color-text-muted);font-size:12px}
+.rc-meteorology .mw-seasonal-table{margin:8px 0 20px}
+.rc-meteorology .mw-seasonal-table th:first-child{width:25%}
+.rc-meteorology .mw-seasonal-table th:nth-child(2),.rc-meteorology .mw-seasonal-table th:nth-child(3){width:17.5%}
+.rc-meteorology .mw-seasonal-table td:last-child{color:var(--color-text-muted);font-size:12px}
 .rc-meteorology .mw-location-table,.rc-meteorology .mw-review-table{width:100%;margin:8px 0 22px;border:1px solid var(--color-border);border-radius:8px;border-collapse:separate;border-spacing:0;overflow:hidden}
 .rc-meteorology .mw-location-table th:first-child{width:24%}
 .rc-meteorology .mw-location-table th:nth-child(2){width:35%}

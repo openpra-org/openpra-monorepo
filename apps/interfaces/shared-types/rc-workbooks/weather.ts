@@ -4,6 +4,12 @@ import type { MeteorologicalDataAnalysis } from "interfaces-mef-types/rc/radiolo
 import { RcWeatherModelSchema, RcWeatherSettingsSchema } from "interfaces-mef-types/zod/rc/weather";
 
 export const weatherSectorCount = (w?: RcWeatherInputs) => w?.data?.windSectors ?? w?.configuration?.windSectors ?? w?.settings.windSectors;
+export const weatherSeasonNames = ["Winter", "Spring", "Summer", "Autumn"] as const;
+export function weatherSeasonalHeights(w?: RcWeatherInputs): { morningMetres: number[]; afternoonMetres: number[]; fromWeatherFile: boolean } | undefined {
+  const trailer = w?.data?.seasonalHeightsMetres, c = w?.configuration;
+  if (trailer) return { morningMetres: trailer.slice(0, 4), afternoonMetres: trailer.slice(4, 8), fromWeatherFile: true };
+  return c ? { morningMetres: c.morningHeightsMetres, afternoonMetres: c.afternoonHeightsMetres, fromWeatherFile: false } : undefined;
+}
 export function weatherRecoveryPercent(w?: RcWeatherInputs): number | undefined {
   const data = w?.data;
   if (!data) return undefined;
@@ -80,7 +86,7 @@ export function weatherIssues(w: RcWeatherInputs | undefined, site: RcSiteSettin
     }
     if (w?.model?.mixingHeight === "file" && d.mixingHeightMode !== "per_record") errors.push("Per-record mixing height is not available in this weather file.");
     if (["seasonal_day_only", "seasonal_day_night"].includes(w?.model?.mixingHeight ?? "") && !d.seasonalHeightsMetres && !c) errors.push("Seasonal morning and afternoon mixing heights are not available.");
-    if (w?.model?.mixingHeight === "seasonal_day_night" && s.latitude === undefined) errors.push("Latitude is required for day/night mixing-height treatment.");
+    if (w?.model?.mixingHeight === "seasonal_day_night" && s.latitude === undefined) errors.push("Latitude is required for the seasonal morning and afternoon values.");
     if (c) {
       if (d.windSectors !== undefined && c.windSectors !== d.windSectors) errors.push("Weather and generation files specify different sector counts.");
       if (d.intervalMinutes !== c.intervalMinutes) errors.push("Weather and generation files specify different record intervals.");

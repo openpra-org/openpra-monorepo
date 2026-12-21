@@ -83,8 +83,9 @@ describe("Step 03 weather data", () => {
       ["Imported weather data file", "MacMetGen-Noah-published-day.MET"],
       ["Imported generation settings file", "MacMetGen-Noah-published-config.inp"],
     ]);
-    expect(sections()).toEqual(["Imported records", "Extracted settings", "Location comparison"]);
+    expect(sections()).toEqual(["Imported records", "Extracted settings", "Seasonal mixing heights", "Location comparison"]);
     expect(within(screen.getByRole("table", { name: "Extracted weather settings" })).getByText("Wind direction sectors")).toBeInTheDocument();
+    expect(firstCells("Seasonal mixing heights")).toEqual(["Winter", "Spring", "Summer", "Autumn"]);
     expect(within(screen.getByRole("table", { name: "Weather and release locations" })).getByText("Weather station")).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Generated weather trials" })).not.toBeInTheDocument();
   });

@@ -7,6 +7,7 @@ import type {
   RcWeatherTrialBin,
   RcWeatherTrialSet,
 } from "interfaces-mef-types/rc/weather";
+import { weatherSeasonalHeights } from "./weather";
 
 export const weatherTreatmentNames: Record<RcWeatherModel["mode"], string> = {
   fixed_start: "Fixed start time",
@@ -99,12 +100,12 @@ function mixingHeight(weather: RcWeatherInputs, record: RcWeatherRecord): number
     if (record.mixingHeightMetres === undefined) throw new Error("The selected weather record has no mixing height");
     return record.mixingHeightMetres;
   }
-  const seasonal = data.seasonalHeightsMetres ?? (weather.configuration ? [...weather.configuration.morningHeightsMetres, ...weather.configuration.afternoonHeightsMetres] : undefined);
+  const seasonal = weatherSeasonalHeights(weather);
   if (!seasonal) throw new Error("Seasonal mixing heights are not available");
   const index = season(record.day);
-  if (model.mixingHeight === "seasonal_day_only") return seasonal[index + 4];
-  if (weather.settings.latitude === undefined) throw new Error("Latitude is required for day/night mixing height");
-  return seasonal[index + (daylight(record.day, record.period, data.intervalMinutes, weather.settings.latitude) ? 4 : 0)];
+  if (model.mixingHeight === "seasonal_day_only") return seasonal.afternoonMetres[index];
+  if (weather.settings.latitude === undefined) throw new Error("Latitude is required for the seasonal morning and afternoon values");
+  return (daylight(record.day, record.period, data.intervalMinutes, weather.settings.latitude) ? seasonal.afternoonMetres : seasonal.morningMetres)[index];
 }
 
 function recordTrial(weather: RcWeatherInputs, records: RcWeatherRecord[], index: number, probability: number, group: string): RcWeatherTrial {

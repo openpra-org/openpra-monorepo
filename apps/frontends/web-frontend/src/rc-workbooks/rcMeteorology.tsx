@@ -8,7 +8,7 @@ import type {
   RcWindSectors,
 } from "interfaces-mef-types/rc/weather";
 import { RcWeatherDatesSchema, RcWeatherModelSchema, RcWeatherSettingsSchema } from "interfaces-mef-types/zod/rc/weather";
-import { sameWeatherSite, weatherIsReviewed, weatherIssues, weatherQualityIssues, weatherRecoveryPercent, weatherSectorCount, weatherSourceDistance, windToward } from "interfaces-shared-types/rc-workbooks/weather";
+import { sameWeatherSite, weatherIsReviewed, weatherIssues, weatherQualityIssues, weatherRecoveryPercent, weatherSeasonNames, weatherSeasonalHeights, weatherSectorCount, weatherSourceDistance, windToward } from "interfaces-shared-types/rc-workbooks/weather";
 import { defaultWeatherModel, weatherBinDefinitions, weatherTreatmentNames } from "interfaces-shared-types/rc-workbooks/weather-trials";
 import { WorkbookInput } from "../workbooks/commitOnDeactivateFields";
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
@@ -182,6 +182,7 @@ export function RcMeteorologyPanel({ onReviewSite, onEditBasis, onEditQuality }:
       { label: "UTC offset", value: `${data?.utcOffsetHours ?? config?.utcOffsetHours ?? 0} h`, source: config ? `${data ? `${dataFile}; ` : ""}${sourceFile}` : dataFile },
       { label: "Mixing height", value: data?.mixingHeightMode === "per_record" ? "Each weather record" : data?.mixingHeightMode === "seasonal" || config ? "Seasonal values" : "Not supplied", source: data?.mixingHeightMode === "per_record" ? dataFile : config ? sourceFile : dataFile }] : []),
   ];
+  const seasonal = weatherSeasonalHeights(weather);
   const periodApproach = analysis.periodSelection.approach === "MULTI_YEAR_EVALUATION" ? "Multi-year evaluation" : "Representative single year";
   const reviewTable = (name: string, items: { label: string; value: string }[]) => <table className="mw-review-table" aria-label={name}><tbody>{items.map(item => <tr key={item.label}><th scope="row">{item.label}</th><td>{item.value || "Not recorded"}</td></tr>)}</tbody></table>;
 
@@ -222,6 +223,8 @@ export function RcMeteorologyPanel({ onReviewSite, onEditBasis, onEditQuality }:
                 <select className="posfield__select" aria-label="Wind direction sectors" disabled={disabled} value={settings.windSectors ?? ""} onChange={event => editSettings({ windSectors: event.target.value ? Number(event.target.value) as RcWindSectors : undefined })}><option value="">Choose sectors</option>{[16, 32, 48, 64].map(value => <option key={value} value={value}>{value}</option>)}</select>}
               </label></div>}
             {settingsRows.length > 0 && <table className="mw-source-table" aria-label="Extracted weather settings"><thead><tr><th>Parameter</th><th>Value</th><th>Source</th></tr></thead><tbody>{settingsRows.map(item => <tr key={item.label}><td>{item.label}</td><td>{item.value}</td><td>{item.source}</td></tr>)}</tbody></table>}
+            {seasonal && <><div className="mw-section-title"><h3>Seasonal mixing heights</h3></div>
+              <table className="mw-seasonal-table" aria-label="Seasonal mixing heights"><thead><tr><th>Season</th><th>Morning (m)</th><th>Afternoon (m)</th><th>Source</th></tr></thead><tbody>{weatherSeasonNames.map((name, index) => <tr key={name}><td>{name}</td><td>{show(seasonal.morningMetres[index])}</td><td>{show(seasonal.afternoonMetres[index])}</td><td>{seasonal.fromWeatherFile ? dataFile : sourceFile}</td></tr>)}</tbody></table></>}
             <div className="mw-location-check"><div className="mw-section-title"><h3>Location comparison</h3>{siteLink}</div>
               {config ? <table className="mw-location-table" aria-label="Weather and release locations"><thead><tr><th>Location</th><th>Coordinates or distance</th><th>Source</th></tr></thead><tbody><tr><td>Weather station</td><td>{show(settings.latitude)}°, {show(settings.longitude)}°</td><td>{sourceFile}</td></tr><tr><td>Release site</td><td>{show(siteSettings.latitude)}°, {show(siteSettings.longitude)}°</td><td>Step 02</td></tr><tr><td>Separation</td><td>{distance === undefined ? "—" : `${show(distance)} km`}</td><td>Calculated</td></tr></tbody></table>
                 : <dl className="mw-readonly"><div><dt>Release site</dt><dd>{show(siteSettings.latitude)}°, {show(siteSettings.longitude)}°</dd></div><div><dt>Separation</dt><dd>{distance === undefined ? "—" : `${show(distance)} km`}</dd></div></dl>}
@@ -233,7 +236,7 @@ export function RcMeteorologyPanel({ onReviewSite, onEditBasis, onEditQuality }:
             <div className="mw-fields mw-treatment-head"><label>Weather treatment<select className="posfield__select" aria-label="Weather treatment" disabled={disabled} value={treatment.mode} onChange={event => changeMode(event.target.value as RcWeatherModel["mode"])}>
               {Object.entries(weatherTreatmentNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select></label>{treatment.mode !== "constant" && <label>Mixing-height treatment<select className="posfield__select" aria-label="Mixing-height treatment" disabled={disabled} value={treatment.mixingHeight ?? ""} onChange={event => editModel({ ...treatment, mixingHeight: event.target.value as NonNullable<RcWeatherModel["mixingHeight"]> })}>
-              <option value="">Choose treatment</option><option value="file">Value in each weather record</option><option value="seasonal_day_only">Seasonal daytime value</option><option value="seasonal_day_night">Seasonal day and night values</option>
+              <option value="">Choose treatment</option><option value="file">Value in each weather record</option><option value="seasonal_day_only">Seasonal afternoon value</option><option value="seasonal_day_night">Seasonal morning and afternoon values</option>
             </select></label>}</div>
             {treatment.mode === "fixed_start" && <div className="mw-fields">{modelNumber("Starting day", treatment.fixedStart?.day, value => editModel({ ...treatment, fixedStart: { ...treatment.fixedStart, day: value } }), undefined, 1, 365, 1)}{modelNumber("Starting period", treatment.fixedStart?.period, value => editModel({ ...treatment, fixedStart: { ...treatment.fixedStart, period: value } }), undefined, 1, 96, 1)}</div>}
             {treatment.mode === "supplied_sequence" && <div className="mw-fields">{modelNumber("Sequence starting day", treatment.suppliedSequenceStart?.day, value => editModel({ ...treatment, suppliedSequenceStart: { ...treatment.suppliedSequenceStart, day: value } }), undefined, 1, 365, 1)}{modelNumber("Sequence starting period", treatment.suppliedSequenceStart?.period, value => editModel({ ...treatment, suppliedSequenceStart: { ...treatment.suppliedSequenceStart, period: value } }), undefined, 1, 96, 1)}</div>}

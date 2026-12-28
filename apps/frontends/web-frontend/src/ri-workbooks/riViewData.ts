@@ -1,11 +1,9 @@
-import { type RcMetricQuantity, type RcMetricReceptor, type RcMetricWindowStart } from "interfaces-mef-types/rc/metrics";
+import { type RcMetricReceptor } from "interfaces-mef-types/rc/metrics";
 import {
   RI_SR_CATALOG,
-  type RiCliffEdgeStatus,
   type RiCumulativeTargetId,
   type RiMeasureRole,
   type RiLinkedWorkbooks,
-  type RiScopeAspect,
   type RiStatistic,
 } from "interfaces-mef-types/ri/risk-integration";
 
@@ -24,17 +22,15 @@ interface RiStep {
 }
 
 const RI_STEPS: RiStep[] = [
-  { id: "application", num: "01", hlr: "A", hlrTone: "a", label: "Application", sub: "Decision, criteria and scope", status: "idle" },
+  { id: "application", num: "01", hlr: "A", hlrTone: "a", label: "Application", sub: "Decision, criteria and measures", status: "idle" },
   { id: "inputs", num: "02", hlr: "B", hlrTone: "b", label: "Inputs", sub: "Families, sequences and consequences", status: "idle" },
-  { id: "categories", num: "03", hlr: "B", hlrTone: "b", label: "Event Categories", sub: "AOOs, DBEs and BDBEs", status: "idle" },
-  { id: "fc", num: "04", hlr: "B", hlrTone: "b", label: "Frequency-Consequence", sub: "Target, significance and margins", status: "idle" },
-  { id: "integrate", num: "05", hlr: "B", hlrTone: "b", label: "Integrated Risk", sub: "Targets, shares and the curve", status: "idle" },
-  { id: "aggregate", num: "06", hlr: "B", hlrTone: "b", label: "Contributors and SSCs", sub: "Breakdown, SSC groups and importance", status: "idle" },
-  { id: "uncertainty", num: "07", hlr: "C", hlrTone: "c", label: "Uncertainty", sub: "Register, grouping and propagation", status: "idle" },
-  { id: "handoff", num: "08", hlr: "D", hlrTone: "d", label: "Technical Element Handoff", sub: "Exported sections", status: "idle" },
-  { id: "draft", num: "09", label: "Draft", sub: "Produce RI report", status: "idle", terminal: true },
-  { id: "review", num: "10", label: "Review", sub: "Reviewer comments", status: "idle", terminal: true },
-  { id: "approval", num: "11", label: "Approval", sub: "Everyone signs", status: "idle", terminal: true },
+  { id: "families", num: "03", hlr: "B", hlrTone: "b", label: "Families", sub: "Category, F-C target and risk significance", status: "idle" },
+  { id: "integrate", num: "04", hlr: "B", hlrTone: "b", label: "Totals", sub: "Plant totals and the exceedance curve", status: "idle" },
+  { id: "aggregate", num: "05", hlr: "B", hlrTone: "b", label: "Causes", sub: "The 14 causes of each total", status: "idle" },
+  { id: "uncertainty", num: "06", hlr: "C", hlrTone: "c", label: "Uncertainty", sub: "Sources and sensitivity studies", status: "idle" },
+  { id: "draft", num: "07", label: "Draft", sub: "Produce RI report", status: "idle", terminal: true },
+  { id: "review", num: "08", label: "Review", sub: "Reviewer comments", status: "idle", terminal: true },
+  { id: "approval", num: "09", label: "Approval", sub: "Everyone signs", status: "idle", terminal: true },
 ];
 
 type RiPersona = "preparer" | "reviewer" | "approver";
@@ -85,8 +81,8 @@ interface ApplicationTypeSpec {
 }
 
 const APPLICATION_TYPES: ApplicationTypeSpec[] = [
-  { id: "fixed_risk_target", name: "Licensing basis events and SSC classification" },
-  { id: "baseline_risk", name: "Baseline risk and relative importance" },
+  { id: "fixed_risk_target", name: "Compare with the licensing targets" },
+  { id: "baseline_risk", name: "Rank the risk contributors" },
 ];
 
 type RiLinkCode = keyof RiLinkedWorkbooks;
@@ -117,22 +113,13 @@ function exampleLinkLabel(id: string): string | undefined {
   return `${EXAMPLE_VARIANT_LABELS[variant] ?? variant} example`;
 }
 
-const RI_HAZARD_GROUPS: string[] = [
-  "Internal events",
-  "Internal floods",
-  "Internal fires",
-  "Seismic events",
-  "High winds",
-  "External floods",
-  "Other internal and external hazards",
-];
-
-const RI_SCOPE_ASPECTS: { aspect: RiScopeAspect; label: string }[] = [
-  { aspect: "HAZARD_GROUP", label: "Hazard groups" },
-  { aspect: "OPERATING_STATE", label: "Operating states" },
-  { aspect: "SOURCE", label: "Sources" },
-  { aspect: "MODULE", label: "Reactor modules" },
-];
+const RI_SOURCE_SECTIONS: Record<RiLinkCode, string[]> = {
+  POS: ["operating-states"],
+  ES: ["event-trees", "sequences", "families"],
+  ESQ: ["frequencies", "importance", "coverage", "uncertainty"],
+  MS: ["uncertainty"],
+  RC: ["consequences", "uncertainty"],
+};
 
 type RiAbsoluteNumberKey =
   | "aooLowerPerPlantYear"
@@ -152,7 +139,6 @@ type RiAbsoluteStatisticKey =
   | "highConsequenceStatistic"
   | "lbeFrequencyStatistic"
   | "lbeDoseStatistic"
-  | "sscTargetStatistic"
   | "sscCumulativeStatistic"
   | "cumulativeStatistic";
 
@@ -182,11 +168,6 @@ const RI_STATISTICS: { id: RiStatistic; label: string }[] = [
 
 const RI_STATISTIC_SHORT: Record<RiStatistic, string> = { MEAN: "Mean", P05: "5th", P50: "50th", P95: "95th" };
 
-const CLIFF_EDGE_STATUSES: { id: RiCliffEdgeStatus; label: string }[] = [
-  { id: "NO_CLIFF_EDGE", label: "No cliff edge" },
-  { id: "CLIFF_EDGE", label: "Cliff edge found" },
-];
-
 const NEI_SET_LABEL = "NEI 18-04 Rev 1 (August 2019), endorsed by RG 1.233";
 const RELATIVE_SET_LABEL = "ASME/ANS RA-S-1.4-2021, Table 1.9-1";
 const CRITERIA_SET_SHORT: Record<AppTypeId, string> = {
@@ -195,63 +176,58 @@ const CRITERIA_SET_SHORT: Record<AppTypeId, string> = {
 };
 
 const FC_ANCHOR_SPECS: { label: string; source: string }[] = [
-  { label: "10 CFR 20 iso-risk", source: "NEI 18-04 Section 3.2.1, Figure 3-1" },
-  { label: "Iso-risk meets the EPA PAG dose", source: "NEI 18-04 Section 3.2.1, Figure 3-1" },
-  { label: "EPA PAG dose at the AOO boundary", source: "NEI 18-04 Section 3.2.1, Figure 3-1" },
-  { label: "10 CFR 50.34 dose at the DBE boundary", source: "NEI 18-04 Section 3.2.1, Figure 3-1" },
-  { label: "Prompt fatality QHO at the BDBE floor", source: "NEI 18-04 Section 3.2.1, Figure 3-1" },
+  { label: "10 CFR 20 iso-risk", source: "Section 3.2.1, Figure 3-1" },
+  { label: "Iso-risk meets the EPA PAG dose", source: "Section 3.2.1, Figure 3-1" },
+  { label: "EPA PAG dose at the AOO boundary", source: "Section 3.2.1, Figure 3-1" },
+  { label: "10 CFR 50.34 dose at the DBE boundary", source: "Section 3.2.1, Figure 3-1" },
+  { label: "Prompt fatality QHO at the BDBE floor", source: "Section 3.2.1, Figure 3-1" },
 ];
 
 const RI_CRITERIA_SPECS: Record<RiCriteriaSubTab, RiCriterionSpec[]> = {
   target: [
-    { kind: "statistic", key: "fcStatistic", label: "Statistic for each LBE against the target", source: "NEI 18-04 Task 7a" },
+    { kind: "statistic", key: "fcStatistic", label: "Statistic for each family against the target", source: "Task 7a" },
   ],
   categories: [
-    { kind: "number", key: "aooLowerPerPlantYear", label: "AOO lower bound", unit: "per plant-year", format: "sci", source: "NEI 18-04 Table 3-1" },
-    { kind: "number", key: "dbeLowerPerPlantYear", label: "DBE lower bound", unit: "per plant-year", format: "sci", source: "NEI 18-04 Table 3-1" },
-    { kind: "number", key: "bdbeLowerPerPlantYear", label: "BDBE lower bound", unit: "per plant-year", format: "sci", source: "NEI 18-04 Table 3-1, Section 3.2.1" },
-    { kind: "statistic", key: "categoryStatistic", label: "Statistic for the category", source: "NEI 18-04 Table 3-1, Task 7a" },
-    { kind: "statistic", key: "bandLowerStatistic", label: "Band-crossing rule, lower edge", source: "NEI 18-04 Task 7a", percentilesOnly: true },
-    { kind: "statistic", key: "bandUpperStatistic", label: "Band-crossing rule, upper edge", source: "NEI 18-04 Task 7a", percentilesOnly: true },
-    { kind: "statistic", key: "bdbeFloorStatistic", label: "Statistic for the BDBE lower bound", source: "NEI 18-04 Section 3.2.1, Task 4" },
-    { kind: "number", key: "highConsequenceDoseRem", label: "High-consequence BDBE dose", unit: "rem", format: "plain", source: "NEI 18-04 Task 5a, 10 CFR 50.34" },
-    { kind: "statistic", key: "highConsequenceStatistic", label: "Statistic for the high-consequence dose", source: "NEI 18-04 Task 7a" },
+    { kind: "number", key: "aooLowerPerPlantYear", label: "AOO lower bound", unit: "per plant-year", format: "sci", source: "Table 3-1" },
+    { kind: "number", key: "dbeLowerPerPlantYear", label: "DBE lower bound", unit: "per plant-year", format: "sci", source: "Table 3-1" },
+    { kind: "number", key: "bdbeLowerPerPlantYear", label: "BDBE lower bound", unit: "per plant-year", format: "sci", source: "Table 3-1, Section 3.2.1" },
+    { kind: "statistic", key: "categoryStatistic", label: "Statistic for the category", source: "Table 3-1, Task 7a" },
+    { kind: "statistic", key: "bandLowerStatistic", label: "Band-crossing rule, lower edge", source: "Task 7a", percentilesOnly: true },
+    { kind: "statistic", key: "bandUpperStatistic", label: "Band-crossing rule, upper edge", source: "Task 7a", percentilesOnly: true },
+    { kind: "statistic", key: "bdbeFloorStatistic", label: "Statistic for the BDBE lower bound", source: "Section 3.2.1, Task 4" },
+    { kind: "number", key: "highConsequenceDoseRem", label: "High-consequence BDBE dose", unit: "rem", format: "plain", source: "Task 5a, 10 CFR 50.34" },
+    { kind: "statistic", key: "highConsequenceStatistic", label: "Statistic for the high-consequence dose", source: "Task 7a" },
   ],
   significance: [
-    { kind: "number", key: "lbeTargetPercent", label: "LBE significance: share of the F-C target", unit: "%", format: "plain", source: "NEI 18-04 Section 3.3.5, Figure 3-4" },
-    { kind: "number", key: "lbeDoseFloorMrem", label: "LBE significance: dose floor", unit: "mrem", format: "plain", source: "NEI 18-04 Section 3.3.5" },
-    { kind: "statistic", key: "lbeFrequencyStatistic", label: "LBE significance: frequency statistic", source: "NEI 18-04 Section 3.3.5" },
-    { kind: "statistic", key: "lbeDoseStatistic", label: "LBE significance: dose statistic", source: "NEI 18-04 Section 3.3.5" },
-    { kind: "statistic", key: "sscTargetStatistic", label: "SSC test against the F-C target: statistic", source: "NEI 18-04 Section 4.2.2" },
-    { kind: "number", key: "sscCumulativePercent", label: "SSC test against cumulative targets: share of each limit", unit: "%", format: "plain", source: "NEI 18-04 Section 4.2.2, Task 7c" },
-    { kind: "statistic", key: "sscCumulativeStatistic", label: "SSC test against cumulative targets: statistic", source: "NEI 18-04 Section 4.2.2" },
+    { kind: "number", key: "lbeTargetPercent", label: "Family significance: share of the F-C target", unit: "%", format: "plain", source: "Section 3.3.5, Figure 3-4" },
+    { kind: "number", key: "lbeDoseFloorMrem", label: "Family significance: dose floor", unit: "mrem", format: "plain", source: "Section 3.3.5" },
+    { kind: "statistic", key: "lbeFrequencyStatistic", label: "Family significance: frequency statistic", source: "Section 3.3.5" },
+    { kind: "statistic", key: "lbeDoseStatistic", label: "Family significance: dose statistic", source: "Section 3.3.5" },
+    { kind: "number", key: "sscCumulativePercent", label: "Cause significance: share of each cumulative limit", unit: "%", format: "plain", source: "Section 4.2.2, Task 7c" },
+    { kind: "statistic", key: "sscCumulativeStatistic", label: "Cause significance: statistic", source: "Section 4.2.2" },
   ],
   cumulative: [
-    { kind: "statistic", key: "cumulativeStatistic", label: "Statistic for the cumulative evaluation", source: "NEI 18-04 Task 7b" },
+    { kind: "statistic", key: "cumulativeStatistic", label: "Statistic for the cumulative evaluation", source: "Task 7b" },
   ],
 };
 
 const CUMULATIVE_TARGET_SPECS: Record<RiCumulativeTargetId, { label: string; receptor: string; source: string }> = {
-  DOSE_100_MREM_EXCEEDANCE: { label: "Frequency of exceeding 100 mrem", receptor: "Site boundary", source: "10 CFR 20, NEI 18-04 Task 7b" },
-  EARLY_FATALITY_RISK: { label: "Individual early fatality risk", receptor: "Within 1 mile of the EAB", source: "Safety goal QHO, NEI 18-04 Task 7b" },
-  LATENT_CANCER_RISK: { label: "Individual latent cancer fatality risk", receptor: "Within 10 miles of the EAB", source: "Safety goal QHO, NEI 18-04 Task 7b" },
+  DOSE_100_MREM_EXCEEDANCE: { label: "Frequency of exceeding 100 mrem", receptor: "Site boundary", source: "10 CFR 20, Task 7b" },
+  EARLY_FATALITY_RISK: { label: "Individual early fatality risk", receptor: "Within 1 mile of the EAB", source: "Safety goal QHO, Task 7b" },
+  LATENT_CANCER_RISK: { label: "Individual latent cancer fatality risk", receptor: "Within 10 miles of the EAB", source: "Safety goal QHO, Task 7b" },
 };
 
-const MEASURE_ROLE_SPECS: { id: RiMeasureRole; label: string; short: string; phrase: string; preset: string }[] = [
-  { id: "EAB_DOSE", label: "F-C target and 100 mrem target", short: "F-C and 100 mrem", phrase: "the F-C target and the 100 mrem target", preset: "lmp-fc" },
-  { id: "EARLY_FATALITY_RISK", label: "Early fatality target (QHO)", short: "Early fatality QHO", phrase: "the early fatality target", preset: "qho-early" },
-  { id: "LATENT_CANCER_RISK", label: "Latent cancer target (QHO)", short: "Latent cancer QHO", phrase: "the latent cancer target", preset: "qho-latent" },
+const MEASURE_ROLE_SPECS: { id: RiMeasureRole; label: string; short: string; preset: string }[] = [
+  { id: "EAB_DOSE", label: "F-C target and 100 mrem target", short: "F-C and 100 mrem", preset: "lmp-fc" },
+  { id: "EARLY_FATALITY_RISK", label: "Early fatality target (QHO)", short: "Early fatality QHO", preset: "qho-early" },
+  { id: "LATENT_CANCER_RISK", label: "Latent cancer target (QHO)", short: "Latent cancer QHO", preset: "qho-latent" },
 ];
 
-const MEASURE_QUANTITY_LABELS: Record<RcMetricQuantity, string> = {
-  INDIVIDUAL_DOSE: "Individual dose",
-  INDIVIDUAL_EARLY_FATALITY_RISK: "Early fatality risk",
-  INDIVIDUAL_LATENT_CANCER_FATALITY_RISK: "Latent cancer risk",
-  POPULATION_DOSE: "Population dose",
-  LAND_CONTAMINATION_AREA: "Contaminated land",
-  ECONOMIC_COST: "Economic cost",
-  CUSTOM: "Custom",
-};
+const TYPED_RESULTS_LABEL = "Typed in Step 02";
+
+const REPORTING_FLOOR_LABEL = "Minimum reporting frequency";
+
+const REPORTING_FLOOR_SOURCE = "RA-S-1.4, RI-A4";
 
 const MEASURE_RECEPTOR_LABELS: Record<RcMetricReceptor["kind"], string> = {
   EAB_MAXIMUM: "EAB maximum",
@@ -259,11 +235,6 @@ const MEASURE_RECEPTOR_LABELS: Record<RcMetricReceptor["kind"], string> = {
   AVERAGE_BEYOND_EAB: "Average beyond the EAB",
   WITHIN_RADIUS: "Within a radius",
   OTHER: "Other receptors",
-};
-
-const MEASURE_WINDOW_START_LABELS: Record<RcMetricWindowStart, string> = {
-  RELEASE_ONSET: "Release onset",
-  PLUME_ARRIVAL: "Plume arrival",
 };
 
 const RELATIVE_CRITERIA_SPECS: { key: RiRelativeKey; label: string; unit: string }[] = [
@@ -401,23 +372,7 @@ const RI_UPSTREAM_LINKS: LinkSpec[] = [
   },
 ];
 
-const SCOPE_POS_TEXT = "All modeled plant operating states, at-power and shutdown.";
-const SCOPE_NOTE = "The single-unit single-source scope keeps the multi-reactor and multi-source terms recorded but not driving.";
-
 const CCDF_NOTE = "The curve shows the frequency of exceeding each dose level, drawn at CC-II.";
-
-const REGISTER_SIDE: Record<string, string> = {
-  POS: "Frequency side",
-  IE: "Frequency side",
-  ES: "Frequency side",
-  SC: "Frequency side",
-  SY: "Frequency side",
-  HR: "Frequency side",
-  DA: "Frequency side",
-  ESQ: "Frequency side",
-  MS: "Consequence side",
-  RC: "Consequence side",
-};
 
 const ELEMENT_CODE_BY_TYPE: Record<string, string> = {
   "plant-operating-states-analysis": "POS",
@@ -500,14 +455,12 @@ export {
   APPLICATION_TYPES,
   RI_LINK_CODES,
   RI_LINK_ROUTES,
-  RI_HAZARD_GROUPS,
-  RI_SCOPE_ASPECTS,
+  RI_SOURCE_SECTIONS,
   exampleLinkVariant,
   exampleLinkLabel,
   RI_CRITERIA_SUBTABS,
   RI_STATISTICS,
   RI_STATISTIC_SHORT,
-  CLIFF_EDGE_STATUSES,
   NEI_SET_LABEL,
   RELATIVE_SET_LABEL,
   CRITERIA_SET_SHORT,
@@ -516,18 +469,16 @@ export {
   CUMULATIVE_TARGET_SPECS,
   RELATIVE_CRITERIA_SPECS,
   MEASURE_ROLE_SPECS,
-  MEASURE_QUANTITY_LABELS,
+  TYPED_RESULTS_LABEL,
+  REPORTING_FLOOR_LABEL,
+  REPORTING_FLOOR_SOURCE,
   MEASURE_RECEPTOR_LABELS,
-  MEASURE_WINDOW_START_LABELS,
   CONFORMANCE_ITEMS,
   HLR_SECTIONS,
   HLR_TONES,
   RI_SR_LINKED_NM,
   RI_UPSTREAM_LINKS,
-  SCOPE_POS_TEXT,
-  SCOPE_NOTE,
   CCDF_NOTE,
-  REGISTER_SIDE,
   ELEMENT_CODE_BY_TYPE,
   ELEMENT_NAME_BY_CODE,
   RI_TOC,

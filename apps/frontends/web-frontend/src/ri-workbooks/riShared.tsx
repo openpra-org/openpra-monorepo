@@ -1,5 +1,4 @@
 import { JSX, ReactNode, useRef, type KeyboardEvent } from "react";
-import { RIIcon } from "./riIcons";
 
 type BadgeKind = "ok" | "warn" | "block" | "progress" | "draft";
 
@@ -8,14 +7,6 @@ function Badge({ kind, children }: { kind?: BadgeKind; children: ReactNode }): J
     <span className={`posbadge${kind !== undefined ? ` posbadge--${kind}` : ""}`}>
       {kind !== undefined && <span className="posbadge__dot" />}
       {children}
-    </span>
-  );
-}
-
-function RiProvenanceChip({ children }: { children: ReactNode }): JSX.Element {
-  return (
-    <span className="esprov">
-      <RIIcon.Link /> {children}
     </span>
   );
 }
@@ -79,4 +70,4 @@ function shareText(value: number | undefined): string {
   return percent >= 0.1 ? `${Number(percent.toPrecision(3))}%` : `${sciText(percent)}%`;
 }
 
-export { Badge, RiProvenanceChip, RiTabs, sciText, shareText, type BadgeKind };
+export { Badge, RiTabs, sciText, shareText, type BadgeKind };

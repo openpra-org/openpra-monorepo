@@ -2,12 +2,11 @@ import {
   PUBLISHED_REPORTING_FLOORS,
   PUBLISHED_RI_CRITERIA,
   type ConsequenceMeasure,
+  type ModelUncertaintySource,
   type ReportingThresholds,
   type RiskIntegration,
   type CompiledRiskInput,
   type RiApplicationContext,
-  type RiCliffEdgeCheck,
-  type RiCliffEdgeStatus,
   type RiConsequenceStats,
   type RiFrequencySource,
   type RiFrequencyStats,
@@ -17,11 +16,9 @@ import {
   type RiInputSequence,
   type RiInputContributor,
   type RiInputImportance,
-  type RiManualEntry,
-  type ScreenedItemLedgerEntry,
+  type RiMeasureResultsFrom,
   type RiResolvedAbsoluteCriteria,
   type RiResolvedCriteriaSet,
-  type RiCriteriaSet,
   type RiCriterionValue,
   type RiCumulativeTarget,
   type RiCumulativeTargetId,
@@ -33,7 +30,7 @@ import {
   type RiStatistic,
 } from "interfaces-mef-types/ri/risk-integration";
 import { type ParameterDistribution, DistributionType } from "interfaces-mef-types/core/events";
-import { type RcMetricReceptor } from "interfaces-mef-types/rc/metrics";
+import { type RcConsequenceMetric, type RcMetricReceptor } from "interfaces-mef-types/rc/metrics";
 import { EndState } from "interfaces-mef-types/core/events";
 import { isEventTreeBranchState, type EventSequence, type EventSequenceAnalysis, type EventSequenceFamily } from "interfaces-mef-types/es/event-sequence-analysis";
 import {
@@ -45,10 +42,11 @@ import {
 import { meanFrequencyValue } from "../workbooks/riskWorkbookConnections";
 import { sciText, shareText } from "./riShared";
 import { type RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
-import { rcMetricPresets, rcMetricWindowText, rcOrdinal } from "interfaces-shared-types/rc-workbooks/metrics";
+import { type EsqUncertaintyRunResult } from "interfaces-shared-types/newly-developed-methods/event-tree";
+import { rcMetricPresets, rcMetricUnit } from "interfaces-shared-types/rc-workbooks/metrics";
 import { type RiUpstream } from "./riWorkbookContext";
+import { chainCategories, chainParts, chainPaths, chainResult, riChain, type RiChainPart, type RiChainPath } from "./riChain";
 import { TechnicalElementTypes } from "interfaces-mef-types/technical-element";
-import { ImportanceLevel, ScreeningStatus } from "interfaces-mef-types/core/shared-patterns";
 import {
   CONFORMANCE_ITEMS,
   CUMULATIVE_TARGET_SPECS,
@@ -56,10 +54,8 @@ import {
   MEASURE_ROLE_SPECS,
   RELATIVE_CRITERIA_SPECS,
   RI_CRITERIA_SPECS,
-  RI_HAZARD_GROUPS,
   RI_STEPS,
   RI_PERSONA_STEPS,
-  RI_STATISTIC_SHORT,
   type RiAbsoluteNumberKey,
   type RiAbsoluteStatisticKey,
   type RiRelativeKey,
@@ -134,36 +130,8 @@ function applicationContextOf(ri: RiskIntegration): RiApplicationContext {
   };
 }
 
-type ScopeState = "included" | "excluded" | "unset";
-
-interface ScopeRowView {
-  key: string;
-  label: string;
-  detail?: string;
-  inEsq?: boolean;
-  state: ScopeState;
-  reason: string;
-}
-
-interface ScopeCandidate {
-  key: string;
-  label: string;
-}
-
 function sameItem(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
-}
-
-function rowMatches(row: ScopeCandidate, item: string): boolean {
-  return sameItem(row.key, item) || sameItem(row.label, item);
-}
-
-function includedList(ri: RiskIntegration, aspect: RiScopeAspect): string[] {
-  const scope = ri.scopeDefinition;
-  if (aspect === "HAZARD_GROUP") return scope.hazardGroups;
-  if (aspect === "OPERATING_STATE") return scope.plantOperatingStateRefs;
-  if (aspect === "SOURCE") return scope.radioactiveMaterialSources;
-  return scope.reactorModules ?? [];
 }
 
 function withIncludedList(scope: RiskIntegration["scopeDefinition"], aspect: RiScopeAspect, list: string[]): RiskIntegration["scopeDefinition"] {
@@ -171,32 +139,6 @@ function withIncludedList(scope: RiskIntegration["scopeDefinition"], aspect: RiS
   if (aspect === "OPERATING_STATE") return { ...scope, plantOperatingStateRefs: list };
   if (aspect === "SOURCE") return { ...scope, radioactiveMaterialSources: list };
   return { ...scope, reactorModules: list };
-}
-
-function upstreamCandidates(upstream: RiUpstream, aspect: RiScopeAspect): ScopeCandidate[] {
-  const esqScope = upstream.esq?.modelIntegration?.scopeCoverage;
-  const out: ScopeCandidate[] = [];
-  function add(key: string, label: string): void {
-    if (key.trim().length === 0) return;
-    if (out.some((c) => rowMatches(c, key) || rowMatches(c, label))) return;
-    out.push({ key, label });
-  }
-  if (aspect === "HAZARD_GROUP") {
-    for (const group of RI_HAZARD_GROUPS) add(group, group);
-    for (const review of upstream.pos?.hazardGroupReviews ?? []) add(review.hazardGroup, review.hazardGroup);
-    for (const group of esqScope?.hazardGroups ?? []) add(group, group);
-  }
-  if (aspect === "OPERATING_STATE") {
-    for (const state of upstream.pos?.plantOperatingStates ?? []) add(state.uuid, state.name);
-    for (const ref of esqScope?.plantOperatingStates ?? []) add(ref, ref);
-  }
-  if (aspect === "SOURCE") {
-    for (const state of upstream.pos?.plantOperatingStates ?? []) {
-      for (const source of state.radioactiveMaterialSources) add(source.uuid, source.name);
-    }
-    for (const ref of esqScope?.radionuclideSources ?? []) add(ref, ref);
-  }
-  return out;
 }
 
 function esqCoverage(upstream: RiUpstream, aspect: RiScopeAspect): string[] | undefined {
@@ -238,80 +180,6 @@ function scopeWithoutLinkedData(view: RiskIntegration["scopeDefinition"], upstre
     if (!scopeLinked(upstream, aspect)) return scope;
     return withScopeExclusions(withIncludedList(scope, aspect, []), (scope.scopeExclusions ?? []).filter((e) => e.aspect !== aspect));
   }, view);
-}
-
-interface ScopeSummary {
-  included: string;
-  notIncluded: string;
-}
-
-function scopeSummaryOf(rows: ScopeRowView[]): ScopeSummary {
-  const included = rows.filter((row) => row.state === "included");
-  const others = rows.length - included.length;
-  const first = included[0];
-  const text = rows.length === 0
-    ? "None recorded"
-    : first === undefined
-      ? "None"
-      : included.length === 1
-        ? first.label
-        : included.length === rows.length ? `All ${rows.length}` : `${included.length} of ${rows.length}`;
-  return { included: text, notIncluded: others === 0 ? "None" : String(others) };
-}
-
-function scopeRowsView(ri: RiskIntegration, upstream: RiUpstream, aspect: RiScopeAspect): ScopeRowView[] {
-  const included = includedList(ri, aspect);
-  const exclusions = (ri.scopeDefinition.scopeExclusions ?? []).filter((e) => e.aspect === aspect);
-  const candidates = upstreamCandidates(upstream, aspect);
-  const recorded = [...included, ...exclusions.map((e) => e.item)]
-    .filter((item) => !candidates.some((c) => rowMatches(c, item)));
-  const extras: ScopeCandidate[] = [];
-  for (const item of recorded) {
-    if (!extras.some((c) => rowMatches(c, item))) extras.push({ key: item, label: item });
-  }
-  extras.sort((a, b) => a.label.localeCompare(b.label));
-  const coverage = esqCoverage(upstream, aspect);
-  return [...candidates, ...extras].map((row) => {
-    const exclusion = exclusions.find((e) => rowMatches(row, e.item));
-    const state: ScopeState = included.some((item) => rowMatches(row, item))
-      ? "included"
-      : exclusion !== undefined ? "excluded" : "unset";
-    return {
-      key: row.key,
-      label: row.label,
-      detail: sameItem(row.key, row.label) ? undefined : row.key,
-      inEsq: coverage === undefined ? undefined : coverage.some((item) => rowMatches(row, item)),
-      state,
-      reason: exclusion?.reason ?? "",
-    };
-  });
-}
-
-function withScopeState(ri: RiskIntegration, aspect: RiScopeAspect, row: ScopeRowView, next: ScopeState): RiskIntegration {
-  const candidate: ScopeCandidate = { key: row.key, label: row.label };
-  const all = ri.scopeDefinition.scopeExclusions ?? [];
-  const previous = all.find((e) => e.aspect === aspect && rowMatches(candidate, e.item));
-  const included = includedList(ri, aspect).filter((item) => !rowMatches(candidate, item));
-  const exclusions: RiScopeExclusion[] = all.filter((e) => e.aspect !== aspect || !rowMatches(candidate, e.item));
-  if (next === "included") included.push(row.key);
-  if (next === "excluded") exclusions.push({ aspect, item: row.key, reason: previous?.reason ?? "" });
-  return {
-    ...ri,
-    scopeDefinition: { ...withIncludedList(ri.scopeDefinition, aspect, included), scopeExclusions: exclusions },
-  };
-}
-
-function withScopeReason(ri: RiskIntegration, aspect: RiScopeAspect, row: ScopeRowView, reason: string): RiskIntegration {
-  const candidate: ScopeCandidate = { key: row.key, label: row.label };
-  return {
-    ...ri,
-    scopeDefinition: {
-      ...ri.scopeDefinition,
-      scopeExclusions: (ri.scopeDefinition.scopeExclusions ?? []).map((e) => (
-        e.aspect === aspect && rowMatches(candidate, e.item) ? { ...e, reason } : e
-      )),
-    },
-  };
 }
 
 function criteriaSetOf(ri: RiskIntegration): RiResolvedCriteriaSet {
@@ -510,34 +378,6 @@ function applicationCriteriaReview(ri: RiskIntegration, appType: AppTypeId): Cri
   };
 }
 
-interface MeasureNeeds {
-  mean: boolean;
-  percentiles: number[];
-  thresholdsSv: number[];
-}
-
-const PERCENTILE_OF: Record<RiStatistic, number | undefined> = { MEAN: undefined, P05: 5, P50: 50, P95: 95 };
-
-const DOSE_100_MREM_SV = 0.001;
-
-function measureNeeds(measure: ConsequenceMeasure, set: RiCriteriaSet, appType: AppTypeId): MeasureNeeds {
-  if (appType === "baseline_risk" || measure.role === undefined) return { mean: true, percentiles: [], thresholdsSv: [] };
-  const a = set.absolute;
-  const statistics: RiStatistic[] = measure.role === "EAB_DOSE"
-    ? [a.fcStatistic.value, a.lbeDoseStatistic.value, a.sscTargetStatistic.value, a.sscCumulativeStatistic.value, a.cumulativeStatistic.value]
-    : [a.sscCumulativeStatistic.value, a.cumulativeStatistic.value];
-  const percentiles = [...new Set(statistics.map((s) => PERCENTILE_OF[s]).filter((p): p is number => p !== undefined))].sort((x, y) => x - y);
-  return {
-    mean: statistics.includes("MEAN"),
-    percentiles,
-    thresholdsSv: measure.role === "EAB_DOSE" ? [DOSE_100_MREM_SV] : [],
-  };
-}
-
-function mremText(sievert: number): string {
-  return `${Number((sievert * 100000).toPrecision(6))} mrem`;
-}
-
 function nearlyEqual(a: number | undefined, b: number | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   return Math.abs(a - b) <= 0.01 * Math.max(Math.abs(a), Math.abs(b));
@@ -550,98 +390,192 @@ function sameReceptor(a: RcMetricReceptor, b: RcMetricReceptor): boolean {
   return a.kind === b.kind;
 }
 
-interface MeasureRcCheck {
-  tone: "muted" | "ok" | "warn";
-  text: string;
-  detail: string;
-}
-
-function measureRcCheck(measure: ConsequenceMeasure, needs: MeasureNeeds, rc: RadiologicalConsequenceAnalysis | undefined): MeasureRcCheck {
-  if (rc === undefined) return { tone: "muted", text: "No RC link", detail: "No RC workbook is linked in the Interfaces card." };
-  const quantity = measure.quantity;
-  const receptor = measure.receptor;
-  if (quantity === undefined || receptor === undefined) {
-    return { tone: "muted", text: "Incomplete", detail: "Set the quantity and receptors to compare with RC." };
-  }
-  const metric = (rc.scope.metrics ?? []).find((m) => m.quantity === quantity && sameReceptor(m.receptor, receptor));
-  if (metric === undefined) return { tone: "warn", text: "Not in RC", detail: "The linked RC workbook has no metric with this quantity and these receptors." };
-  const lacking: string[] = [];
-  const lackingShort: string[] = [];
-  if (needs.mean && !metric.statistics.mean) {
-    lacking.push("the mean");
-    lackingShort.push("mean");
-  }
-  for (const p of needs.percentiles) {
-    if (metric.statistics.percentiles.includes(p)) continue;
-    lacking.push(`the ${rcOrdinal(p)} percentile`);
-    lackingShort.push(rcOrdinal(p));
-  }
-  for (const t of needs.thresholdsSv) {
-    if (metric.statistics.exceedanceThresholds.some((v) => nearlyEqual(v, t))) continue;
-    lacking.push(`the chance above ${mremText(t)}`);
-    lackingShort.push(`>${mremText(t)}`);
-  }
-  if (lacking.length > 0) {
-    return { tone: "warn", text: `${metric.id} lacks ${lackingShort.join(", ")}`, detail: `${metric.id} does not report ${lacking.join(", ")}.` };
-  }
-  const differences: string[] = [];
-  const differencesShort: string[] = [];
-  if (measure.window !== undefined && metric.window !== undefined
-    && (measure.window.seconds !== metric.window.seconds || measure.window.start !== metric.window.start)) {
-    differences.push(`its window is ${rcMetricWindowText(metric.window)}`);
-    differencesShort.push("window");
-  }
-  if (measure.protectiveActionsCredited !== undefined && measure.protectiveActionsCredited !== metric.protectiveActionsCredited) {
-    differences.push(metric.protectiveActionsCredited ? "it credits protective actions" : "it credits no protective actions");
-    differencesShort.push("protective actions");
-  }
-  if (differences.length > 0) {
-    return {
-      tone: "warn",
-      text: `${metric.id} ${differencesShort.join(" and ")} ${differencesShort.length > 1 || differencesShort[0] === "protective actions" ? "differ" : "differs"}`,
-      detail: `${metric.id} matches, but ${differences.join(" and ")}.`,
-    };
-  }
-  return { tone: "ok", text: `Provided by ${metric.id}`, detail: `${metric.name} in the linked RC workbook provides every statistic this measure needs.` };
-}
-
 function measureIssues(measure: ConsequenceMeasure): string[] {
-  const issues: string[] = [];
-  if (measure.name.trim().length === 0) issues.push("Name the measure.");
-  if (measure.quantity === undefined) issues.push("Choose the quantity.");
-  else if (measure.quantity === "CUSTOM" && (measure.customUnit ?? "").trim().length === 0) issues.push("Give the unit.");
-  const receptor = measure.receptor;
-  if (receptor === undefined) issues.push("Choose the receptors.");
-  else if (receptor.kind === "AVERAGE_BEYOND_EAB" && receptor.distanceKm === undefined) issues.push("Set the distance.");
-  else if (receptor.kind === "WITHIN_RADIUS" && receptor.radiusKm === undefined) issues.push("Set the radius.");
-  else if (receptor.kind === "OTHER" && receptor.description.trim().length === 0) issues.push("Describe the receptors.");
-  return issues;
+  return measure.name.trim().length === 0 ? ["Name the measure."] : [];
 }
 
-function measureRoleIssues(measures: ConsequenceMeasure[], appType: AppTypeId): string[] {
-  if (appType === "baseline_risk") return [];
-  const issues: string[] = [];
-  for (const role of MEASURE_ROLE_SPECS) {
-    const count = measures.filter((m) => m.role === role.id).length;
-    if (count === 0) issues.push(`No measure is set for ${role.phrase}.`);
-    if (count > 1) issues.push(`More than one measure is set for ${role.phrase}.`);
-  }
-  return issues;
-}
+type RiMeasureRoleSpec = (typeof MEASURE_ROLE_SPECS)[number];
 
-function measureFromPreset(role: (typeof MEASURE_ROLE_SPECS)[number]): ConsequenceMeasure {
+function measureFromPreset(role: RiMeasureRoleSpec): ConsequenceMeasure {
   const preset = rcMetricPresets.find((p) => p.key === role.preset);
   if (preset === undefined) return { name: role.label, role: role.id };
   const metric = structuredClone(preset.metric);
   return {
     name: metric.name,
-    description: metric.criterion,
     role: role.id,
     quantity: metric.quantity,
     receptor: metric.receptor,
     window: metric.window,
     protectiveActionsCredited: metric.protectiveActionsCredited,
   };
+}
+
+type RiMeasureSource = { kind: "RC"; metric: RcConsequenceMetric } | { kind: "TYPED" };
+
+function rcMetricsOf(rc: RadiologicalConsequenceAnalysis | undefined): RcConsequenceMetric[] {
+  return rc?.scope.metrics ?? [];
+}
+
+function measureSourceOf(measure: ConsequenceMeasure, rc: RadiologicalConsequenceAnalysis | undefined): RiMeasureSource {
+  const chosen = measure.resultsFrom;
+  if (chosen?.kind === "TYPED") return { kind: "TYPED" };
+  const metrics = rcMetricsOf(rc);
+  const quantity = measure.quantity;
+  const receptor = measure.receptor;
+  const metric = (chosen === undefined ? undefined : metrics.find((m) => m.id === chosen.metricId))
+    ?? (quantity === undefined || receptor === undefined ? undefined : metrics.find((m) => m.quantity === quantity && sameReceptor(m.receptor, receptor)));
+  return metric === undefined ? { kind: "TYPED" } : { kind: "RC", metric };
+}
+
+function roleMeasureOf(measures: ConsequenceMeasure[], role: RiMeasureRoleSpec): ConsequenceMeasure {
+  return measures.find((m) => m.role === role.id) ?? measureFromPreset(role);
+}
+
+interface RiMeasureUnit {
+  choices: string[];
+  unit: string;
+}
+
+function measureUnitOf(ri: RiskIntegration, measure: ConsequenceMeasure, rc: RadiologicalConsequenceAnalysis | undefined): RiMeasureUnit {
+  const source = measureSourceOf(measure, rc);
+  const quantity = source.kind === "RC" ? source.metric.quantity : measure.quantity;
+  const published = source.kind === "RC" ? rcMetricUnit(source.metric) : quantity === undefined ? "" : rcMetricUnit({ quantity, customUnit: measure.customUnit });
+  const results = ri.inputs?.consequences.find((c) => c.measure === measure.name)?.unit;
+  if (quantity === "INDIVIDUAL_DOSE") return { choices: DOSE_UNITS, unit: doseUnitOf(measure.unit) ?? doseUnitOf(results) ?? published };
+  if (source.kind === "RC" || appTypeFromMef(ri) !== "baseline_risk") return { choices: [], unit: published };
+  const unit = measure.unit ?? results ?? published;
+  return { choices: unit.length === 0 || MEASURE_UNITS.includes(unit) ? ["", ...MEASURE_UNITS] : ["", ...MEASURE_UNITS, unit], unit };
+}
+
+function measuresInUse(ri: RiskIntegration): ConsequenceMeasure[] {
+  const measures = ri.scopeDefinition.consequenceMeasures;
+  if (appTypeFromMef(ri) === "baseline_risk") return measures;
+  return MEASURE_ROLE_SPECS.map((role) => roleMeasureOf(measures, role));
+}
+
+function typedMeasuresInUse(ri: RiskIntegration, rc: RadiologicalConsequenceAnalysis | undefined): ConsequenceMeasure[] {
+  return measuresInUse(ri).filter((m) => m.name.trim().length > 0 && measureSourceOf(m, rc).kind === "TYPED");
+}
+
+function roleRcMetrics(ri: RiskIntegration, role: RiMeasureRoleSpec, rc: RadiologicalConsequenceAnalysis | undefined): RcConsequenceMetric[] {
+  const quantity = measureFromPreset(role).quantity;
+  const source = measureSourceOf(roleMeasureOf(ri.scopeDefinition.consequenceMeasures, role), rc);
+  return rcMetricsOf(rc).filter((m) => m.quantity === quantity || (source.kind === "RC" && source.metric.id === m.id));
+}
+
+function rcMetricsToAdd(ri: RiskIntegration, rc: RadiologicalConsequenceAnalysis | undefined): RcConsequenceMetric[] {
+  const taken: string[] = [];
+  for (const measure of ri.scopeDefinition.consequenceMeasures) {
+    const source = measureSourceOf(measure, rc);
+    if (source.kind === "RC") taken.push(source.metric.id);
+  }
+  return rcMetricsOf(rc).filter((m) => !taken.includes(m.id));
+}
+
+function withMeasures(ri: RiskIntegration, fn: (list: ConsequenceMeasure[]) => ConsequenceMeasure[]): RiskIntegration {
+  return { ...ri, scopeDefinition: { ...ri.scopeDefinition, consequenceMeasures: fn(ri.scopeDefinition.consequenceMeasures) } };
+}
+
+function withRoleResultsFrom(ri: RiskIntegration, role: RiMeasureRoleSpec, resultsFrom: RiMeasureResultsFrom): RiskIntegration {
+  return withMeasures(ri, (list) => {
+    const index = list.findIndex((m) => m.role === role.id);
+    return index < 0
+      ? [...list, { ...measureFromPreset(role), resultsFrom }]
+      : list.map((m, i) => (i === index ? { ...m, resultsFrom } : m));
+  });
+}
+
+function withResultsRelabeled(ri: RiskIntegration, measure: string, unit: string): RiskIntegration {
+  const inputs = ri.inputs;
+  if (inputs === undefined) return ri;
+  return {
+    ...ri,
+    inputs: {
+      ...inputs,
+      consequences: inputs.consequences.map((c) => {
+        if (c.manual === undefined || c.measure !== measure || c.unit === unit) return c;
+        return { ...c, unit, statistics: { ...c.statistics, exceedances: statsInUnit(c.statistics, c.unit, unit).exceedances } };
+      }),
+    },
+  };
+}
+
+function withRoleUnit(ri: RiskIntegration, role: RiMeasureRoleSpec, unit: string): RiskIntegration {
+  const measures = ri.scopeDefinition.consequenceMeasures;
+  const index = measures.findIndex((m) => m.role === role.id);
+  const out = withMeasures(ri, (list) => (index < 0 ? [...list, { ...measureFromPreset(role), unit }] : list.map((m, i) => (i === index ? { ...m, unit } : m))));
+  return withResultsRelabeled(out, roleMeasureOf(measures, role).name, unit);
+}
+
+function withMeasureUnit(ri: RiskIntegration, index: number, unit: string): RiskIntegration {
+  const measure = ri.scopeDefinition.consequenceMeasures[index];
+  const next = unit.trim();
+  if (measure === undefined || measure.unit === next) return ri;
+  return withResultsRelabeled(withMeasures(ri, (list) => list.map((m, i) => (i === index ? { ...m, unit: next } : m))), measure.name, next);
+}
+
+function freeMeasureName(base: string, measures: ConsequenceMeasure[]): string {
+  let name = base;
+  for (let n = 2; measures.some((m) => sameItem(m.name, name)); n += 1) name = `${base} ${n}`;
+  return name;
+}
+
+function withTypedMeasureAdded(ri: RiskIntegration): RiskIntegration {
+  return withMeasures(ri, (list) => [...list, { name: "", resultsFrom: { kind: "TYPED" } }]);
+}
+
+function withRcMeasureAdded(ri: RiskIntegration, metric: RcConsequenceMetric): RiskIntegration {
+  return withMeasures(ri, (list) => {
+    const measure: ConsequenceMeasure = {
+      name: freeMeasureName(metric.name, list),
+      quantity: metric.quantity,
+      receptor: metric.receptor,
+      protectiveActionsCredited: metric.protectiveActionsCredited,
+      resultsFrom: { kind: "RC", metricId: metric.id },
+    };
+    if (metric.customUnit !== undefined) measure.customUnit = metric.customUnit;
+    if (metric.window !== undefined) measure.window = metric.window;
+    return [...list, measure];
+  });
+}
+
+function withMeasureRemoved(ri: RiskIntegration, index: number): RiskIntegration {
+  const name = ri.scopeDefinition.consequenceMeasures[index]?.name;
+  const out = withMeasures(ri, (list) => list.filter((_, i) => i !== index));
+  const inputs = ri.inputs;
+  if (name === undefined || inputs === undefined) return out;
+  const kept: RiInputs = { ...inputs, consequences: inputs.consequences.filter((c) => c.manual === undefined || c.measure !== name) };
+  if (inputs.unavailable !== undefined) kept.unavailable = inputs.unavailable.filter((u) => u.measure !== name);
+  return { ...out, inputs: kept };
+}
+
+function measureNameFree(measures: ConsequenceMeasure[], index: number, name: string): boolean {
+  const next = name.trim();
+  return next.length > 0 && !measures.some((m, i) => i !== index && sameItem(m.name, next));
+}
+
+function withMeasureRenamed(ri: RiskIntegration, index: number, name: string): RiskIntegration {
+  const measures = ri.scopeDefinition.consequenceMeasures;
+  const from = measures[index]?.name;
+  const next = name.trim();
+  if (from === undefined || next === from || !measureNameFree(measures, index, next)) return ri;
+  const out: RiskIntegration = withMeasures(ri, (list) => list.map((m, i) => (i === index ? { ...m, name: next } : m)));
+  const inputs = ri.inputs;
+  if (inputs !== undefined) {
+    const renamed: RiInputs = { ...inputs, consequences: inputs.consequences.map((c) => (c.measure === from ? { ...c, measure: next } : c)) };
+    if (inputs.unavailable !== undefined) renamed.unavailable = inputs.unavailable.map((u) => (u.measure === from ? { ...u, measure: next } : u));
+    out.inputs = renamed;
+  }
+  const dispatch = ri.riskIntegrationFeedbackDispatch;
+  const feedback = dispatch?.radiologicalConsequenceFeedback;
+  const metricFeedback = feedback?.metricFeedback;
+  if (dispatch !== undefined && feedback !== undefined && metricFeedback !== undefined) {
+    out.riskIntegrationFeedbackDispatch = {
+      ...dispatch,
+      radiologicalConsequenceFeedback: { ...feedback, metricFeedback: metricFeedback.map((r) => (r.metric === from ? { ...r, metric: next } : r)) },
+    };
+  }
+  return out;
 }
 
 const Z95 = 1.6448536269514722;
@@ -748,20 +682,18 @@ function cloneConsequenceStats(stats: RiConsequenceStats): RiConsequenceStats {
 }
 
 function consequenceInputs(ri: RiskIntegration, rc: RadiologicalConsequenceAnalysis): RiInputConsequence[] {
-  const measures = ri.scopeDefinition.consequenceMeasures;
   const metrics = rc.scope.metrics ?? [];
   const categories = rc.releaseCategoryToConsequence.releaseCategoryInputs;
-  function measureName(metricId: string, fallback: string): string {
-    const metric = metrics.find((m) => m.id === metricId);
-    if (metric === undefined) return fallback;
-    const measure = measures.find((m) => m.quantity === metric.quantity && m.receptor !== undefined && sameReceptor(m.receptor, metric.receptor));
-    return measure?.name ?? metric.name;
+  const measureOf = new Map<string, string>();
+  for (const measure of measuresInUse(ri)) {
+    const source = measureSourceOf(measure, rc);
+    if (source.kind === "RC" && !measureOf.has(source.metric.id)) measureOf.set(source.metric.id, measure.name);
   }
-  function row(categoryId: string, metricId: string, fallbackName: string, unit: string, stats: RiConsequenceStats): RiInputConsequence {
+  function row(categoryId: string, metricId: string, measure: string, unit: string, stats: RiConsequenceStats): RiInputConsequence {
     const sourceTermId = categories.find((c) => c.releaseCategory === categoryId)?.sourceTermDefinitionRef;
     const input: RiInputConsequence = {
       releaseCategoryId: categoryId,
-      measure: measureName(metricId, fallbackName),
+      measure,
       rcMetricId: metricId,
       unit,
       imported: stats,
@@ -772,7 +704,10 @@ function consequenceInputs(ri: RiskIntegration, rc: RadiologicalConsequenceAnaly
   }
   const results = rc.consequenceQuantification.caseRecords?.results ?? [];
   if (results.length > 0) {
-    return results.map((r) => row(r.categoryId, r.metricId, r.metricId, r.unit, cloneConsequenceStats(r.statistics)));
+    return results.flatMap((r) => {
+      const measure = measureOf.get(r.metricId);
+      return measure === undefined ? [] : [row(r.categoryId, r.metricId, measure, r.unit, cloneConsequenceStats(r.statistics))];
+    });
   }
   const rows: RiInputConsequence[] = [];
   for (const entry of rc.consequenceQuantification.eventSequenceConsequences) {
@@ -780,6 +715,8 @@ function consequenceInputs(ri: RiskIntegration, rc: RadiologicalConsequenceAnaly
     if (categoryId === undefined) continue;
     for (const result of entry.consequenceResults) {
       const metricId = metrics.find((m) => m.name === result.metric)?.id ?? result.metric;
+      const measure = measureOf.get(metricId);
+      if (measure === undefined) continue;
       if (rows.some((r) => r.releaseCategoryId === categoryId && r.rcMetricId === metricId)) continue;
       const bounds = lognormalBounds(result.uncertaintyDistribution);
       const percentiles = bounds === undefined ? [] : [
@@ -787,7 +724,7 @@ function consequenceInputs(ri: RiskIntegration, rc: RadiologicalConsequenceAnaly
         { percentile: 50, value: bounds.mean },
         { percentile: 95, value: bounds.p95 },
       ];
-      rows.push(row(categoryId, metricId, result.metric, result.unit ?? "", { mean: result.meanValue, percentiles, exceedances: [] }));
+      rows.push(row(categoryId, metricId, measure, result.unit ?? "", { mean: result.meanValue, percentiles, exceedances: [] }));
     }
   }
   return rows;
@@ -832,31 +769,6 @@ function importanceInput(analysis: ImportanceAnalysisRecord, m: ImportanceMeasur
   return row;
 }
 
-function sameFrequency(a: RiFrequencyStats | undefined, b: RiFrequencyStats | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b;
-  return a.mean === b.mean && a.p05 === b.p05 && a.p50 === b.p50 && a.p95 === b.p95;
-}
-
-function sameConsequence(a: RiConsequenceStats, b: RiConsequenceStats): boolean {
-  return a.mean === b.mean
-    && a.percentiles.length === b.percentiles.length
-    && a.percentiles.every((p, i) => p.percentile === b.percentiles[i]?.percentile && p.value === b.percentiles[i]?.value)
-    && a.exceedances.length === b.exceedances.length
-    && a.exceedances.every((x, i) => x.threshold === b.exceedances[i]?.threshold && x.probability === b.exceedances[i]?.probability);
-}
-
-function frequencyEdited(item: { imported?: RiFrequencyStats; frequency?: RiFrequencyStats; manual?: RiManualEntry; overridesLink?: boolean }): boolean {
-  return item.manual === undefined && (item.overridesLink === true || !sameFrequency(item.imported, item.frequency));
-}
-
-function consequenceEdited(item: RiInputConsequence): boolean {
-  return item.manual === undefined && (item.overridesLink === true || (item.imported !== undefined && !sameConsequence(item.imported, item.statistics)));
-}
-
-function consequenceKey(item: RiInputConsequence): string {
-  return item.manual !== undefined ? `manual:${item.rcMetricId}` : `${item.releaseCategoryId}|${item.rcMetricId}`;
-}
-
 function withFrequencyStat(stats: RiFrequencyStats | undefined, key: "mean" | "p05" | "p50" | "p95", value: number | undefined): RiFrequencyStats | undefined {
   if (key === "mean") return value === undefined ? undefined : statsOf(value, stats?.p05, stats?.p50, stats?.p95);
   if (stats === undefined) return undefined;
@@ -872,229 +784,64 @@ function withInputs(ri: RiskIntegration, fn: (inputs: RiInputs) => RiInputs): Ri
   return ri.inputs === undefined ? ri : { ...ri, inputs: fn(ri.inputs) };
 }
 
-type RiFindingSeverity = "error" | "warning" | "note";
+type RiInputCard = "sequences" | "families" | "consequences";
 
-interface RiInputFinding {
-  severity: RiFindingSeverity;
-  check: string;
-  item: string;
-  detail: string;
-  target?: { kind: "inputFamily" | "inputSequence" | "inputConsequence" | "inputContributor" | "inputImportance"; id: string };
-  leftover?: RiLeftover;
+interface RiInputProblem {
+  card: RiInputCard;
+  key: string;
+  text: string;
 }
 
-type RiLeftover =
-  | { kind: "family"; familyId: string }
-  | { kind: "sequence"; sequenceId: string }
-  | { kind: "consequence"; releaseCategoryId: string; rcMetricId: string };
+const PERCENTILE_ORDER_PROBLEM = "The 5th, 50th and 95th percentiles must increase.";
 
-const LEFTOVER_CHECK = "Linked row not found";
-
-function withLeftoverRemoved(ri: RiskIntegration, leftover: RiLeftover): RiskIntegration {
-  return withInputs(ri, (inputs) => {
-    const { linkedFamilyDetails, linkedSequenceDetails, linkedConsequenceDetails, ...rest } = inputs;
-    const families = (linkedFamilyDetails ?? []).filter((detail) => !(leftover.kind === "family" && detail.familyId === leftover.familyId));
-    const sequences = (linkedSequenceDetails ?? []).filter((detail) => !(leftover.kind === "sequence" && detail.sequenceId === leftover.sequenceId));
-    const consequences = (linkedConsequenceDetails ?? []).filter((detail) => !(leftover.kind === "consequence" && detail.releaseCategoryId === leftover.releaseCategoryId && detail.rcMetricId === leftover.rcMetricId));
-    return {
-      ...rest,
-      ...(families.length === 0 ? {} : { linkedFamilyDetails: families }),
-      ...(sequences.length === 0 ? {} : { linkedSequenceDetails: sequences }),
-      ...(consequences.length === 0 ? {} : { linkedConsequenceDetails: consequences }),
-    };
-  });
+function outOfOrder(values: (number | undefined)[]): boolean {
+  const known = values.filter((v): v is number => v !== undefined);
+  return known.some((v, i) => i > 0 && v < (known[i - 1] ?? v));
 }
 
-const SEVERITY_RANK: Record<RiFindingSeverity, number> = { error: 0, warning: 1, note: 2 };
-
-function orderFindings(stats: RiFrequencyStats): { outOfOrder: boolean; meanOutside: boolean } {
-  const values = [stats.p05, stats.p50, stats.p95].filter((v): v is number => v !== undefined);
-  const outOfOrder = values.some((v, i) => i > 0 && v < (values[i - 1] ?? v));
-  const meanOutside = stats.p05 !== undefined && stats.p95 !== undefined && (stats.mean < stats.p05 || stats.mean > stats.p95);
-  return { outOfOrder, meanOutside };
+function resultHasValue(statistics: RiConsequenceStats): boolean {
+  return statistics.mean !== undefined || statistics.percentiles.length > 0 || statistics.exceedances.length > 0;
 }
 
-function countedItems(items: string[], shown: number): string {
-  return items.length > shown ? `${items.slice(0, shown).join(", ")} and ${items.length - shown} more` : items.join(", ");
+function resultKey(measure: string, category: string): string {
+  return `${measure}|${category}`;
 }
 
-function duplicateIds(ids: string[]): string[] {
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const id of ids) {
-    const key = id.trim().toLowerCase();
-    if (seen.has(key)) repeated.add(id);
-    seen.add(key);
-  }
-  return [...repeated];
-}
-
-function unavailableReasonOf(inputs: RiInputs, measure: string): string | undefined {
-  const reason = inputs.unavailable?.find((u) => u.measure === measure)?.reason;
-  return reason === undefined || reason.trim().length === 0 ? undefined : reason;
-}
-
-function riInputChecks(ri: RiskIntegration): RiInputFinding[] {
+function riInputProblems(ri: RiskIntegration): RiInputProblem[] {
   const inputs = ri.inputs;
   if (inputs === undefined) return [];
-  const findings: RiInputFinding[] = [];
-  const appType = appTypeFromMef(ri);
-  const set = criteriaSetOf(ri);
-  const measures = ri.scopeDefinition.consequenceMeasures;
-  const roleMeasures = measures.filter((m) => m.role !== undefined);
-  const sequencesById = new Map(inputs.sequences.map((s): [string, RiInputSequence] => [s.id, s]));
-  const sourceNote = "Say where the hand-entered values come from.";
-
-  for (const id of duplicateIds(inputs.families.map((f) => f.id))) {
-    findings.push({ severity: "error", check: "Duplicate ID", item: id, detail: "Two families share this ID. Give each family its own ID.", target: { kind: "inputFamily", id } });
-  }
-  for (const id of duplicateIds(inputs.sequences.map((s) => s.id))) {
-    findings.push({ severity: "error", check: "Duplicate ID", item: id, detail: "Two sequences share this ID. Give each sequence its own ID.", target: { kind: "inputSequence", id } });
-  }
-
-  for (const f of inputs.families) {
-    const target = { kind: "inputFamily" as const, id: f.id };
-    if (f.manual !== undefined) {
-      if (f.name.trim().length === 0) findings.push({ severity: "warning", check: "No name", item: f.id, detail: "Name the family.", target });
-      if (missing(f.manual.source)) findings.push({ severity: "warning", check: "Source not given", item: f.id, detail: sourceNote, target });
-    }
-    if (!f.included) {
-      if (missing(f.exclusionReason)) findings.push({ severity: "error", check: "Excluded without a reason", item: f.id, detail: "Give the reason this family is left out of the integration.", target });
-      continue;
-    }
-    if (f.manual === undefined && frequencyEdited(f) && missing(f.changeReason)) findings.push({ severity: "error", check: "Typed over a linked value without a reason", item: f.id, detail: "Give the reason this frequency is typed in RI.", target });
-    const frequency = f.frequency;
-    if (frequency === undefined) {
-      findings.push({ severity: "error", check: "Missing frequency", item: f.id, detail: f.manual !== undefined || f.overridesLink === true ? "Enter the family frequency." : "Neither ESQ nor ES gives a frequency for this family.", target });
-    } else {
-      if (f.frequencySource === "ES") findings.push({ severity: "warning", check: "Screening frequency", item: f.id, detail: "ESQ does not quantify this family, so the ES screening value is used.", target });
-      if (f.quantificationIds.length > 1) {
-        findings.push({ severity: "note", check: "Combined quantifications", item: f.id, detail: `The mean adds ${f.quantificationIds.slice(0, -1).join(", ")} and ${f.quantificationIds[f.quantificationIds.length - 1] ?? ""}. The percentiles use a lognormal approximation of the sum.`, target });
-      }
-      const order = orderFindings(frequency);
-      if (order.outOfOrder) findings.push({ severity: "error", check: "Percentiles out of order", item: f.id, detail: "The 5th, 50th and 95th percentiles must increase.", target });
-      if (order.meanOutside) findings.push({ severity: "warning", check: "Mean outside the band", item: f.id, detail: "The mean lies outside the 5th to 95th percentile band.", target });
-      const members = f.memberSequenceIds.map((id) => sequencesById.get(id)).filter((s): s is RiInputSequence => s !== undefined);
-      const comparable = members.length > 0 && members.every((s) => s.frequency !== undefined && s.frequencySource === f.frequencySource);
-      if (comparable) {
-        const sum = members.reduce((total, s) => total + (s.frequency?.mean ?? 0), 0);
-        if (Math.abs(sum - frequency.mean) > 0.01 * Math.max(sum, frequency.mean)) {
-          findings.push({ severity: "warning", check: "Sequences do not add up", item: f.id, detail: `The member sequences sum to ${sciText(sum)} but the family is ${sciText(frequency.mean)} per plant-year.`, target });
-        }
-      }
-    }
-    if (f.endState === EndState.RADIONUCLIDE_RELEASE && f.releaseCategoryIds.length === 0) {
-      findings.push({ severity: "error", check: "No release category", item: f.id, detail: "The family releases material but has no release category.", target });
+  const problems: RiInputProblem[] = [];
+  for (const entry of riChain(inputs).families) {
+    const family = entry.family;
+    const typed = family.manual !== undefined;
+    const releases = family.endState === EndState.RADIONUCLIDE_RELEASE;
+    const flag = (text: string): void => {
+      problems.push({ card: "families", key: family.id, text });
+    };
+    if (typed && family.name.trim().length === 0) flag("Enter the family name.");
+    if (releases && family.frequency === undefined) flag(typed ? "Enter the mean frequency." : "ESQ and ES give no frequency.");
+    if (family.frequency !== undefined && outOfOrder([family.frequency.p05, family.frequency.p50, family.frequency.p95])) flag(PERCENTILE_ORDER_PROBLEM);
+    if (releases && family.releaseCategoryIds.length === 0) flag(typed ? "Enter the release category." : "ES gives no release category.");
+    if (entry.members.some((member) => member.sequence.familyShare !== undefined) && shareText(entry.shareTotal) !== shareText(1)) {
+      problems.push({ card: "sequences", key: family.id, text: `The shares add to ${shareText(entry.shareTotal)}. They must add to ${shareText(1)}.` });
     }
   }
-
-  if (appType === "fixed_risk_target") {
-    const releasing = inputs.families.filter((f) => f.included && f.endState === EndState.RADIONUCLIDE_RELEASE);
-    for (const measure of roleMeasures) {
-      const lacking: { family: RiInputFamily; category: string }[] = [];
-      let found = false;
-      for (const f of releasing) {
-        for (const category of f.releaseCategoryIds) {
-          if (inputs.consequences.some((c) => c.releaseCategoryId === category && c.measure === measure.name)) found = true;
-          else lacking.push({ family: f, category });
-        }
-      }
-      if (lacking.length === 0) continue;
-      const reason = unavailableReasonOf(inputs, measure.name);
-      if (reason !== undefined) {
-        findings.push({ severity: "note", check: "Results not available", item: measure.name, detail: `${lacking.length} release ${lacking.length === 1 ? "family has" : "families have"} no result. ${reason}` });
+  const fixed = appTypeFromMef(ri) === "fixed_risk_target";
+  const categories = chainCategories(inputs);
+  for (const measure of measuresInUse(ri)) {
+    const results = categories.map((category) => ({ category, result: chainResult(inputs, category, measure.name) }));
+    const started = results.some(({ result }) => result !== undefined && resultHasValue(result.statistics));
+    for (const { category, result } of results) {
+      const key = resultKey(measure.name, category);
+      if (result === undefined || !resultHasValue(result.statistics)) {
+        if (fixed && started) problems.push({ card: "consequences", key, text: "No result." });
         continue;
       }
-      if (!found) {
-        findings.push({ severity: "error", check: "No results", item: measure.name, detail: "No family has a result for this measure. Add the results, or record why they are not available." });
-        continue;
-      }
-      for (const { family, category } of lacking) {
-        findings.push({ severity: "error", check: "Missing consequence", item: family.id, detail: `No result for ${category} and ${measure.name}.`, target: { kind: "inputFamily", id: family.id } });
-      }
+      const percentiles = [...result.statistics.percentiles].sort((a, b) => a.percentile - b.percentile).map((p) => p.value);
+      if (outOfOrder(percentiles)) problems.push({ card: "consequences", key, text: PERCENTILE_ORDER_PROBLEM });
     }
   }
-
-  const modules = (ri.scopeDefinition.reactorModules ?? []).length;
-  for (const s of inputs.sequences) {
-    const target = { kind: "inputSequence" as const, id: s.id };
-    if (s.manual !== undefined && missing(s.manual.source)) findings.push({ severity: "warning", check: "Source not given", item: s.id, detail: sourceNote, target });
-    if (s.manual === undefined && frequencyEdited(s) && missing(s.changeReason)) findings.push({ severity: "error", check: "Typed over a linked value without a reason", item: s.id, detail: "Give the reason this frequency is typed in RI.", target });
-    if (s.frequency !== undefined && orderFindings(s.frequency).outOfOrder) findings.push({ severity: "error", check: "Percentiles out of order", item: s.id, detail: "The 5th, 50th and 95th percentiles must increase.", target });
-    if (s.reactorSourceCombinations.length > 1 && modules <= 1) {
-      findings.push({ severity: "warning", check: "Several reactors or sources", item: s.id, detail: `The sequence affects ${s.reactorSourceCombinations.join(", ")}, but the scope lists ${modules} reactor module${modules === 1 ? "" : "s"}.`, target });
-    }
-  }
-
-  const lackingStats = new Map<string, { measure: string; statistic: string; items: string[]; target: { kind: "inputConsequence"; id: string } }>();
-  const seenResults = new Set<string>();
-  for (const c of inputs.consequences) {
-    const target = { kind: "inputConsequence" as const, id: consequenceKey(c) };
-    const item = `${c.releaseCategoryId.trim().length === 0 ? "No category" : c.releaseCategoryId} ${c.measure}`;
-    if (c.manual !== undefined) {
-      if (c.releaseCategoryId.trim().length === 0) findings.push({ severity: "error", check: "No release category", item, detail: "Give the release category this result belongs to.", target });
-      if (missing(c.manual.source)) findings.push({ severity: "warning", check: "Source not given", item, detail: sourceNote, target });
-    }
-    const pair = `${c.releaseCategoryId.trim().toLowerCase()}|${c.measure}`;
-    if (c.releaseCategoryId.trim().length > 0 && seenResults.has(pair)) findings.push({ severity: "error", check: "Duplicate result", item, detail: "Another result has the same release category and measure.", target });
-    seenResults.add(pair);
-    if (c.manual === undefined && consequenceEdited(c) && missing(c.changeReason)) findings.push({ severity: "error", check: "Typed over a linked value without a reason", item, detail: "Give the reason this result is typed in RI.", target });
-    const values = [...c.statistics.percentiles].sort((a, b) => a.percentile - b.percentile).map((p) => p.value);
-    if (values.some((v, i) => i > 0 && v < (values[i - 1] ?? v))) findings.push({ severity: "error", check: "Percentiles out of order", item, detail: "The percentiles must increase.", target });
-    const measure = measures.find((m) => m.name === c.measure);
-    if (measure === undefined) continue;
-    const needs = measureNeeds(measure, set, appType);
-    const lacking: string[] = [];
-    if (needs.mean && c.statistics.mean === undefined) lacking.push("the mean");
-    for (const p of needs.percentiles) {
-      if (!c.statistics.percentiles.some((x) => x.percentile === p)) lacking.push(`the ${rcOrdinal(p)} percentile`);
-    }
-    for (const t of needs.thresholdsSv) {
-      const factor = remPerUnit(c.unit);
-      const reported = c.statistics.exceedances.some((x) => factor === undefined ? nearlyEqual(x.threshold, t) : nearlyEqual(x.threshold * factor, t * 100));
-      if (!reported) lacking.push(`the chance above ${mremText(t)}`);
-    }
-    for (const statistic of lacking) {
-      const key = `${c.measure}|${statistic}`;
-      const entry = lackingStats.get(key) ?? { measure: c.measure, statistic, items: [], target };
-      entry.items.push(c.releaseCategoryId);
-      lackingStats.set(key, entry);
-    }
-  }
-  for (const entry of lackingStats.values()) {
-    const count = entry.items.length;
-    findings.push({ severity: "warning", check: "Statistic not reported", item: entry.measure, detail: `No value for ${entry.statistic} in ${count} ${count === 1 ? "result" : "results"}: ${countedItems(entry.items, 3)}.`, target: entry.target });
-  }
-
-  for (const c of inputs.contributors ?? []) {
-    if (c.manual === undefined) continue;
-    const target = { kind: "inputContributor" as const, id: c.quantificationId };
-    const item = c.name.trim().length === 0 ? "Unnamed contributor" : c.name;
-    if (c.name.trim().length === 0) findings.push({ severity: "error", check: "No name", item, detail: "Name the contributor.", target });
-    if (!inputs.families.some((f) => f.id === c.familyId)) findings.push({ severity: "error", check: "Unknown family", item, detail: "Pick the family this contributor belongs to.", target });
-    if (!(c.fraction >= 0 && c.fraction <= 1)) findings.push({ severity: "error", check: "Share out of range", item, detail: "The share of the family frequency must lie between 0 and 1.", target });
-    if (missing(c.manual.source)) findings.push({ severity: "warning", check: "Source not given", item, detail: sourceNote, target });
-  }
-  for (const m of inputs.importance ?? []) {
-    if (m.manual === undefined) continue;
-    const target = { kind: "inputImportance" as const, id: m.analysisId };
-    const item = m.entity.trim().length === 0 ? "Unnamed entity" : m.entity;
-    if (m.entity.trim().length === 0) findings.push({ severity: "error", check: "No name", item, detail: "Name the basic event or system.", target });
-    if (m.scope === "PER_FAMILY" && !inputs.families.some((f) => f.id === m.familyRef)) findings.push({ severity: "error", check: "Unknown family", item, detail: "Pick the family these measures belong to.", target });
-    if (missing(m.manual.source)) findings.push({ severity: "warning", check: "Source not given", item, detail: sourceNote, target });
-  }
-
-  for (const detail of inputs.linkedFamilyDetails ?? []) {
-    findings.push({ severity: "warning", check: LEFTOVER_CHECK, item: detail.familyId, detail: "No linked workbook lists this family. What was entered for it is kept.", leftover: { kind: "family", familyId: detail.familyId } });
-  }
-  for (const detail of inputs.linkedSequenceDetails ?? []) {
-    findings.push({ severity: "warning", check: LEFTOVER_CHECK, item: detail.sequenceId, detail: "No linked workbook lists this sequence. What was entered for it is kept.", leftover: { kind: "sequence", sequenceId: detail.sequenceId } });
-  }
-  for (const detail of inputs.linkedConsequenceDetails ?? []) {
-    findings.push({ severity: "warning", check: LEFTOVER_CHECK, item: `${detail.releaseCategoryId} ${detail.rcMetricId}`, detail: "No linked workbook lists this result. What was entered for it is kept.", leftover: { kind: "consequence", releaseCategoryId: detail.releaseCategoryId, rcMetricId: detail.rcMetricId } });
-  }
-
-  return findings.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+  return problems;
 }
 
 function emptyInputs(): RiInputs {
@@ -1103,22 +850,6 @@ function emptyInputs(): RiInputs {
 
 function withInputsCreated(ri: RiskIntegration, fn: (inputs: RiInputs) => RiInputs): RiskIntegration {
   return { ...ri, inputs: fn(ri.inputs ?? emptyInputs()) };
-}
-
-function withFamilyRenamed(ri: RiskIntegration, from: string, to: string): RiskIntegration {
-  const next = to.trim();
-  const inputs = ri.inputs;
-  if (inputs === undefined || next.length === 0 || next === from || inputs.families.some((f) => f.id !== from && sameItem(f.id, next))) return ri;
-  const renamed: RiInputs = {
-    ...inputs,
-    families: inputs.families.map((f) => (f.id === from ? { ...f, id: next } : f)),
-    sequences: inputs.sequences.map((s) => (s.familyId === from ? { ...s, familyId: next } : s)),
-  };
-  if (inputs.contributors !== undefined) renamed.contributors = inputs.contributors.map((c) => (c.familyId === from ? { ...c, familyId: next } : c));
-  if (inputs.importance !== undefined) renamed.importance = inputs.importance.map((m) => (m.familyRef === from ? { ...m, familyRef: next } : m));
-  const out: RiskIntegration = { ...ri, inputs: renamed };
-  if (ri.eventCategories !== undefined) out.eventCategories = { cliffEdgeChecks: ri.eventCategories.cliffEdgeChecks.map((c) => (c.familyId === from ? { ...c, familyId: next } : c)) };
-  return out;
 }
 
 function withSequenceRenamed(ri: RiskIntegration, from: string, to: string): RiskIntegration {
@@ -1134,41 +865,144 @@ function withSequenceRenamed(ri: RiskIntegration, from: string, to: string): Ris
   return { ...ri, inputs: renamed };
 }
 
-function withSequenceFamily(ri: RiskIntegration, sequenceId: string, familyId: string | undefined): RiskIntegration {
+function sequenceCodeFree(inputs: RiInputs | undefined, from: string, to: string): boolean {
+  const next = to.trim();
+  return next.length > 0 && !(inputs?.sequences ?? []).some((s) => s.id !== from && sameItem(s.id, next));
+}
+
+function withTypedFamilyAdded(ri: RiskIntegration): RiskIntegration {
+  return withInputsCreated(ri, (inputs) => {
+    const family: RiInputFamily = {
+      id: nextId("FAM", inputs.families.map((f) => f.id)),
+      name: "",
+      plantOperatingStateId: "",
+      initiatingEventId: "",
+      releaseCategoryIds: [],
+      endState: EndState.SUCCESSFUL_MITIGATION,
+      memberSequenceIds: [],
+      quantificationIds: [],
+      included: true,
+      manual: { source: "" },
+    };
+    return { ...inputs, families: [...inputs.families, family] };
+  });
+}
+
+function withTypedResultsInUse(before: RiInputs, after: RiInputs): RiInputs {
+  const was = chainCategories(before);
+  const now = chainCategories(after);
+  const gone = was.filter((category) => !now.includes(category));
+  if (gone.length === 0) return after;
+  const added = now.filter((category) => !was.includes(category));
+  const renamed = gone.length === 1 && added.length === 1 ? added[0] : undefined;
+  const target = renamed === undefined || after.consequences.some((c) => c.releaseCategoryId === renamed) ? undefined : renamed;
+  return {
+    ...after,
+    consequences: after.consequences.flatMap((c) => {
+      if (c.manual === undefined || !gone.includes(c.releaseCategoryId)) return [c];
+      return target === undefined ? [] : [{ ...c, releaseCategoryId: target }];
+    }),
+  };
+}
+
+function withFamilyPatched(ri: RiskIntegration, id: string, patch: Pick<RiInputFamily, "name"> | Pick<RiInputFamily, "endState" | "releaseCategoryIds">): RiskIntegration {
+  return withInputs(ri, (inputs) => withTypedResultsInUse(inputs, { ...inputs, families: inputs.families.map((f) => (f.id === id ? { ...f, ...patch } : f)) }));
+}
+
+function withFamilyFrequency(ri: RiskIntegration, id: string, key: "mean" | "p05" | "p50" | "p95", value: number | undefined): RiskIntegration {
   return withInputs(ri, (inputs) => ({
     ...inputs,
-    sequences: inputs.sequences.map((s) => {
-      if (s.id !== sequenceId) return s;
-      const { familyId: _previous, ...rest } = s;
-      return familyId === undefined ? rest : { ...rest, familyId };
-    }),
     families: inputs.families.map((f) => {
-      const members = f.memberSequenceIds.filter((id) => id !== sequenceId);
-      return { ...f, memberSequenceIds: f.id === familyId ? [...members, sequenceId] : members };
+      if (f.id !== id) return f;
+      const { frequency: current, ...rest } = f;
+      const frequency = withFrequencyStat(current, key, value);
+      return frequency === undefined ? rest : { ...rest, frequency };
     }),
   }));
 }
 
-function withUnavailableReason(ri: RiskIntegration, measure: string, reason: string): RiskIntegration {
+function withFamilyRemoved(ri: RiskIntegration, id: string): RiskIntegration {
   return withInputs(ri, (inputs) => {
-    const others = (inputs.unavailable ?? []).filter((u) => u.measure !== measure);
-    const unavailable = reason.trim().length === 0 ? others : [...others, { measure, reason }];
-    const { unavailable: _old, ...rest } = inputs;
-    return unavailable.length === 0 ? rest : { ...rest, unavailable };
+    const members = new Set(inputs.families.find((f) => f.id === id)?.memberSequenceIds ?? []);
+    return withTypedResultsInUse(inputs, {
+      ...inputs,
+      families: inputs.families.filter((f) => f.id !== id),
+      sequences: inputs.sequences.filter((s) => s.familyId !== id && !members.has(s.id)),
+      ...(inputs.contributors === undefined ? {} : { contributors: inputs.contributors.filter((c) => c.manual === undefined || c.familyId !== id) }),
+      ...(inputs.importance === undefined ? {} : { importance: inputs.importance.filter((m) => m.manual === undefined || m.familyRef !== id) }),
+    });
   });
 }
 
-function measuresWithoutResults(ri: RiskIntegration): { measure: string; families: string[] }[] {
-  const inputs = ri.inputs;
-  if (inputs === undefined || appTypeFromMef(ri) !== "fixed_risk_target") return [];
-  const releasing = inputs.families.filter((f) => f.included && f.endState === EndState.RADIONUCLIDE_RELEASE);
-  const out: { measure: string; families: string[] }[] = [];
-  for (const measure of ri.scopeDefinition.consequenceMeasures.filter((m) => m.role !== undefined)) {
-    const families = releasing.filter((f) => f.releaseCategoryIds.some((category) => !inputs.consequences.some((c) => c.releaseCategoryId === category && c.measure === measure.name))).map((f) => f.id);
-    const any = releasing.some((f) => f.releaseCategoryIds.some((category) => inputs.consequences.some((c) => c.releaseCategoryId === category && c.measure === measure.name)));
-    if (families.length > 0 && (!any || unavailableReasonOf(inputs, measure.name) !== undefined)) out.push({ measure: measure.name, families });
-  }
-  return out;
+function withTypedSequenceAdded(ri: RiskIntegration, familyId: string): RiskIntegration {
+  return withInputs(ri, (inputs) => {
+    const family = inputs.families.find((f) => f.id === familyId);
+    if (family === undefined) return inputs;
+    const sequence: RiInputSequence = {
+      id: nextId("SEQ", inputs.sequences.map((s) => s.id)),
+      name: "",
+      familyId,
+      plantOperatingStateId: "",
+      initiatingEventId: "",
+      topEvents: [],
+      endState: family.endState,
+      reactorSourceCombinations: [],
+      manual: { source: "" },
+    };
+    return {
+      ...inputs,
+      sequences: [...inputs.sequences, sequence],
+      families: inputs.families.map((f) => (f.id === familyId ? { ...f, memberSequenceIds: [...f.memberSequenceIds, sequence.id] } : f)),
+    };
+  });
+}
+
+function withSequencePatched(ri: RiskIntegration, id: string, patch: Pick<RiInputSequence, "plantOperatingStateId"> | Pick<RiInputSequence, "initiatingEventId"> | Pick<RiInputSequence, "topEvents">): RiskIntegration {
+  return withInputs(ri, (inputs) => ({ ...inputs, sequences: inputs.sequences.map((s) => (s.id === id ? { ...s, ...patch } : s)) }));
+}
+
+function withSequenceShare(ri: RiskIntegration, id: string, share: number | undefined): RiskIntegration {
+  return withInputs(ri, (inputs) => ({
+    ...inputs,
+    sequences: inputs.sequences.map((s) => {
+      if (s.id !== id) return s;
+      const { familyShare: _current, ...rest } = s;
+      return share === undefined ? rest : { ...rest, familyShare: share };
+    }),
+  }));
+}
+
+function withSequenceRemoved(ri: RiskIntegration, id: string): RiskIntegration {
+  return withInputs(ri, (inputs) => ({
+    ...inputs,
+    sequences: inputs.sequences.filter((s) => s.id !== id),
+    families: inputs.families.map((f) => (f.memberSequenceIds.includes(id) ? { ...f, memberSequenceIds: f.memberSequenceIds.filter((member) => member !== id) } : f)),
+  }));
+}
+
+function withTypedResult(
+  ri: RiskIntegration,
+  category: string,
+  measure: string,
+  unit: string,
+  edit: (statistics: RiConsequenceStats, unit: string) => RiConsequenceStats,
+): RiskIntegration {
+  return withInputsCreated(ri, (inputs) => {
+    const index = inputs.consequences.findIndex((c) => c.releaseCategoryId === category && c.measure === measure);
+    const current = index < 0 ? undefined : inputs.consequences[index];
+    const statistics = edit(current === undefined ? { percentiles: [], exceedances: [] } : statsInUnit(current.statistics, current.unit, unit), unit);
+    if (!resultHasValue(statistics)) return { ...inputs, consequences: inputs.consequences.filter((_, i) => i !== index) };
+    if (current !== undefined) return { ...inputs, consequences: inputs.consequences.map((c, i) => (i === index ? { ...c, unit, statistics } : c)) };
+    const row: RiInputConsequence = {
+      releaseCategoryId: category,
+      measure,
+      rcMetricId: nextId("M", inputs.consequences.filter((c) => c.manual !== undefined).map((c) => c.rcMetricId)),
+      unit,
+      statistics,
+      manual: { source: "" },
+    };
+    return { ...inputs, consequences: [...inputs.consequences, row] };
+  });
 }
 
 type RiCategory = "AOO" | "DBE" | "BDBE";
@@ -1188,17 +1022,9 @@ interface RiFamilyDose {
 
 interface RiFamilyCategory {
   family: RiInputFamily;
-  central?: number;
-  lower?: number;
-  upper?: number;
-  floor?: number;
   category?: RiCategory;
   below: boolean;
-  byFloorRule: boolean;
-  floorChecked: boolean;
-  bandChecked: boolean;
   also: RiCategory[];
-  dose: RiFamilyDose;
   highConsequence?: boolean;
 }
 
@@ -1221,14 +1047,36 @@ function consequenceAt(stats: RiConsequenceStats, statistic: RiStatistic): numbe
   }
 }
 
+type RiDoseUnit = "Sv" | "mSv" | "rem" | "mrem";
+
+const DOSE_UNITS: RiDoseUnit[] = ["Sv", "mSv", "rem", "mrem"];
+
+const PER_EVENT = "per event";
+
+const MEASURE_UNITS: string[] = [...DOSE_UNITS, "person-Sv", "person-rem", PER_EVENT, "km²", "USD"];
+
+const REM_PER_DOSE_UNIT: Record<RiDoseUnit, number> = { Sv: 100, mSv: 0.1, rem: 1, mrem: 0.001 };
+
+function doseUnitOf(unit: string | undefined): RiDoseUnit | undefined {
+  return DOSE_UNITS.find((known) => known === unit);
+}
+
 function remPerUnit(unit: string): number | undefined {
-  switch (unit) {
-    case "Sv": return 100;
-    case "mSv": return 0.1;
-    case "rem": return 1;
-    case "mrem": return 0.001;
-    default: return undefined;
-  }
+  const known = doseUnitOf(unit);
+  return known === undefined ? undefined : REM_PER_DOSE_UNIT[known];
+}
+
+function statsInUnit(stats: RiConsequenceStats, from: string, to: string): RiConsequenceStats {
+  const source = remPerUnit(from);
+  const target = remPerUnit(to);
+  if (from === to || source === undefined || target === undefined) return stats;
+  const scaled = (value: number): number => Number(((value * source) / target).toPrecision(12));
+  const out: RiConsequenceStats = {
+    percentiles: stats.percentiles.map((p) => ({ percentile: p.percentile, value: scaled(p.value) })),
+    exceedances: stats.exceedances.map((x) => ({ threshold: scaled(x.threshold), probability: x.probability })),
+  };
+  if (stats.mean !== undefined) out.mean = scaled(stats.mean);
+  return out;
 }
 
 function categoryBounds(a: RiResolvedAbsoluteCriteria): RiCategoryBounds {
@@ -1253,12 +1101,11 @@ function bandCategories(lower: number, upper: number, bounds: RiCategoryBounds):
 
 function familyDose(ri: RiskIntegration, family: RiInputFamily, statistic: RiStatistic): RiFamilyDose {
   if (family.endState !== EndState.RADIONUCLIDE_RELEASE) return { state: "no-release" };
-  const measure = ri.scopeDefinition.consequenceMeasures.find((m) => m.role === "EAB_DOSE");
+  const measure = measuresInUse(ri).find((m) => m.role === "EAB_DOSE");
   if (measure === undefined) return { state: "no-measure" };
-  const consequences = ri.inputs?.consequences ?? [];
   const values: number[] = [];
   for (const category of family.releaseCategoryIds) {
-    const result = consequences.find((c) => c.releaseCategoryId === category && c.measure === measure.name);
+    const result = chainResult(ri.inputs, category, measure.name);
     const value = result === undefined ? undefined : consequenceAt(result.statistics, statistic);
     const factor = result === undefined ? undefined : remPerUnit(result.unit);
     if (value === undefined || factor === undefined) return { state: "not-reported" };
@@ -1273,7 +1120,7 @@ function familyCategories(ri: RiskIntegration): RiFamilyCategory[] {
   if (inputs === undefined) return [];
   const a = criteriaSetOf(ri).absolute;
   const bounds = categoryBounds(a);
-  return inputs.families.filter((f) => f.included).map((family): RiFamilyCategory => {
+  return inputs.families.map((family): RiFamilyCategory => {
     const stats = family.frequency;
     const central = frequencyAt(stats, a.categoryStatistic.value);
     const lower = frequencyAt(stats, a.bandLowerStatistic.value);
@@ -1283,63 +1130,15 @@ function familyCategories(ri: RiskIntegration): RiFamilyCategory[] {
     const byFloorRule = central !== undefined && byCentral === undefined && floorValue !== undefined && floorValue >= bounds.floor;
     const category: RiCategory | undefined = byFloorRule ? "BDBE" : byCentral;
     const also = lower !== undefined && upper !== undefined ? bandCategories(lower, upper, bounds).filter((c) => c !== category) : [];
-    const dose = familyDose(ri, family, a.highConsequenceStatistic.value);
-    const view: RiFamilyCategory = {
-      family,
-      below: central !== undefined && category === undefined,
-      byFloorRule,
-      floorChecked: floorValue !== undefined,
-      bandChecked: lower !== undefined && upper !== undefined,
-      also,
-      dose,
-    };
-    if (central !== undefined) view.central = central;
-    if (lower !== undefined) view.lower = lower;
-    if (upper !== undefined) view.upper = upper;
-    if (floorValue !== undefined) view.floor = floorValue;
+    const view: RiFamilyCategory = { family, below: central !== undefined && category === undefined, also };
     if (category !== undefined) view.category = category;
     if (category === "BDBE" || also.includes("BDBE")) {
+      const dose = familyDose(ri, family, a.highConsequenceStatistic.value);
       if (dose.state === "no-release") view.highConsequence = false;
       else if (dose.rem !== undefined) view.highConsequence = dose.rem > a.highConsequenceDoseRem.value;
     }
     return view;
   });
-}
-
-function inDbeRange(view: RiFamilyCategory): boolean {
-  return view.category === "DBE" || view.also.includes("DBE");
-}
-
-function cliffEdgeCheckOf(ri: RiskIntegration, familyId: string): RiCliffEdgeCheck | undefined {
-  return ri.eventCategories?.cliffEdgeChecks.find((c) => c.familyId === familyId);
-}
-
-function withCliffEdgeCheck(ri: RiskIntegration, familyId: string, fn: (check: RiCliffEdgeCheck) => RiCliffEdgeCheck): RiskIntegration {
-  const checks = ri.eventCategories?.cliffEdgeChecks ?? [];
-  const current = checks.find((c) => c.familyId === familyId);
-  const next = fn(current ?? { familyId, basis: "" });
-  const empty = next.status === undefined && next.basis.trim().length === 0;
-  const cliffEdgeChecks = empty
-    ? checks.filter((c) => c.familyId !== familyId)
-    : current === undefined ? [...checks, next] : checks.map((c) => (c.familyId === familyId ? next : c));
-  return { ...ri, eventCategories: { ...ri.eventCategories, cliffEdgeChecks } };
-}
-
-function withCliffEdgeStatus(ri: RiskIntegration, familyId: string, status: RiCliffEdgeStatus | undefined): RiskIntegration {
-  return withCliffEdgeCheck(ri, familyId, (check) => {
-    const next: RiCliffEdgeCheck = { familyId, basis: check.basis };
-    if (status !== undefined) next.status = status;
-    return next;
-  });
-}
-
-function withCliffEdgeBasis(ri: RiskIntegration, familyId: string, basis: string): RiskIntegration {
-  return withCliffEdgeCheck(ri, familyId, (check) => ({ ...check, basis }));
-}
-
-function cliffEdgeReviewed(ri: RiskIntegration, familyId: string): boolean {
-  const check = cliffEdgeCheckOf(ri, familyId);
-  return check !== undefined && check.status !== undefined && !missing(check.basis);
 }
 
 function lg(value: number): number {
@@ -1366,52 +1165,21 @@ function targetFrequencyAt(anchors: RiFcAnchor[], doseRem: number): number | und
   return last.frequencyPerPlantYear;
 }
 
-function targetDoseAt(anchors: RiFcAnchor[], frequency: number): number | undefined {
-  const first = anchors[0];
-  if (first === undefined || !(frequency > 0)) return undefined;
-  if (frequency >= first.frequencyPerPlantYear) return (first.frequencyPerPlantYear * first.doseRem) / frequency;
-  for (let i = 0; i + 1 < anchors.length; i += 1) {
-    const a = anchors[i];
-    const b = anchors[i + 1];
-    if (frequency < b.frequencyPerPlantYear) continue;
-    if (b.frequencyPerPlantYear === a.frequencyPerPlantYear) return a.doseRem;
-    const t = (lg(frequency) - lg(a.frequencyPerPlantYear)) / (lg(b.frequencyPerPlantYear) - lg(a.frequencyPerPlantYear));
-    return Math.pow(10, lg(a.doseRem) + t * (lg(b.doseRem) - lg(a.doseRem)));
-  }
-  return Number.POSITIVE_INFINITY;
-}
-
-interface RiMargin {
-  frequency: number;
-  dose: number;
-}
-
 interface RiFcFamily {
   view: RiFamilyCategory;
   release: boolean;
+  tested: boolean;
+  belowFloor: boolean;
   freqMean?: number;
   freqLow?: number;
   freqHigh?: number;
   doseMean?: number;
   doseLow?: number;
   doseHigh?: number;
+  targetShare?: number;
   withinTarget?: boolean;
-  sigFrequency?: number;
-  sigDose?: number;
-  share?: number;
+  significanceShare?: number;
   significant?: boolean;
-  reason: string;
-  marginMean?: RiMargin;
-  marginHigh?: RiMargin;
-}
-
-function fcMargin(anchors: RiFcAnchor[], frequency: number | undefined, doseRem: number | undefined): RiMargin | undefined {
-  if (frequency === undefined || doseRem === undefined || !(frequency > 0)) return undefined;
-  if (doseRem === 0) return { frequency: Number.POSITIVE_INFINITY, dose: Number.POSITIVE_INFINITY };
-  const targetFrequency = targetFrequencyAt(anchors, doseRem);
-  const targetDose = targetDoseAt(anchors, frequency);
-  if (targetFrequency === undefined || targetDose === undefined) return undefined;
-  return { frequency: targetFrequency / frequency, dose: targetDose / doseRem };
 }
 
 function fcFamilies(ri: RiskIntegration): RiFcFamily[] {
@@ -1419,13 +1187,11 @@ function fcFamilies(ri: RiskIntegration): RiFcFamily[] {
   const anchors = targetAnchors(a);
   const floorRem = a.lbeDoseFloorMrem.value / 1000;
   const percent = a.lbeTargetPercent.value;
-  const freqLabel = RI_STATISTIC_SHORT[a.lbeFrequencyStatistic.value];
-  const doseLabel = RI_STATISTIC_SHORT[a.lbeDoseStatistic.value];
-  return familyCategories(ri).filter((view) => view.category !== undefined).map((view): RiFcFamily => {
+  return familyCategories(ri).map((view): RiFcFamily => {
     const family = view.family;
     const release = family.endState === EndState.RADIONUCLIDE_RELEASE;
     const doseAt = (statistic: RiStatistic): number | undefined => (release ? familyDose(ri, family, statistic).rem : 0);
-    const row: RiFcFamily = { view, release, reason: "" };
+    const row: RiFcFamily = { view, release, tested: view.category !== undefined, belowFloor: false };
     const freqMean = frequencyAt(family.frequency, "MEAN");
     const freqLow = frequencyAt(family.frequency, "P05");
     const freqHigh = frequencyAt(family.frequency, "P95");
@@ -1438,42 +1204,29 @@ function fcFamilies(ri: RiskIntegration): RiFcFamily[] {
     if (doseMean !== undefined) row.doseMean = doseMean;
     if (doseLow !== undefined) row.doseLow = doseLow;
     if (doseHigh !== undefined) row.doseHigh = doseHigh;
+    if (!row.tested) return row;
 
     const fcFrequency = frequencyAt(family.frequency, a.fcStatistic.value);
     const fcDose = doseAt(a.fcStatistic.value);
     if (fcFrequency !== undefined && fcDose !== undefined) {
       const target = fcDose === 0 ? undefined : targetFrequencyAt(anchors, fcDose);
       row.withinTarget = fcDose === 0 || (target !== undefined && fcFrequency <= target);
+      if (target !== undefined) row.targetShare = fcFrequency / target;
+      else if (release && fcDose === 0) row.targetShare = 0;
     }
 
     const sigFrequency = frequencyAt(family.frequency, a.lbeFrequencyStatistic.value);
     const sigDose = doseAt(a.lbeDoseStatistic.value);
-    if (sigFrequency !== undefined) row.sigFrequency = sigFrequency;
-    if (sigDose !== undefined) row.sigDose = sigDose;
     if (sigDose !== undefined && sigDose <= floorRem) {
       row.significant = false;
-      row.reason = release ? `${doseLabel} dose at or below the ${a.lbeDoseFloorMrem.value} mrem floor` : "No release, so below the dose floor";
-    } else if (sigFrequency === undefined) {
-      row.reason = `No ${freqLabel} frequency to test`;
-    } else if (sigDose === undefined) {
-      row.reason = `No ${doseLabel} dose to test`;
-    } else {
+      row.belowFloor = true;
+    } else if (sigFrequency !== undefined && sigDose !== undefined) {
       const target = targetFrequencyAt(anchors, sigDose);
-      if (target === undefined) {
-        row.reason = "No target at this dose";
-      } else {
-        row.share = sigFrequency / target;
-        row.significant = row.share >= percent / 100;
-        row.reason = row.significant
-          ? `${freqLabel} point within ${percent}% of the target, dose above ${a.lbeDoseFloorMrem.value} mrem`
-          : `${freqLabel} frequency below ${percent}% of the target`;
+      if (target !== undefined) {
+        row.significanceShare = sigFrequency / target;
+        row.significant = row.significanceShare >= percent / 100;
       }
     }
-
-    const marginMean = fcMargin(anchors, freqMean, doseMean);
-    const marginHigh = fcMargin(anchors, freqHigh, doseHigh);
-    if (marginMean !== undefined) row.marginMean = marginMean;
-    if (marginHigh !== undefined) row.marginHigh = marginHigh;
     return row;
   });
 }
@@ -1484,15 +1237,6 @@ const CUMULATIVE_ROLES: Record<RiCumulativeTargetId, { role: RiMeasureRole; thre
   LATENT_CANCER_RISK: { role: "LATENT_CANCER_RISK" },
 };
 
-interface RiMetricRow {
-  family: RiInputFamily;
-  frequency?: number;
-  conditional?: number;
-  category?: string;
-  contribution?: number;
-  missing: boolean;
-}
-
 interface RiIntegratedMetric {
   key: string;
   label: string;
@@ -1500,7 +1244,7 @@ interface RiIntegratedMetric {
   measureName?: string;
   targetId?: RiCumulativeTargetId;
   limit?: number;
-  rows: RiMetricRow[];
+  rows: RiChainPart[];
   total: number;
   missing: string[];
 }
@@ -1520,38 +1264,7 @@ function integratedMetric(
   statistic: RiStatistic,
   pick: (consequence: RiInputConsequence) => number | undefined,
 ): RiIntegratedMetric {
-  const consequences = ri.inputs?.consequences ?? [];
-  const rows: RiMetricRow[] = [];
-  for (const family of ri.inputs?.families ?? []) {
-    if (!family.included) continue;
-    const frequency = frequencyAt(family.frequency, statistic);
-    const row: RiMetricRow = { family, missing: false };
-    if (frequency !== undefined) row.frequency = frequency;
-    if (family.endState !== EndState.RADIONUCLIDE_RELEASE) {
-      row.conditional = 0;
-      row.contribution = 0;
-      rows.push(row);
-      continue;
-    }
-    let best: { value: number; category: string } | undefined;
-    let missingData = measureName === undefined || family.releaseCategoryIds.length === 0 || frequency === undefined;
-    for (const category of family.releaseCategoryIds) {
-      const result = consequences.find((c) => c.releaseCategoryId === category && c.measure === measureName);
-      const value = result === undefined ? undefined : pick(result);
-      if (value === undefined) {
-        missingData = true;
-        continue;
-      }
-      if (best === undefined || value > best.value) best = { value, category };
-    }
-    row.missing = missingData;
-    if (!missingData && best !== undefined && frequency !== undefined) {
-      row.conditional = best.value;
-      row.category = best.category;
-      row.contribution = frequency * best.value;
-    }
-    rows.push(row);
-  }
+  const rows = chainParts(ri.inputs, measureName, (family) => frequencyAt(family.frequency, statistic), pick);
   const metric: RiIntegratedMetric = {
     key,
     label,
@@ -1567,7 +1280,7 @@ function integratedMetric(
 function cumulativeMetrics(ri: RiskIntegration, at?: RiStatistic): RiIntegratedMetric[] {
   const a = criteriaSetOf(ri).absolute;
   const statistic = at ?? a.cumulativeStatistic.value;
-  const measures = ri.scopeDefinition.consequenceMeasures;
+  const measures = measuresInUse(ri);
   return a.cumulativeTargets.map((target) => {
     const spec = CUMULATIVE_ROLES[target.id];
     const measure = measures.find((m) => m.role === spec.role);
@@ -1580,80 +1293,47 @@ function cumulativeMetrics(ri: RiskIntegration, at?: RiStatistic): RiIntegratedM
   });
 }
 
-function measureTotals(ri: RiskIntegration): RiIntegratedMetric[] {
-  const statistic = criteriaSetOf(ri).absolute.cumulativeStatistic.value;
-  return ri.scopeDefinition.consequenceMeasures.map((m) => {
+function measureTotals(ri: RiskIntegration, at?: RiStatistic): RiIntegratedMetric[] {
+  const statistic = at ?? criteriaSetOf(ri).absolute.cumulativeStatistic.value;
+  return measuresInUse(ri).map((m) => {
     const unit = ri.inputs?.consequences.find((c) => c.measure === m.name)?.unit ?? "";
     return integratedMetric(ri, `measure:${m.name}`, m.name, unit.length > 0 ? `${unit} per plant-year` : "per plant-year", m.name, statistic, (c) => consequenceAt(c.statistics, statistic));
   });
 }
 
-function integratedRiskMetrics(ri: RiskIntegration): RiIntegratedMetric[] {
-  if (appTypeFromMef(ri) === "baseline_risk") return measureTotals(ri);
-  const targets = cumulativeMetrics(ri);
+function integratedRiskMetrics(ri: RiskIntegration, at?: RiStatistic): RiIntegratedMetric[] {
+  if (appTypeFromMef(ri) === "baseline_risk") return measureTotals(ri, at);
+  const targets = cumulativeMetrics(ri, at);
   const covered = targets.filter((t) => t.targetId !== "DOSE_100_MREM_EXCEEDANCE").map((t) => t.measureName);
-  return [...targets, ...measureTotals(ri).filter((m) => !covered.includes(m.measureName))];
+  return [...targets, ...measureTotals(ri, at).filter((m) => !covered.includes(m.measureName))];
 }
 
-function contributionMetrics(ri: RiskIntegration): RiIntegratedMetric[] {
-  return appTypeFromMef(ri) === "baseline_risk" ? measureTotals(ri) : cumulativeMetrics(ri);
+function contributionMetrics(ri: RiskIntegration, at?: RiStatistic): RiIntegratedMetric[] {
+  return appTypeFromMef(ri) === "baseline_risk" ? measureTotals(ri, at) : cumulativeMetrics(ri, at);
 }
 
-type RiContributionDimension = "family" | "category" | "state" | "hazard" | "source" | "initiating" | "sequence";
+function totalComplete(metric: RiIntegratedMetric): boolean {
+  return metric.measureName !== undefined && metric.rows.length > 0 && metric.missing.length === 0;
+}
 
-const NOT_ATTRIBUTED = "Not attributed";
+type RiContributionDimension = "family" | "category" | "state" | "source" | "initiating" | "sequence";
+
 const NOT_RECORDED = "Not recorded in ES";
 
-function hazardGroupOf(ri: RiskIntegration, initiatingEventId: string): string {
-  const assigned = ri.integratedRiskResults.hazardGroupAssignments?.find((h) => sameItem(h.initiatingEventId, initiatingEventId));
-  if (assigned !== undefined) return assigned.hazardGroup;
-  const groups = includedList(ri, "HAZARD_GROUP");
-  const only = groups[0];
-  return groups.length === 1 && only !== undefined ? only : NOT_ATTRIBUTED;
-}
+type RiLabelDimension = Exclude<RiContributionDimension, "family" | "category">;
 
-function familyWeights(
-  ri: RiskIntegration,
-  family: RiInputFamily,
-  dimension: RiContributionDimension,
-  category: string | undefined,
-  sequencesById: Map<string, RiInputSequence>,
-): Map<string, number> {
-  const weights = new Map<string, number>();
-  const add = (key: string, weight: number): void => {
-    weights.set(key, (weights.get(key) ?? 0) + weight);
-  };
-  if (dimension === "family") {
-    add(family.id, 1);
-    return weights;
+function pathLabels(path: RiChainPath, dimension: RiLabelDimension): [string, number][] {
+  const { family, sequence } = path;
+  const labelled = sequence ?? family;
+  switch (dimension) {
+    case "state": return [[labelled.plantOperatingStateId, 1]];
+    case "initiating": return [[labelled.initiatingEventId, 1]];
+    case "sequence": return [[sequence === undefined ? `${family.id}, no sequence data` : sequence.id, 1]];
+    case "source": {
+      const combinations = sequence?.reactorSourceCombinations ?? [];
+      return combinations.length === 0 ? [[NOT_RECORDED, 1]] : combinations.map((combination): [string, number] => [combination, 1 / combinations.length]);
+    }
   }
-  if (dimension === "category") {
-    add(category ?? "No release", 1);
-    return weights;
-  }
-  let total = 0;
-  for (const id of family.memberSequenceIds) {
-    const sequence = sequencesById.get(id);
-    const weight = sequence?.frequency?.mean ?? 0;
-    if (sequence === undefined || !(weight > 0)) continue;
-    total += weight;
-    if (dimension === "state") add(sequence.plantOperatingStateId, weight);
-    else if (dimension === "hazard") add(hazardGroupOf(ri, sequence.initiatingEventId), weight);
-    else if (dimension === "initiating") add(sequence.initiatingEventId, weight);
-    else if (dimension === "sequence") add(sequence.id, weight);
-    else if (sequence.reactorSourceCombinations.length === 0) add(NOT_RECORDED, weight);
-    else for (const combination of sequence.reactorSourceCombinations) add(combination, weight / sequence.reactorSourceCombinations.length);
-  }
-  if (total > 0) {
-    for (const [key, weight] of weights) weights.set(key, weight / total);
-    return weights;
-  }
-  if (dimension === "state") add(family.plantOperatingStateId, 1);
-  else if (dimension === "hazard") add(hazardGroupOf(ri, family.initiatingEventId), 1);
-  else if (dimension === "initiating") add(family.initiatingEventId, 1);
-  else if (dimension === "sequence") add(`${family.id}, no sequence data`, 1);
-  else add(NOT_RECORDED, 1);
-  return weights;
 }
 
 interface RiContributionRow {
@@ -1662,42 +1342,26 @@ interface RiContributionRow {
 }
 
 function contributionsBy(ri: RiskIntegration, metrics: RiIntegratedMetric[], dimension: RiContributionDimension): RiContributionRow[] {
-  const sequencesById = new Map((ri.inputs?.sequences ?? []).map((s): [string, RiInputSequence] => [s.id, s]));
   const table = new Map<string, number[]>();
   metrics.forEach((metric, index) => {
+    const add = (key: string, value: number): void => {
+      const values = table.get(key) ?? metrics.map(() => 0);
+      values[index] = (values[index] ?? 0) + value;
+      table.set(key, values);
+    };
     for (const row of metric.rows) {
       const contribution = row.contribution;
       if (contribution === undefined || !(contribution > 0)) continue;
-      for (const [key, weight] of familyWeights(ri, row.family, dimension, row.category, sequencesById)) {
-        const values = table.get(key) ?? metrics.map(() => 0);
-        values[index] = (values[index] ?? 0) + contribution * weight;
-        table.set(key, values);
+      if (dimension === "family") add(row.family.id, contribution);
+      else if (dimension === "category") add(row.category ?? "No release", contribution);
+      else {
+        for (const path of chainPaths(ri.inputs, row.family)) {
+          for (const [key, split] of pathLabels(path, dimension)) add(key, contribution * path.share * split);
+        }
       }
     }
   });
   return [...table.entries()].map(([key, values]) => ({ key, values })).sort((a, b) => (b.values[0] ?? 0) - (a.values[0] ?? 0));
-}
-
-function initiatingEventGroups(ri: RiskIntegration): string[] {
-  const inputs = ri.inputs;
-  if (inputs === undefined) return [];
-  const sequencesById = new Map(inputs.sequences.map((s): [string, RiInputSequence] => [s.id, s]));
-  const ids = new Set<string>();
-  for (const family of inputs.families) {
-    if (!family.included) continue;
-    ids.add(family.initiatingEventId);
-    for (const id of family.memberSequenceIds) {
-      const sequence = sequencesById.get(id);
-      if (sequence !== undefined) ids.add(sequence.initiatingEventId);
-    }
-  }
-  return [...ids].filter((id) => id.length > 0).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-}
-
-function withHazardAssignment(ri: RiskIntegration, initiatingEventId: string, hazardGroup: string | undefined): RiskIntegration {
-  const others = (ri.integratedRiskResults.hazardGroupAssignments ?? []).filter((h) => !sameItem(h.initiatingEventId, initiatingEventId));
-  const hazardGroupAssignments = hazardGroup === undefined ? others : [...others, { initiatingEventId, hazardGroup }];
-  return { ...ri, integratedRiskResults: { ...ri.integratedRiskResults, hazardGroupAssignments } };
 }
 
 function erfc(x: number): number {
@@ -1736,199 +1400,230 @@ function distributionRange(distribution: RiDistribution): [number, number] {
   return [Math.exp(distribution.mu - 3 * distribution.sigma), Math.exp(distribution.mu + 3 * distribution.sigma)];
 }
 
-interface RiExceedanceCurve {
-  measureName: string;
+interface RiCurvePoint {
+  value: number;
+  frequency: number;
+}
+
+interface RiMeasureScale {
   unit: string;
   factor: number;
-  points: { value: number; frequency: number }[];
-  missing: string[];
 }
 
-function displayUnit(unit: string): { unit: string; factor: number } {
-  const rem = remPerUnit(unit);
-  if (rem !== undefined) return { unit: "rem", factor: rem };
-  if (unit === "person-Sv") return { unit: "person-rem", factor: 100 };
-  return { unit, factor: 1 };
+function measureScale(ri: RiskIntegration, measure: ConsequenceMeasure, rc: RadiologicalConsequenceAnalysis | undefined): RiMeasureScale {
+  const unit = measureUnitOf(ri, measure, rc).unit;
+  const stored = ri.inputs?.consequences.find((c) => c.measure === measure.name)?.unit;
+  const from = stored === undefined ? undefined : remPerUnit(stored);
+  const to = remPerUnit(unit);
+  return { unit, factor: from === undefined || to === undefined ? 1 : from / to };
 }
 
-function curveMeasures(ri: RiskIntegration): string[] {
-  const consequences = ri.inputs?.consequences ?? [];
-  return ri.scopeDefinition.consequenceMeasures
-    .map((m) => m.name)
-    .filter((name) => consequences.some((c) => c.measure === name && conditionalDistribution(c.statistics)?.kind === "lognormal"));
-}
-
-function exceedanceCurve(ri: RiskIntegration, measureName: string): RiExceedanceCurve {
-  const consequences = ri.inputs?.consequences ?? [];
-  const statistic = criteriaSetOf(ri).absolute.cumulativeStatistic.value;
-  const display = displayUnit(consequences.find((c) => c.measure === measureName)?.unit ?? "");
+function exceedanceCurve(ri: RiskIntegration, measure: ConsequenceMeasure, rc: RadiologicalConsequenceAnalysis | undefined): RiCurvePoint[] {
   const parts: { frequency: number; fits: RiDistribution[] }[] = [];
-  const missing: string[] = [];
   for (const family of ri.inputs?.families ?? []) {
-    if (!family.included || family.endState !== EndState.RADIONUCLIDE_RELEASE) continue;
-    const frequency = frequencyAt(family.frequency, statistic);
+    if (family.endState !== EndState.RADIONUCLIDE_RELEASE) continue;
+    const frequency = frequencyAt(family.frequency, "MEAN");
     const fits = family.releaseCategoryIds.map((category) => {
-      const result = consequences.find((c) => c.releaseCategoryId === category && c.measure === measureName);
+      const result = chainResult(ri.inputs, category, measure.name);
       return result === undefined ? undefined : conditionalDistribution(result.statistics);
     });
     const known = fits.filter((f): f is RiDistribution => f !== undefined);
-    if (frequency === undefined || known.length === 0 || known.length < fits.length) {
-      missing.push(family.id);
-      continue;
-    }
+    if (frequency === undefined || known.length === 0 || known.length < fits.length) return [];
     parts.push({ frequency, fits: known });
   }
-  const curve: RiExceedanceCurve = { measureName, unit: display.unit, factor: display.factor, points: [], missing };
-  if (parts.length === 0) return curve;
+  if (!parts.some((p) => p.fits.some((f) => f.kind === "lognormal"))) return [];
+  const factor = measureScale(ri, measure, rc).factor;
   const lows = parts.flatMap((p) => p.fits.map((f) => distributionRange(f)[0]));
   const highs = parts.flatMap((p) => p.fits.map((f) => distributionRange(f)[1]));
   const start = Math.floor(lg(Math.min(...lows)));
   const end = Math.ceil(lg(Math.max(...highs)));
   const steps = Math.max(1, (end - start) * 16);
+  const points: RiCurvePoint[] = [];
   for (let i = 0; i <= steps; i += 1) {
     const value = Math.pow(10, start + ((end - start) * i) / steps);
     const frequency = parts.reduce((sum, p) => sum + p.frequency * Math.max(...p.fits.map((f) => chanceAbove(f, value))), 0);
-    if (frequency > 0) curve.points.push({ value: value * display.factor, frequency });
+    if (frequency > 0) points.push({ value: value * factor, frequency });
   }
-  return curve;
-}
-
-type RiAggregation = RiskIntegration["integratedRiskResults"]["aggregationApproach"];
-
-function withAggregation(ri: RiskIntegration, fn: (a: RiAggregation) => RiAggregation): RiskIntegration {
-  return { ...ri, integratedRiskResults: { ...ri.integratedRiskResults, aggregationApproach: fn(ri.integratedRiskResults.aggregationApproach) } };
-}
-
-function reviewScopeItems(ri: RiskIntegration): { scope: string; kind: "Hazard group" | "Source" }[] {
-  return [
-    ...includedList(ri, "HAZARD_GROUP").map((scope) => ({ scope, kind: "Hazard group" as const })),
-    ...includedList(ri, "SOURCE").map((scope) => ({ scope, kind: "Source" as const })),
-  ];
-}
-
-function detailNoteOf(ri: RiskIntegration, scope: string): string | undefined {
-  return ri.integratedRiskResults.aggregationApproach.detailConservatismDifferences?.find((d) => sameItem(d.scope, scope))?.description;
-}
-
-function withDetailNote(ri: RiskIntegration, scope: string, description: string): RiskIntegration {
-  return withAggregation(ri, (a) => {
-    const list = a.detailConservatismDifferences ?? [];
-    const exists = list.some((d) => sameItem(d.scope, scope));
-    const next = description.trim().length === 0
-      ? list.filter((d) => !sameItem(d.scope, scope))
-      : exists ? list.map((d) => (sameItem(d.scope, scope) ? { scope: d.scope, description } : d)) : [...list, { scope, description }];
-    return { ...a, detailConservatismDifferences: next };
-  });
-}
-
-function aggregationIssues(ri: RiskIntegration): string[] {
-  const a = ri.integratedRiskResults.aggregationApproach;
-  const issues: string[] = [];
-  if (missing(a.description)) issues.push("Describe how the results are aggregated.");
-  for (const item of reviewScopeItems(ri)) {
-    if (missing(detailNoteOf(ri, item.scope))) issues.push(`Add the detail and conservatism note for ${item.scope}.`);
-  }
-  if (a.separateReviewPerformed === undefined) issues.push("Say whether a separate review was done.");
-  if (a.separateReviewPerformed === true && missing(a.separateReviewFindings)) issues.push("Record the separate review findings.");
-  if (missing(a.justification)) issues.push("Give the justification.");
-  if (includedList(ri, "HAZARD_GROUP").length > 1 && initiatingEventGroups(ri).some((id) => hazardGroupOf(ri, id) === NOT_ATTRIBUTED)) {
-    issues.push("Assign every initiating event group to a hazard group.");
-  }
-  return issues;
+  return points;
 }
 
 interface RiRanked {
   key: string;
   value: number;
-  detail?: string;
 }
 
 type RiBreakdownId =
-  | "state" | "hazard" | "initiating"
-  | "category" | "family" | "sequence"
-  | "equipment" | "ccf" | "human" | "maintenance"
+  | "state" | "initiating" | "sequence" | "family" | "category" | "source"
   | "function" | "basicEvent" | "eventCategory"
-  | "source";
+  | "equipment" | "ccf" | "human" | "maintenance";
 
 interface RiBreakdownItem {
   id: RiBreakdownId;
-  group: "a" | "b" | "c" | "d" | "e";
-  label: string;
   ranked: RiRanked[];
-  note?: string;
 }
 
-const CONTRIBUTOR_TYPE_LABELS: Record<string, string> = {
+const CONTRIBUTOR_CATEGORIES: Record<string, string> = {
   CCF: "Common-cause failures",
-  HUMAN_FAILURE_EVENT: "Human failure events",
-  EQUIPMENT_FAILURE: "Equipment failures",
-  BASIC_EVENT: "Basic events",
+  HUMAN_FAILURE_EVENT: "Human errors",
+  EQUIPMENT_FAILURE: "Component failures",
+  BASIC_EVENT: "Component failures",
   INITIATING_EVENT: "Initiating events",
   MAINTENANCE_UNAVAILABILITY: "Maintenance unavailability",
-  OTHER: "Other contributors",
+  OTHER: "Other",
   BARRIER_FAILURE_MODE: "Barrier failure modes",
 };
 
 const BASIC_EVENT_TYPES = ["CCF", "HUMAN_FAILURE_EVENT", "EQUIPMENT_FAILURE", "BASIC_EVENT", "MAINTENANCE_UNAVAILABILITY"];
 
-const SSC_TYPES = ["CCF", "EQUIPMENT_FAILURE", "BASIC_EVENT", "MAINTENANCE_UNAVAILABILITY"];
-
-function isSscType(type: string): boolean {
-  return SSC_TYPES.includes(type);
+function contributorCategory(type: string): string {
+  return CONTRIBUTOR_CATEGORIES[type] ?? type;
 }
 
-function contributorTypeLabel(type: string): string {
-  return CONTRIBUTOR_TYPE_LABELS[type] ?? type;
-}
-
-function ranked(map: Map<string, number>, detail?: Map<string, string>): RiRanked[] {
+function ranked(map: Map<string, number>): RiRanked[] {
   return [...map.entries()]
     .filter(([, value]) => value > 0)
-    .map(([key, value]): RiRanked => {
-      const row: RiRanked = { key, value };
-      const text = detail?.get(key);
-      if (text !== undefined) row.detail = text;
-      return row;
-    })
+    .map(([key, value]): RiRanked => ({ key, value }))
     .sort((a, b) => b.value - a.value);
+}
+
+function quantificationTotals(records: RiInputContributor[]): Map<string, number> {
+  const totals = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const record of records) {
+    if (record.manual !== undefined || seen.has(record.quantificationId)) continue;
+    seen.add(record.quantificationId);
+    totals.set(record.familyId, (totals.get(record.familyId) ?? 0) + record.quantificationMean);
+  }
+  return totals;
+}
+
+function quantificationShare(record: RiInputContributor, totals: Map<string, number>): number | undefined {
+  if (record.manual !== undefined) return 1;
+  const total = totals.get(record.familyId) ?? 0;
+  return total > 0 ? record.quantificationMean / total : undefined;
 }
 
 function contributorValues(ri: RiskIntegration, metric: RiIntegratedMetric): Map<string, { type: string; value: number }> {
   const records = ri.inputs?.contributors ?? [];
   const byFamily = new Map(metric.rows.map((row): [string, number] => [row.family.id, row.contribution ?? 0]));
-  const partTotals = new Map<string, number>();
-  const seen = new Set<string>();
-  for (const record of records) {
-    if (record.manual !== undefined || seen.has(record.quantificationId)) continue;
-    seen.add(record.quantificationId);
-    partTotals.set(record.familyId, (partTotals.get(record.familyId) ?? 0) + record.quantificationMean);
-  }
+  const totals = quantificationTotals(records);
   const values = new Map<string, { type: string; value: number }>();
   for (const record of records) {
     const familyValue = byFamily.get(record.familyId) ?? 0;
-    const partTotal = partTotals.get(record.familyId) ?? 0;
-    if (!(familyValue > 0) || (record.manual === undefined && !(partTotal > 0))) continue;
-    const value = record.manual !== undefined ? familyValue * record.fraction : familyValue * (record.quantificationMean / partTotal) * record.fraction;
+    const share = quantificationShare(record, totals);
+    if (!(familyValue > 0) || share === undefined) continue;
+    const value = familyValue * share * record.fraction;
     const current = values.get(record.name);
     values.set(record.name, { type: current?.type ?? record.type, value: (current?.value ?? 0) + value });
   }
   return values;
 }
 
+interface RiFamilyBasicEvent {
+  name: string;
+  type: string;
+  share: number;
+}
+
+function familyBasicEvents(inputs: RiInputs | undefined, familyId: string): RiFamilyBasicEvent[] {
+  const records = inputs?.contributors ?? [];
+  const totals = quantificationTotals(records);
+  const rows = new Map<string, RiFamilyBasicEvent>();
+  for (const record of records) {
+    const share = quantificationShare(record, totals);
+    if (record.familyId !== familyId || share === undefined) continue;
+    const row = rows.get(record.name) ?? { name: record.name, type: record.type, share: 0 };
+    rows.set(record.name, { ...row, share: row.share + share * record.fraction });
+  }
+  return [...rows.values()].sort((a, b) => b.share - a.share);
+}
+
+function withBasicEventAdded(ri: RiskIntegration, familyId: string): RiskIntegration {
+  return withInputs(ri, (inputs) => {
+    const current = inputs.contributors ?? [];
+    const row: RiInputContributor = {
+      familyId,
+      quantificationId: nextId("C", current.filter((c) => c.manual !== undefined).map((c) => c.quantificationId)),
+      quantificationMean: 0,
+      name: "",
+      type: "EQUIPMENT_FAILURE",
+      fraction: 0,
+      manual: { source: "" },
+    };
+    return { ...inputs, contributors: [...current, row] };
+  });
+}
+
+function withBasicEventPatched(
+  ri: RiskIntegration,
+  index: number,
+  patch: Pick<RiInputContributor, "name"> | Pick<RiInputContributor, "type"> | Pick<RiInputContributor, "fraction">,
+): RiskIntegration {
+  return withInputs(ri, (inputs) => ({ ...inputs, contributors: (inputs.contributors ?? []).map((c, at) => (at === index ? { ...c, ...patch } : c)) }));
+}
+
+function withBasicEventRemoved(ri: RiskIntegration, index: number): RiskIntegration {
+  return withInputs(ri, (inputs) => ({ ...inputs, contributors: (inputs.contributors ?? []).filter((_, at) => at !== index) }));
+}
+
+function importanceFamilyOf(inputs: RiInputs | undefined, entry: RiInputImportance): RiInputFamily | undefined {
+  const families = inputs?.families ?? [];
+  if (entry.scope === "OVERALL") return undefined;
+  if (entry.scope === "PER_SEQUENCE") {
+    const code = entry.sequenceRef;
+    const owner = inputs?.sequences.find((s) => s.id === code)?.familyId;
+    return families.find((f) => f.id === owner) ?? families.find((f) => code !== undefined && f.memberSequenceIds.includes(code));
+  }
+  const ref = entry.familyRef;
+  if (ref === undefined) return undefined;
+  return families.find((f) => f.id === ref) ?? families.find((f) => f.quantificationIds.includes(ref));
+}
+
+function withImportanceAdded(ri: RiskIntegration): RiskIntegration {
+  return withInputsCreated(ri, (inputs) => {
+    const current = inputs.importance ?? [];
+    const row: RiInputImportance = {
+      analysisId: nextId("I", current.filter((m) => m.manual !== undefined).map((m) => m.analysisId)),
+      scope: "OVERALL",
+      entityType: "BASIC_EVENT",
+      entity: "",
+      manual: { source: "" },
+    };
+    return { ...inputs, importance: [...current, row] };
+  });
+}
+
+function withImportanceEdited(ri: RiskIntegration, index: number, edit: (row: RiInputImportance) => RiInputImportance): RiskIntegration {
+  return withInputs(ri, (inputs) => ({ ...inputs, importance: (inputs.importance ?? []).map((m, at) => (at === index ? edit(m) : m)) }));
+}
+
+function importanceInFamily(row: RiInputImportance, familyId: string | undefined): RiInputImportance {
+  const next: RiInputImportance = { ...row, scope: familyId === undefined ? "OVERALL" : "PER_FAMILY" };
+  delete next.sequenceRef;
+  if (familyId === undefined) delete next.familyRef;
+  else next.familyRef = familyId;
+  return next;
+}
+
+function importanceWithValue(row: RiInputImportance, key: "fussellVesely" | "riskAchievementWorth", value: number | undefined): RiInputImportance {
+  const next: RiInputImportance = { ...row };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  return next;
+}
+
+function withImportanceRemoved(ri: RiskIntegration, index: number): RiskIntegration {
+  return withInputs(ri, (inputs) => ({ ...inputs, importance: (inputs.importance ?? []).filter((_, at) => at !== index) }));
+}
+
 function functionValues(ri: RiskIntegration, metric: RiIntegratedMetric): Map<string, number> {
-  const sequencesById = new Map((ri.inputs?.sequences ?? []).map((s): [string, RiInputSequence] => [s.id, s]));
   const values = new Map<string, number>();
   for (const row of metric.rows) {
     const contribution = row.contribution ?? 0;
     if (!(contribution > 0)) continue;
-    const members = row.family.memberSequenceIds.map((id) => sequencesById.get(id)).filter((s): s is RiInputSequence => s !== undefined);
-    const total = members.reduce((sum, s) => sum + (s.frequency?.mean ?? 0), 0);
-    if (!(total > 0)) continue;
-    for (const sequence of members) {
-      const share = (sequence.frequency?.mean ?? 0) / total;
-      if (!(share > 0)) continue;
-      for (const event of sequence.topEvents) {
-        if (event.state === "FAILURE") values.set(event.event, (values.get(event.event) ?? 0) + contribution * share);
+    for (const path of chainPaths(ri.inputs, row.family)) {
+      for (const event of path.sequence?.topEvents ?? []) {
+        if (event.state === "FAILURE") values.set(event.event, (values.get(event.event) ?? 0) + contribution * path.share);
       }
     }
   }
@@ -1937,44 +1632,33 @@ function functionValues(ri: RiskIntegration, metric: RiIntegratedMetric): Map<st
 
 function breakdownItems(ri: RiskIntegration, metric: RiIntegratedMetric): RiBreakdownItem[] {
   const dimension = (d: RiContributionDimension): RiRanked[] => contributionsBy(ri, [metric], d).map((r) => ({ key: r.key, value: r.values[0] ?? 0 })).filter((r) => r.value > 0);
-  const imported = ri.inputs?.contributors !== undefined;
   const contributors = contributorValues(ri, metric);
   const ofTypes = (types: string[]): RiRanked[] => {
     const map = new Map<string, number>();
-    const detail = new Map<string, string>();
     for (const [name, entry] of contributors) {
-      if (!types.includes(entry.type)) continue;
-      map.set(name, entry.value);
-      detail.set(name, contributorTypeLabel(entry.type));
+      if (types.includes(entry.type)) map.set(name, entry.value);
     }
-    return ranked(map, detail);
+    return ranked(map);
   };
   const categories = new Map<string, number>();
   for (const entry of contributors.values()) {
-    const label = contributorTypeLabel(entry.type);
+    const label = contributorCategory(entry.type);
     categories.set(label, (categories.get(label) ?? 0) + entry.value);
   }
-  const reimport = imported ? undefined : "No contributor yet.";
-  const withNote = (item: RiBreakdownItem, note: string | undefined): RiBreakdownItem => (note === undefined ? item : { ...item, note });
-  const maintenance = ofTypes(["MAINTENANCE_UNAVAILABILITY"]);
   return [
-    { id: "state", group: "a", label: "Plant operating state", ranked: dimension("state") },
-    { id: "hazard", group: "a", label: "Hazard group", ranked: dimension("hazard") },
-    { id: "initiating", group: "a", label: "Initiating event", ranked: dimension("initiating") },
-    { id: "category", group: "b", label: "Release category", ranked: dimension("category") },
-    { id: "family", group: "b", label: "Event sequence family", ranked: dimension("family") },
-    { id: "sequence", group: "b", label: "Individual event sequence", ranked: dimension("sequence") },
-    withNote({ id: "equipment", group: "c", label: "Component failures", ranked: ofTypes(["EQUIPMENT_FAILURE", "BASIC_EVENT"]) }, reimport),
-    withNote({ id: "ccf", group: "c", label: "Common-cause failures", ranked: ofTypes(["CCF"]) }, reimport),
-    withNote({ id: "human", group: "c", label: "Human errors", ranked: ofTypes(["HUMAN_FAILURE_EVENT"]) }, reimport),
-    withNote(
-      { id: "maintenance", group: "c", label: "Maintenance unavailability", ranked: maintenance },
-      reimport ?? (maintenance.length === 0 ? "ESQ reports no maintenance unavailability contributor." : undefined),
-    ),
-    { id: "function", group: "d", label: "Functions", ranked: ranked(functionValues(ri, metric)) },
-    withNote({ id: "basicEvent", group: "d", label: "Basic events", ranked: ofTypes(BASIC_EVENT_TYPES) }, reimport),
-    withNote({ id: "eventCategory", group: "d", label: "Basic event categories", ranked: ranked(categories) }, reimport),
-    { id: "source", group: "e", label: "Reactors and sources", ranked: dimension("source") },
+    { id: "state", ranked: dimension("state") },
+    { id: "initiating", ranked: dimension("initiating") },
+    { id: "sequence", ranked: dimension("sequence") },
+    { id: "family", ranked: dimension("family") },
+    { id: "category", ranked: dimension("category") },
+    { id: "source", ranked: dimension("source") },
+    { id: "function", ranked: ranked(functionValues(ri, metric)) },
+    { id: "basicEvent", ranked: ofTypes(BASIC_EVENT_TYPES) },
+    { id: "eventCategory", ranked: ranked(categories) },
+    { id: "equipment", ranked: ofTypes(["EQUIPMENT_FAILURE", "BASIC_EVENT"]) },
+    { id: "ccf", ranked: ofTypes(["CCF"]) },
+    { id: "human", ranked: ofTypes(["HUMAN_FAILURE_EVENT"]) },
+    { id: "maintenance", ranked: ofTypes(["MAINTENANCE_UNAVAILABILITY"]) },
   ];
 }
 
@@ -1992,19 +1676,18 @@ function barMetricOf(ri: RiskIntegration, metric: RiIntegratedMetric): RiIntegra
   return cumulativeMetrics(ri, a.sscCumulativeStatistic.value).find((m) => m.targetId === metric.targetId) ?? metric;
 }
 
-function significantLbes(ri: RiskIntegration): Set<string> {
-  if (appTypeFromMef(ri) !== "fixed_risk_target") return new Set<string>();
-  return new Set(fcFamilies(ri).filter((row) => row.significant === true).map((row) => row.view.family.id));
+function testedValues(ri: RiskIntegration, metric: RiIntegratedMetric, item: RiBreakdownItem): number[] {
+  const barMetric = barMetricOf(ri, metric);
+  if (barMetric === metric) return item.ranked.map((r) => r.value);
+  const values = new Map((breakdownItems(ri, barMetric).find((i) => i.id === item.id)?.ranked ?? []).map((r): [string, number] => [r.key, r.value]));
+  return item.ranked.map((r) => values.get(r.key) ?? 0);
 }
 
 function breakdownSignificance(ri: RiskIntegration, metric: RiIntegratedMetric, item: RiBreakdownItem): (boolean | undefined)[] {
   if (appTypeFromMef(ri) === "fixed_risk_target") {
     const bar = absoluteBar(ri, metric);
     if (bar === undefined) return item.ranked.map(() => undefined);
-    const barMetric = barMetricOf(ri, metric);
-    if (barMetric === metric) return item.ranked.map((r) => r.value > bar);
-    const values = new Map((breakdownItems(ri, barMetric).find((i) => i.id === item.id)?.ranked ?? []).map((r): [string, number] => [r.key, r.value]));
-    return item.ranked.map((r) => (values.get(r.key) ?? 0) > bar);
+    return testedValues(ri, metric, item).map((value) => value > bar);
   }
   const relative = criteriaSetOf(ri).relative;
   const total = metric.total;
@@ -2018,45 +1701,6 @@ function breakdownSignificance(ri: RiskIntegration, metric: RiIntegratedMetric, 
     cumulative += share;
     return inSet || share > relative.individualPercent.value / 100;
   });
-}
-
-function sscContributors(ri: RiskIntegration): { name: string; type: string }[] {
-  const seen = new Map<string, string>();
-  for (const record of ri.inputs?.contributors ?? []) {
-    if (SSC_TYPES.includes(record.type) && !seen.has(record.name)) seen.set(record.name, record.type);
-  }
-  return [...seen.entries()].map(([name, type]) => ({ name, type }));
-}
-
-function sscOf(ri: RiskIntegration, contributor: string): string | undefined {
-  const ssc = ri.sscAssignments?.find((a) => sameItem(a.contributor, contributor))?.ssc;
-  return ssc === undefined || ssc.trim().length === 0 ? undefined : ssc;
-}
-
-function withSscAssignment(ri: RiskIntegration, contributor: string, ssc: string): RiskIntegration {
-  const others = (ri.sscAssignments ?? []).filter((a) => !sameItem(a.contributor, contributor));
-  return { ...ri, sscAssignments: ssc.trim().length === 0 ? others : [...others, { contributor, ssc }] };
-}
-
-interface RiSscGroup {
-  ssc: string;
-  members: string[];
-  value: number;
-}
-
-const NOT_ASSIGNED = "Not assigned";
-
-function sscGroups(ri: RiskIntegration, metric: RiIntegratedMetric): RiSscGroup[] {
-  const values = contributorValues(ri, metric);
-  const groups = new Map<string, RiSscGroup>();
-  for (const contributor of sscContributors(ri)) {
-    const ssc = sscOf(ri, contributor.name) ?? NOT_ASSIGNED;
-    const group = groups.get(ssc) ?? { ssc, members: [], value: 0 };
-    group.members.push(contributor.name);
-    group.value += values.get(contributor.name)?.value ?? 0;
-    groups.set(ssc, group);
-  }
-  return [...groups.values()].sort((a, b) => b.value - a.value);
 }
 
 function nextId(prefix: string, ids: string[]): string {
@@ -2095,59 +1739,19 @@ function registerCandidates(upstream: RiUpstream): RiRegisterCandidate[] {
   return out;
 }
 
-type RiScreenedType = ScreenedItemLedgerEntry["itemType"];
-type RiScreeningCode = ScreenedItemLedgerEntry["screeningElementCode"];
-type RiScreeningWorkbook = "POS" | "ES" | "ESQ";
-
-interface RiScreenCandidate {
-  from: RiScreeningWorkbook;
-  itemType: RiScreenedType;
-  itemRef: string;
-  code: RiScreeningCode;
-  basis: string;
-  impact?: string;
+interface RiUncertaintySourceRow {
+  source: ModelUncertaintySource;
+  linked: boolean;
+  effect: string;
 }
 
-function screeningCandidates(upstream: RiUpstream): RiScreenCandidate[] {
-  const out: RiScreenCandidate[] = [];
-  const push = (candidate: RiScreenCandidate): void => {
-    if (candidate.itemRef.trim().length === 0) return;
-    if (!out.some((c) => c.itemType === candidate.itemType && sameItem(c.itemRef, candidate.itemRef))) out.push(candidate);
-  };
-  for (const r of upstream.pos?.screeningRecords ?? []) {
-    if (!r.retained) push({ from: "POS", itemType: "PLANT_OPERATING_STATE", itemRef: r.posId, code: "POS", basis: r.justification });
-  }
-  for (const r of upstream.es?.screeningRecords ?? []) {
-    if (!r.retained) push({ from: "ES", itemType: "EVENT_SEQUENCE", itemRef: r.sequenceId, code: "ES", basis: r.justification });
-  }
-  for (const sequence of upstream.es?.eventSequences ?? []) {
-    if (sequence.screeningStatus === ScreeningStatus.SCREENED_OUT) push({ from: "ES", itemType: "EVENT_SEQUENCE", itemRef: sequence.uuid, code: "ES", basis: sequence.screeningBasis ?? "" });
-  }
-  const screened = upstream.esq?.screenedEventCumulativeAssessment;
-  for (const ref of screened?.screenedInitiatingEventRefs ?? []) {
-    push({ from: "ESQ", itemType: "INITIATING_EVENT", itemRef: ref, code: "IE", basis: screened?.basis ?? "", impact: screened?.cumulativeImpactAssessment ?? "" });
-  }
-  return out;
-}
-
-function sharedReleaseCategories(ri: RiskIntegration): { category: string; families: string[] }[] {
-  const byCategory = new Map<string, string[]>();
-  for (const family of ri.inputs?.families ?? []) {
-    if (!family.included) continue;
-    for (const category of family.releaseCategoryIds) byCategory.set(category, [...(byCategory.get(category) ?? []), family.id]);
-  }
-  return [...byCategory.entries()].filter(([, families]) => families.length > 1).map(([category, families]) => ({ category, families }));
-}
-
-function groupingIssues(ri: RiskIntegration): string[] {
-  const g = ri.groupingAdequacyReview;
-  const issues: string[] = [];
-  if (missing(g.variationNotSignificantJustification)) issues.push("Justify that the variations within each family are not risk-significant.");
-  if (missing(g.releaseCategorySelectionSufficiency)) issues.push("Say why the release categories are sufficient.");
-  if (missing(g.familyAssignmentSufficiency)) issues.push("Say why the family assignments are sufficient.");
-  if (!g.groupingUncertaintyReview.performed) issues.push("Review the grouping uncertainty.");
-  else if (missing(g.groupingUncertaintyReview.findings)) issues.push("Record the grouping review findings.");
-  return issues;
+function uncertaintySourceRows(ri: RiskIntegration, upstream: RiUpstream): RiUncertaintySourceRow[] {
+  const candidates = registerCandidates(upstream);
+  return ri.modelUncertaintySources.map((source) => {
+    const linked = source.overridesLink !== true
+      && candidates.some((candidate) => candidate.element === source.originatingElement && sameItem(candidate.name, source.name));
+    return { source, linked, effect: linked ? source.description : source.impactAssessment };
+  });
 }
 
 function frequencyDistribution(stats: RiFrequencyStats | undefined): RiDistribution | undefined {
@@ -2185,22 +1789,30 @@ function draw(distribution: RiDistribution, normal: () => number): number {
   return distribution.kind === "point" ? distribution.value : Math.exp(distribution.mu + distribution.sigma * normal());
 }
 
-interface RiPropagated {
-  metric: RiIntegratedMetric;
+interface RiTotalValues {
   mean: number;
   p05: number;
   p50: number;
   p95: number;
-  standardError: number;
+}
+
+interface RiPlantTotal {
+  id: string;
+  metric: RiIntegratedMetric;
+  measure: ConsequenceMeasure | undefined;
+  unit: string;
+  totalUnit: string;
+  factor: number;
+  values: RiTotalValues | undefined;
+  limitShare: number | undefined;
+  withinLimit: boolean | undefined;
 }
 
 const PROPAGATION_SAMPLES = 10000;
 const PROPAGATION_SEED = 20260930;
 
-function propagateTotals(ri: RiskIntegration): RiPropagated[] {
-  const metrics = integratedRiskMetrics(ri);
-  const consequences = ri.inputs?.consequences ?? [];
-  const families = (ri.inputs?.families ?? []).filter((f) => f.included);
+function sampledTotals(ri: RiskIntegration, metrics: RiIntegratedMetric[]): Float64Array[] {
+  const families = ri.inputs?.families ?? [];
   const frequencyOf = new Map<string, RiDistribution>();
   for (const f of families) {
     const d = frequencyDistribution(f.frequency);
@@ -2212,7 +1824,7 @@ function propagateTotals(ri: RiskIntegration): RiPropagated[] {
     if (frequency === undefined || row.contribution === undefined || !(row.contribution > 0) || row.conditional === undefined) return [];
     const key = `${metric.key}|${row.category ?? row.family.id}`;
     if (!valueOf.has(key)) {
-      const result = consequences.find((c) => c.releaseCategoryId === row.category && c.measure === metric.measureName);
+      const result = row.category === undefined ? undefined : chainResult(ri.inputs, row.category, metric.measureName);
       const fitted = metric.targetId === "DOSE_100_MREM_EXCEEDANCE" || result === undefined ? undefined : conditionalDistribution(result.statistics);
       valueOf.set(key, fitted ?? { kind: "point", value: row.conditional });
     }
@@ -2241,645 +1853,294 @@ function propagateTotals(ri: RiskIntegration): RiPropagated[] {
       if (bucket !== undefined) bucket[i] = total;
     });
   }
-  return metrics.map((metric, m) => {
-    const values = totals[m] ?? new Float64Array(0);
-    const sorted = Float64Array.from(values).sort();
-    const at = (q: number): number => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;
-    const mean = values.reduce((sum, v) => sum + v, 0) / Math.max(1, values.length);
-    const variance = values.reduce((sum, v) => sum + (v - mean) * (v - mean), 0) / Math.max(1, values.length - 1);
-    return { metric, mean, p05: at(0.05), p50: at(0.5), p95: at(0.95), standardError: Math.sqrt(variance / Math.max(1, values.length)) };
+  return totals.map((values) => values.sort());
+}
+
+function totalAt(values: RiTotalValues, statistic: RiStatistic): number {
+  switch (statistic) {
+    case "MEAN": return values.mean;
+    case "P05": return values.p05;
+    case "P50": return values.p50;
+    case "P95": return values.p95;
+  }
+}
+
+function totalUnitOf(unit: string): string {
+  return unit.length === 0 || unit === PER_EVENT ? "per plant-year" : `${unit} per plant-year`;
+}
+
+function totalIds(metrics: RiIntegratedMetric[]): string[] {
+  return metrics.map((metric, index) => {
+    const repeated = metrics.some((other, at) => at !== index && other.key === metric.key);
+    return repeated ? `${index}:${metric.key}` : metric.key;
   });
 }
 
-function analysisTotalOf(ri: RiskIntegration, metric: string): string | undefined {
-  const totals = integratedRiskMetrics(ri);
-  const byLabel = totals.find((t) => sameItem(t.label, metric));
-  if (byLabel !== undefined) return byLabel.label;
-  const measure = ri.scopeDefinition.consequenceMeasures.find((m) => sameItem(m.name, metric) || m.quantity === metric);
-  if (measure === undefined) return undefined;
-  const matches = totals.filter((t) => t.measureName === measure.name);
-  return (matches.find((t) => sameItem(t.label, measure.name)) ?? matches[0])?.label;
-}
-
-function registerIssues(ri: RiskIntegration): string[] {
-  const issues: string[] = [];
-  if (ri.modelUncertaintySources.length === 0) issues.push("Compile the model uncertainties.");
-  for (const u of ri.modelUncertaintySources) {
-    const label = u.name.trim().length > 0 ? u.name : u.uuid;
-    if (missing(u.impactAssessment) || u.affectedMetrics.length === 0) issues.push(`Assess ${label}.`);
-    if (u.overridesLink === true && missing(u.overrideReason)) issues.push(`Give the reason ${label} is typed in RI.`);
-  }
-  for (const s of ri.screenedItemsLedger ?? []) {
-    const label = s.itemRef.trim().length > 0 ? s.itemRef : s.uuid;
-    if (missing(s.screeningBasis)) issues.push(`Give the screening basis for ${label}.`);
-    if (s.overridesLink === true && missing(s.overrideReason)) issues.push(`Give the reason ${label} is typed in RI.`);
-  }
-  return issues;
-}
-
-function shortMetricLabel(metric: RiIntegratedMetric): string {
-  switch (metric.targetId) {
-    case "DOSE_100_MREM_EXCEEDANCE": return "Above 100 mrem";
-    case "EARLY_FATALITY_RISK": return "Early fatality";
-    case "LATENT_CANCER_RISK": return "Latent cancer";
-    default: return metric.label;
-  }
-}
-
-function metricPhrase(metric: RiIntegratedMetric): string {
-  switch (metric.targetId) {
-    case "DOSE_100_MREM_EXCEEDANCE": return "the 100 mrem frequency";
-    case "EARLY_FATALITY_RISK": return "the early fatality risk";
-    case "LATENT_CANCER_RISK": return "the latent cancer risk";
-    default: return `the total for ${metric.label}`;
-  }
-}
-
-function targetPhrase(metric: RiIntegratedMetric): string {
-  switch (metric.targetId) {
-    case "DOSE_100_MREM_EXCEEDANCE": return "100 mrem";
-    case "EARLY_FATALITY_RISK": return "early fatality";
-    case "LATENT_CANCER_RISK": return "latent cancer";
-    default: return metric.label;
-  }
-}
-
-function listText(items: string[]): string {
-  const last = items[items.length - 1];
-  if (items.length <= 1 || last === undefined) return items[0] ?? "";
-  return `${items.slice(0, -1).join(", ")} and ${last}`;
-}
-
-function countedList(items: string[], shown: number): string {
-  return items.length > shown ? `${items.slice(0, shown).join(", ")} and ${items.length - shown} more` : listText(items);
-}
-
-const HANDOFF_RECEIVERS = ["ESQ", "MS", "RC"] as const;
-
-type RiHandoffReceiver = (typeof HANDOFF_RECEIVERS)[number];
-type RiHandoffGroup = "family" | "contributor" | "category" | "sourceTerm" | "measure";
-
-const HANDOFF_GROUPS: RiHandoffGroup[] = ["family", "contributor", "category", "sourceTerm", "measure"];
-
-interface RiHandoffTarget {
-  group: RiHandoffGroup;
-  key: string;
-  label: string;
-  derived: ImportanceLevel;
-  basis: string;
-  shares: string;
-  insight: string;
-  weight: number;
-}
-
-interface RiHandoffEntry {
-  riskSignificance?: ImportanceLevel;
-  significanceReason?: string;
-  insights?: string[];
-  recommendations?: string[];
-  keyUncertainties?: string[];
-}
-
-interface RiHandoffContributor {
-  type: string;
-  values: Map<string, number>;
-  significantIn: string[];
-  importance: boolean;
-}
-
-interface RiHandoffContext {
-  fixed: boolean;
-  percent: number;
-  metrics: RiIntegratedMetric[];
-  items: Map<string, RiBreakdownItem[]>;
-  flags: Map<string, Map<RiBreakdownId, Map<string, boolean>>>;
-  lbes: Set<string>;
-  contributors: Map<string, RiHandoffContributor>;
-}
-
-function handoffContext(ri: RiskIntegration): RiHandoffContext {
+function plantTotals(ri: RiskIntegration, rc: RadiologicalConsequenceAnalysis | undefined): RiPlantTotal[] {
+  const metrics = integratedRiskMetrics(ri, "MEAN");
+  const ids = totalIds(metrics);
+  const samples = sampledTotals(ri, metrics);
   const fixed = appTypeFromMef(ri) === "fixed_risk_target";
-  const relative = criteriaSetOf(ri).relative;
-  const metrics = contributionMetrics(ri);
-  const items = new Map<string, RiBreakdownItem[]>();
-  const flags = new Map<string, Map<RiBreakdownId, Map<string, boolean>>>();
-  const contributors = new Map<string, RiHandoffContributor>();
-  for (const metric of metrics) {
-    const list = breakdownItems(ri, metric);
-    items.set(metric.key, list);
-    const byItem = new Map<RiBreakdownId, Map<string, boolean>>();
-    for (const item of list) {
-      const result = breakdownSignificance(ri, metric, item);
-      const map = new Map<string, boolean>();
-      item.ranked.forEach((r, index) => {
-        const flag = result[index];
-        if (flag !== undefined) map.set(r.key, flag);
-      });
-      byItem.set(item.id, map);
-    }
-    flags.set(metric.key, byItem);
-    const bar = absoluteBar(ri, metric);
-    const shown = contributorValues(ri, metric);
-    const tested = fixed ? contributorValues(ri, barMetricOf(ri, metric)) : shown;
-    for (const [name, entry] of shown) {
-      const record = contributors.get(name) ?? { type: entry.type, values: new Map<string, number>(), significantIn: [], importance: false };
-      record.values.set(metric.key, entry.value);
-      const testValue = tested.get(name)?.value ?? 0;
-      const significant = fixed
-        ? bar !== undefined && testValue > bar
-        : BASIC_EVENT_TYPES.includes(entry.type) && metric.total > 0 && entry.value / metric.total > relative.fussellVesely.value;
-      if (significant) record.significantIn.push(metric.key);
-      contributors.set(name, record);
-    }
-  }
-  if (!fixed) {
-    for (const row of importanceRows(ri)) {
-      if (row.significant !== true) continue;
-      const name = row.entry.entity;
-      const record = contributors.get(name) ?? { type: row.entry.entityType, values: new Map<string, number>(), significantIn: [], importance: false };
-      record.importance = true;
-      contributors.set(name, record);
-    }
-  }
-  return { fixed, percent: criteriaSetOf(ri).absolute.sscCumulativePercent.value, metrics, items, flags, lbes: significantLbes(ri), contributors };
+  const statistic = criteriaSetOf(ri).absolute.cumulativeStatistic.value;
+  const measures = measuresInUse(ri);
+  return metrics.flatMap((metric, index): RiPlantTotal[] => {
+    if (fixed && metric.targetId === undefined) return [];
+    const measure = measures.find((m) => m.name === metric.measureName);
+    const scale = measure === undefined ? undefined : measureScale(ri, measure, rc);
+    const unit = scale?.unit ?? "";
+    const id = ids[index] ?? metric.key;
+    const factor = metric.targetId === undefined ? scale?.factor ?? 1 : 1;
+    const total: RiPlantTotal = { id, metric, measure, unit, totalUnit: totalUnitOf(unit), factor, values: undefined, limitShare: undefined, withinLimit: undefined };
+    const sorted = samples[index];
+    if (sorted === undefined || !totalComplete(metric)) return [total];
+    const at = (q: number): number => (sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0) * factor;
+    const values: RiTotalValues = { mean: metric.total * factor, p05: at(0.05), p50: at(0.5), p95: at(0.95) };
+    total.values = values;
+    const limit = metric.limit;
+    if (limit === undefined) return [total];
+    const tested = totalAt(values, statistic);
+    total.withinLimit = tested <= limit;
+    if (limit > 0) total.limitShare = tested / limit;
+    return [total];
+  });
 }
 
-function itemValue(ctx: RiHandoffContext, metricKey: string, itemId: RiBreakdownId, key: string): number {
-  return ctx.items.get(metricKey)?.find((i) => i.id === itemId)?.ranked.find((r) => r.key === key)?.value ?? 0;
-}
-
-function flaggedIn(ctx: RiHandoffContext, itemId: RiBreakdownId, key: string): RiIntegratedMetric[] {
-  return ctx.metrics.filter((m) => ctx.flags.get(m.key)?.get(itemId)?.get(key) === true);
-}
-
-interface RiShareEntry {
-  metric: RiIntegratedMetric;
-  share: number;
-}
-
-function shareEntries(ctx: RiHandoffContext, valueOf: (metric: RiIntegratedMetric) => number): RiShareEntry[] {
-  return ctx.metrics
-    .filter((m) => m.total > 0)
-    .map((m) => ({ metric: m, share: valueOf(m) / m.total }))
-    .filter((e) => e.share > 0)
-    .sort((a, b) => b.share - a.share);
-}
-
-function sharesText(entries: RiShareEntry[]): string {
-  return entries.length === 0 ? "None" : entries.slice(0, 2).map((e) => `${shortMetricLabel(e.metric)} ${shareText(e.share)}`).join(", ");
-}
-
-function carriesText(entries: RiShareEntry[]): string {
-  if (entries.length === 0) return "Adds nothing to the totals.";
-  return `Carries ${listText(entries.slice(0, 3).map((e) => `${shareText(e.share)} of ${metricPhrase(e.metric)}`))}.`;
-}
-
-function targetsText(metrics: RiIntegratedMetric[]): string {
-  return `the ${listText(metrics.map(targetPhrase))} target${metrics.length > 1 ? "s" : ""}`;
-}
-
-function metricCoverage(metric: RiIntegratedMetric): "none" | "partial" | "full" {
-  if (metric.missing.length === 0) return "full";
-  return metric.rows.some((r) => !r.missing && r.family.endState === EndState.RADIONUCLIDE_RELEASE) ? "partial" : "none";
-}
-
-function totalPhrase(metric: RiIntegratedMetric): string | undefined {
-  const coverage = metricCoverage(metric);
-  if (coverage === "none") return undefined;
-  const value = `${metric.total === 0 ? "0" : sciText(metric.total)} ${metric.unit}`;
-  return coverage === "partial" ? `at least ${value}` : value;
-}
-
-function unmeasured(ctx: RiHandoffContext, ids: string[]): boolean {
-  return ctx.metrics.length > 0 && ids.length > 0 && ids.every((id) => ctx.metrics.every((m) => m.missing.includes(id)));
-}
-
-const UNMEASURED_INSIGHT = "Its results are missing, so no total includes it.";
-
-function levelFor(significant: boolean): ImportanceLevel {
-  return significant ? ImportanceLevel.HIGH : ImportanceLevel.LOW;
-}
-
-const HANDOFF_CACHE = new WeakMap<RiskIntegration, RiHandoffTarget[]>();
-
-function handoffTargets(ri: RiskIntegration): RiHandoffTarget[] {
-  const cached = HANDOFF_CACHE.get(ri);
-  if (cached !== undefined) return cached;
-  const targets = buildHandoffTargets(ri);
-  HANDOFF_CACHE.set(ri, targets);
-  return targets;
-}
-
-function buildHandoffTargets(ri: RiskIntegration): RiHandoffTarget[] {
-  const inputs = ri.inputs;
-  if (inputs === undefined) return [];
-  const ctx = handoffContext(ri);
-  const relative = criteriaSetOf(ri).relative;
-  const pct = ctx.percent;
-  const targets: RiHandoffTarget[] = [];
-
-  const families = inputs.families.filter((f) => f.included);
-  const significantFamilies: string[] = [];
-  const familyTargets: RiHandoffTarget[] = [];
-  for (const family of families) {
-    const entries = shareEntries(ctx, (m) => itemValue(ctx, m.key, "family", family.id));
-    const lbe = ctx.lbes.has(family.id);
-    if (entries.length === 0 && !lbe) continue;
-    const flagged = flaggedIn(ctx, "family", family.id);
-    const significant = lbe || flagged.length > 0;
-    if (significant) significantFamilies.push(family.id);
-    const basis = ctx.fixed
-      ? lbe ? "Risk-significant LBE" : flagged.length > 0 ? `Above ${pct}% of ${targetsText(flagged)}` : `Not a risk-significant LBE and below ${pct}% of every target`
-      : flagged.length > 0 ? `Risk-significant for ${listText(flagged.map(shortMetricLabel))}` : `Outside the top ${relative.aggregatePercent.value}% and below ${relative.individualPercent.value}% of every total`;
-    const missingAll = unmeasured(ctx, [family.id]);
-    familyTargets.push({ group: "family", key: family.id, label: family.name, derived: levelFor(significant), basis, shares: missingAll ? "Not computed" : sharesText(entries), insight: missingAll ? UNMEASURED_INSIGHT : carriesText(entries), weight: entries[0]?.share ?? 0 });
-  }
-  targets.push(...familyTargets.sort((a, b) => b.weight - a.weight));
-
-  const contributorTargets: RiHandoffTarget[] = [];
-  for (const [name, record] of ctx.contributors) {
-    const entries = shareEntries(ctx, (m) => record.values.get(m.key) ?? 0);
-    const flagged = ctx.metrics.filter((m) => record.significantIn.includes(m.key));
-    const significant = flagged.length > 0 || record.importance;
-    if (entries.length === 0 && !significant) continue;
-    const basis = ctx.fixed
-      ? flagged.length > 0 ? `Above ${pct}% of ${targetsText(flagged)}` : `Below ${pct}% of every target`
-      : flagged.length > 0
-        ? `Above the ${relative.fussellVesely.value} Fussell-Vesely bar for ${listText(flagged.map(shortMetricLabel))}`
-        : record.importance
-          ? "Above ESQ's Fussell-Vesely or RAW bar"
-          : BASIC_EVENT_TYPES.includes(record.type) ? `Below the ${relative.fussellVesely.value} Fussell-Vesely and ${relative.riskAchievementWorth.value} RAW bars` : "No Table 1.9-1 rule for this kind";
-    contributorTargets.push({ group: "contributor", key: name, label: record.type, derived: levelFor(significant), basis, shares: sharesText(entries), insight: carriesText(entries), weight: entries[0]?.share ?? 0 });
-  }
-  targets.push(...contributorTargets.sort((a, b) => b.weight - a.weight));
-
-  const members = new Map<string, string[]>();
-  for (const family of families) {
-    for (const category of family.releaseCategoryIds) members.set(category, [...(members.get(category) ?? []), family.id]);
-  }
-  const categoryLevels = new Map<string, ImportanceLevel>();
-  const categoryTargets: RiHandoffTarget[] = [];
-  for (const [category, ids] of members) {
-    const entries = shareEntries(ctx, (m) => itemValue(ctx, m.key, "category", category));
-    const holds = ids.filter((id) => significantFamilies.includes(id));
-    const flagged = flaggedIn(ctx, "category", category);
-    if (entries.length === 0 && holds.length === 0) continue;
-    const significant = holds.length > 0 || flagged.length > 0;
-    categoryLevels.set(category, levelFor(significant));
-    const basis = holds.length > 0
-      ? `Holds ${listText(holds)}, risk-significant`
-      : flagged.length > 0 ? `Above ${pct}% of ${targetsText(flagged)}` : ctx.fixed ? `Holds no risk-significant family, below ${pct}% of every target` : "Holds no risk-significant family";
-    const missingAll = unmeasured(ctx, ids);
-    categoryTargets.push({ group: "category", key: category, label: listText(ids), derived: levelFor(significant), basis, shares: missingAll ? "Not computed" : sharesText(entries), insight: `Holds ${listText(ids)}. ${missingAll ? UNMEASURED_INSIGHT : carriesText(entries)}`, weight: entries[0]?.share ?? 0 });
-  }
-  targets.push(...categoryTargets.sort((a, b) => b.weight - a.weight));
-
-  const sourceTerms = new Map<string, string[]>();
-  for (const consequence of inputs.consequences) {
-    const sourceTerm = consequence.sourceTermId;
-    if (sourceTerm === undefined || !categoryLevels.has(consequence.releaseCategoryId)) continue;
-    const list = sourceTerms.get(sourceTerm) ?? [];
-    if (!list.includes(consequence.releaseCategoryId)) sourceTerms.set(sourceTerm, [...list, consequence.releaseCategoryId]);
-  }
-  for (const [sourceTerm, categories] of sourceTerms) {
-    const significant = categories.some((c) => categoryLevels.get(c) === ImportanceLevel.HIGH);
-    const first = categoryTargets.find((t) => categories.includes(t.key));
-    targets.push({
-      group: "sourceTerm",
-      key: sourceTerm,
-      label: listText(categories),
-      derived: levelFor(significant),
-      basis: significant ? `Follows ${listText(categories)}, risk-significant` : `Follows ${listText(categories)}`,
-      shares: first?.shares ?? "None",
-      insight: `Source term of ${listText(categories)}.`,
-      weight: first?.weight ?? 0,
-    });
-  }
-
-  const reported = integratedRiskMetrics(ri);
-  for (const measure of ri.scopeDefinition.consequenceMeasures) {
-    const measureMetrics = ctx.metrics.filter((m) => m.measureName === measure.name);
-    const found: string[] = [];
-    if (ctx.fixed && measure.role === "EAB_DOSE") found.push(...ctx.lbes);
-    for (const metric of measureMetrics) {
-      for (const [key, flag] of ctx.flags.get(metric.key)?.get("family") ?? new Map<string, boolean>()) if (flag && !found.includes(key)) found.push(key);
-      for (const [name, record] of ctx.contributors) if (record.significantIn.includes(metric.key) && !found.includes(name)) found.push(name);
-    }
-    const own = reported.filter((m) => m.measureName === measure.name);
-    const uncomputed = measureMetrics.length > 0 && measureMetrics.every((m) => totalPhrase(m) === undefined);
-    const basis = found.length > 0
-      ? `${countedList(found, 3)} risk-significant here`
-      : measureMetrics.length === 0 ? (ctx.fixed ? "Reported without a target" : "No total") : uncomputed ? "No results to test" : "No risk-significant item here";
-    const lead = own.find((m) => m.total > 0);
-    const topCategory = lead === undefined ? undefined : contributionsBy(ri, [lead], "category")[0];
-    const topShare = lead === undefined || topCategory === undefined ? undefined : (topCategory.values[0] ?? 0) / lead.total;
-    const totals = own.map((m) => {
-      const phrase = totalPhrase(m);
-      return phrase === undefined ? `${m.label} is not computed.` : `${m.label} is ${phrase}${m.limit === undefined ? "" : ` against a limit of ${sciText(m.limit)}`}.`;
-    });
-    targets.push({
-      group: "measure",
-      key: measure.name,
-      label: own.map((m) => `${shortMetricLabel(m)} ${totalPhrase(m) ?? "not computed"}`).join(", ") || "No total",
-      derived: levelFor(found.length > 0),
-      basis,
-      shares: topCategory === undefined || topShare === undefined ? "None" : `${topCategory.key} ${shareText(topShare)}`,
-      insight: [...totals, ...(topCategory === undefined || topShare === undefined ? [] : [`${topCategory.key} carries ${shareText(topShare)} of it.`])].join(" "),
-      weight: 0,
-    });
-  }
-  return targets;
-}
-
-type RiDispatch = NonNullable<RiskIntegration["riskIntegrationFeedbackDispatch"]>;
-
-interface RiHandoffFields {
-  riskSignificance?: ImportanceLevel;
-  significanceReason?: string;
-  insights?: string[];
-  recommendations?: string[];
-  keyUncertainties?: string[];
-}
-
-function pickEntry(row: RiHandoffFields): RiHandoffEntry {
-  const entry: RiHandoffEntry = {};
-  if (row.riskSignificance !== undefined) entry.riskSignificance = row.riskSignificance;
-  if (row.significanceReason !== undefined) entry.significanceReason = row.significanceReason;
-  if (row.insights !== undefined) entry.insights = row.insights;
-  if (row.recommendations !== undefined) entry.recommendations = row.recommendations;
-  if (row.keyUncertainties !== undefined) entry.keyUncertainties = row.keyUncertainties;
-  return entry;
-}
-
-function handoffEntryList(ri: RiskIntegration, group: RiHandoffGroup): { key: string; entry: RiHandoffEntry }[] {
-  const d = ri.riskIntegrationFeedbackDispatch;
-  switch (group) {
-    case "family": return (d?.eventSequenceQuantificationFeedback?.familyFeedback ?? []).map((r) => ({ key: r.familyRef, entry: pickEntry(r) }));
-    case "contributor": return (d?.eventSequenceQuantificationFeedback?.contributorFeedback ?? []).map((r) => ({ key: r.entityRef, entry: pickEntry(r) }));
-    case "category": return (d?.mechanisticSourceTermFeedback?.releaseCategoryFeedback ?? []).map((r) => ({ key: r.releaseCategoryRef, entry: pickEntry(r) }));
-    case "sourceTerm": return (d?.mechanisticSourceTermFeedback?.sourceTermFeedback ?? []).map((r) => ({ key: r.sourceTermDefinitionRef, entry: pickEntry(r) }));
-    case "measure": return (d?.radiologicalConsequenceFeedback?.metricFeedback ?? []).map((r) => ({ key: r.metric, entry: pickEntry(r) }));
-    default: return [];
-  }
-}
-
-function handoffEntryOf(ri: RiskIntegration, group: RiHandoffGroup, key: string): RiHandoffEntry | undefined {
-  return handoffEntryList(ri, group).find((e) => sameItem(e.key, key))?.entry;
-}
-
-function handoffLevelOf(ri: RiskIntegration, target: RiHandoffTarget): ImportanceLevel {
-  return handoffEntryOf(ri, target.group, target.key)?.riskSignificance ?? target.derived;
-}
-
-function withText<T extends object>(row: T, name: "significanceReason", value: string | undefined): T {
-  return value === undefined || value.trim().length === 0 ? row : { ...row, [name]: value };
-}
-
-function withLines<T extends object>(row: T, name: "insights" | "recommendations" | "keyUncertainties", value: string[] | undefined): T {
-  return value === undefined || value.length === 0 ? row : { ...row, [name]: value };
-}
-
-function upsertByKey<T>(rows: T[], keyOf: (row: T) => string, key: string, next: T | undefined): T[] {
-  const index = rows.findIndex((row) => sameItem(keyOf(row), key));
-  if (next === undefined) return index < 0 ? rows : rows.filter((_, i) => i !== index);
-  if (index < 0) return [...rows, next];
-  return rows.map((row, i) => (i === index ? next : row));
-}
-
-function withHandoffEntry(ri: RiskIntegration, group: RiHandoffGroup, key: string, entry: RiHandoffEntry | undefined): RiskIntegration {
-  const d: RiDispatch = ri.riskIntegrationFeedbackDispatch ?? {};
-  const base = (): { riskSignificance?: ImportanceLevel } => (entry?.riskSignificance === undefined ? {} : { riskSignificance: entry.riskSignificance });
-  const common = <T extends object>(row: T): T => withLines(withText(row, "significanceReason", entry?.significanceReason), "insights", entry?.insights);
-  const esq = d.eventSequenceQuantificationFeedback ?? {};
-  const ms = d.mechanisticSourceTermFeedback ?? {};
-  const rc = d.radiologicalConsequenceFeedback ?? {};
-  switch (group) {
-    case "family": {
-      const next = entry === undefined ? undefined : withLines(common({ familyRef: key, ...base() }), "recommendations", entry.recommendations);
-      return { ...ri, riskIntegrationFeedbackDispatch: { ...d, eventSequenceQuantificationFeedback: { ...esq, familyFeedback: upsertByKey(esq.familyFeedback ?? [], (r) => r.familyRef, key, next) } } };
-    }
-    case "contributor": {
-      const next = entry === undefined ? undefined : withLines(common({ entityRef: key, ...base() }), "recommendations", entry.recommendations);
-      return { ...ri, riskIntegrationFeedbackDispatch: { ...d, eventSequenceQuantificationFeedback: { ...esq, contributorFeedback: upsertByKey(esq.contributorFeedback ?? [], (r) => r.entityRef, key, next) } } };
-    }
-    case "category": {
-      const next = entry === undefined ? undefined : withLines(common({ releaseCategoryRef: key, ...base() }), "recommendations", entry.recommendations);
-      return { ...ri, riskIntegrationFeedbackDispatch: { ...d, mechanisticSourceTermFeedback: { ...ms, releaseCategoryFeedback: upsertByKey(ms.releaseCategoryFeedback ?? [], (r) => r.releaseCategoryRef, key, next) } } };
-    }
-    case "sourceTerm": {
-      const next = entry === undefined ? undefined : withLines(common({ sourceTermDefinitionRef: key, ...base() }), "keyUncertainties", entry.keyUncertainties);
-      return { ...ri, riskIntegrationFeedbackDispatch: { ...d, mechanisticSourceTermFeedback: { ...ms, sourceTermFeedback: upsertByKey(ms.sourceTermFeedback ?? [], (r) => r.sourceTermDefinitionRef, key, next) } } };
-    }
-    case "measure": {
-      const next = entry === undefined ? undefined : withLines(common({ metric: key, ...base() }), "recommendations", entry.recommendations);
-      return { ...ri, riskIntegrationFeedbackDispatch: { ...d, radiologicalConsequenceFeedback: { ...rc, metricFeedback: upsertByKey(rc.metricFeedback ?? [], (r) => r.metric, key, next) } } };
-    }
-    default: return ri;
-  }
-}
-
-function handoffMessageOf(ri: RiskIntegration, receiver: RiHandoffReceiver): string {
-  const d = ri.riskIntegrationFeedbackDispatch;
-  if (receiver === "ESQ") return d?.eventSequenceQuantificationFeedback?.generalFeedback ?? "";
-  if (receiver === "MS") return d?.mechanisticSourceTermFeedback?.generalFeedback ?? "";
-  return d?.radiologicalConsequenceFeedback?.generalFeedback ?? "";
-}
-
-function withHandoffMessage(ri: RiskIntegration, receiver: RiHandoffReceiver, text: string): RiskIntegration {
-  const d: RiDispatch = ri.riskIntegrationFeedbackDispatch ?? {};
-  if (receiver === "ESQ") return { ...ri, riskIntegrationFeedbackDispatch: { ...d, eventSequenceQuantificationFeedback: { ...(d.eventSequenceQuantificationFeedback ?? {}), generalFeedback: text } } };
-  if (receiver === "MS") return { ...ri, riskIntegrationFeedbackDispatch: { ...d, mechanisticSourceTermFeedback: { ...(d.mechanisticSourceTermFeedback ?? {}), generalFeedback: text } } };
-  return { ...ri, riskIntegrationFeedbackDispatch: { ...d, radiologicalConsequenceFeedback: { ...(d.radiologicalConsequenceFeedback ?? {}), generalFeedback: text } } };
-}
-
-function withHandoffSent(ri: RiskIntegration, date: string): RiskIntegration {
-  return { ...ri, riskIntegrationFeedbackDispatch: { ...(ri.riskIntegrationFeedbackDispatch ?? {}), dispatchDate: date } };
-}
-
-function handoffReceiverOf(group: RiHandoffGroup): RiHandoffReceiver {
-  if (group === "family" || group === "contributor") return "ESQ";
-  if (group === "category" || group === "sourceTerm") return "MS";
-  return "RC";
-}
-
-interface RiHandoffPlan {
-  add: RiHandoffTarget[];
-  refresh: RiHandoffTarget[];
-  stale: { group: RiHandoffGroup; key: string }[];
-}
-
-function handoffPlan(ri: RiskIntegration, targets: RiHandoffTarget[]): RiHandoffPlan {
-  const plan: RiHandoffPlan = { add: [], refresh: [], stale: [] };
-  for (const group of HANDOFF_GROUPS) {
-    const entries = handoffEntryList(ri, group);
-    const own = targets.filter((t) => t.group === group);
-    for (const target of own) {
-      const entry = entries.find((e) => sameItem(e.key, target.key))?.entry;
-      if (entry === undefined) {
-        if (target.derived === ImportanceLevel.HIGH) plan.add.push(target);
-        continue;
-      }
-      const level = entry.riskSignificance;
-      if (level !== undefined && level !== ImportanceLevel.MEDIUM && level !== target.derived && missing(entry.significanceReason)) plan.refresh.push(target);
-    }
-    for (const { key } of entries) {
-      if (!own.some((t) => sameItem(t.key, key))) plan.stale.push({ group, key });
-    }
-  }
-  return plan;
-}
-
-function handoffChangeCount(ri: RiskIntegration): number {
-  const plan = handoffPlan(ri, handoffTargets(ri));
-  return plan.add.length + plan.refresh.length + plan.stale.length;
-}
-
-function withHandoffsUpdated(ri: RiskIntegration): RiskIntegration {
-  const plan = handoffPlan(ri, handoffTargets(ri));
-  let next = ri;
-  for (const target of plan.add) next = withHandoffEntry(next, target.group, target.key, { riskSignificance: target.derived, insights: [target.insight] });
-  for (const target of plan.refresh) {
-    const entry = handoffEntryOf(next, target.group, target.key) ?? {};
-    next = withHandoffEntry(next, target.group, target.key, { ...entry, riskSignificance: target.derived });
-  }
-  for (const stale of plan.stale) next = withHandoffEntry(next, stale.group, stale.key, undefined);
-  return next;
-}
-
-function handoffIssues(ri: RiskIntegration): string[] {
-  if (ri.inputs === undefined) return ["Step 02 has no inputs yet."];
-  const targets = handoffTargets(ri);
-  const plan = handoffPlan(ri, targets);
-  const issues: string[] = [];
-  if (plan.add.length + plan.refresh.length + plan.stale.length > 0) issues.push("Update the hand-offs from Steps 04 to 06.");
-  for (const target of targets) {
-    const entry = handoffEntryOf(ri, target.group, target.key);
-    if (entry === undefined || plan.refresh.includes(target)) continue;
-    const level = entry.riskSignificance ?? target.derived;
-    if (level !== target.derived && missing(entry.significanceReason)) issues.push(`Give the reason for the level of ${target.key}.`);
-    if (level === ImportanceLevel.LOW) continue;
-    if (target.group === "sourceTerm") {
-      if ((entry.keyUncertainties ?? []).length === 0) issues.push(`List the key uncertainties of ${target.key}.`);
-    } else if ((entry.recommendations ?? []).length === 0) {
-      issues.push(`Add a recommendation for ${target.key}.`);
-    }
-  }
-  const links = applicationContextOf(ri).linkedWorkbooks;
-  for (const receiver of HANDOFF_RECEIVERS) {
-    if (links[receiver] !== undefined && missing(handoffMessageOf(ri, receiver))) issues.push(`Write the message to ${receiver}.`);
-  }
-  if (missing(ri.riskIntegrationFeedbackDispatch?.dispatchDate)) issues.push("Record the hand-off as sent.");
-  return issues;
-}
-
-interface RiReceiptRow {
-  group: RiHandoffGroup;
+interface RiCausePart {
   key: string;
-  sent?: ImportanceLevel;
-  recorded?: ImportanceLevel;
-  status?: string;
-}
-
-interface RiReceipt {
-  receiver: RiHandoffReceiver;
-  linked: boolean;
-  loaded: boolean;
-  recorded: boolean;
-  recordedOn?: string;
-  analysisRef?: string;
-  message?: string;
-  rows: RiReceiptRow[];
-  response?: { description: string; changes: string[]; status: string };
-}
-
-interface RiRecordedRow {
-  key: string;
-  level?: ImportanceLevel;
-  status?: string;
-}
-
-function receiptRows(ri: RiskIntegration, targets: RiHandoffTarget[], group: RiHandoffGroup, recorded: RiRecordedRow[], matches: (target: RiHandoffTarget, key: string) => boolean): RiReceiptRow[] {
-  const rows: RiReceiptRow[] = [];
-  const own = targets.filter((t) => t.group === group);
-  for (const target of own) {
-    const hit = recorded.find((r) => matches(target, r.key));
-    if (hit === undefined && handoffEntryOf(ri, target.group, target.key) === undefined) continue;
-    const row: RiReceiptRow = { group, key: target.key, sent: handoffLevelOf(ri, target) };
-    if (hit?.level !== undefined) row.recorded = hit.level;
-    if (hit?.status !== undefined) row.status = hit.status;
-    rows.push(row);
-  }
-  for (const r of recorded) {
-    if (own.some((t) => matches(t, r.key))) continue;
-    const row: RiReceiptRow = { group, key: r.key };
-    if (r.level !== undefined) row.recorded = r.level;
-    if (r.status !== undefined) row.status = r.status;
-    rows.push(row);
-  }
-  return rows;
-}
-
-function handoffReceipts(ri: RiskIntegration, upstream: RiUpstream): RiReceipt[] {
-  const targets = handoffTargets(ri);
-  const links = applicationContextOf(ri).linkedWorkbooks;
-  const same = (target: RiHandoffTarget, key: string): boolean => sameItem(target.key, key);
-  const receipt = (receiver: RiHandoffReceiver, loaded: boolean, record: { analysisRef: string; feedbackDate?: string; generalFeedback?: string; response?: { description: string; changes?: string[]; status: string } } | undefined, rows: RiReceiptRow[]): RiReceipt => {
-    const out: RiReceipt = { receiver, linked: links[receiver] !== undefined, loaded, recorded: record !== undefined, rows: record === undefined ? [] : rows };
-    if (record === undefined) return out;
-    out.analysisRef = record.analysisRef;
-    if (record.feedbackDate !== undefined && record.feedbackDate.length > 0) out.recordedOn = record.feedbackDate;
-    if (record.generalFeedback !== undefined) out.message = record.generalFeedback;
-    if (record.response !== undefined) out.response = { description: record.response.description, changes: record.response.changes ?? [], status: record.response.status };
-    return out;
-  };
-  const esq = upstream.esq?.riskIntegrationFeedback;
-  const ms = upstream.ms?.riskIntegrationFeedback;
-  const rc = upstream.rc?.riskIntegrationFeedback;
-  const rcMetricName = (measure: string): string | undefined => {
-    const id = ri.inputs?.consequences.find((c) => c.measure === measure)?.rcMetricId;
-    return id === undefined ? undefined : upstream.rc?.scope.metrics?.find((m) => m.id === id)?.name;
-  };
-  const measureMatches = (target: RiHandoffTarget, key: string): boolean => {
-    const name = rcMetricName(target.key);
-    return sameItem(target.key, key) || (name !== undefined && sameItem(name, key));
-  };
-  return [
-    receipt("ESQ", upstream.esq !== undefined, esq, receiptRows(ri, targets, "family", (esq?.sequenceFeedback ?? []).map((r) => ({ key: r.sequenceRef, ...(r.riskSignificance === undefined ? {} : { level: r.riskSignificance }) })), same)),
-    receipt("MS", upstream.ms !== undefined, ms, [
-      ...receiptRows(ri, targets, "category", (ms?.releaseCategoryFeedback ?? []).map((r) => ({ key: r.releaseCategoryReference, ...(r.riskSignificance === undefined ? {} : { level: r.riskSignificance }), ...(r.status === undefined ? {} : { status: r.status }) })), same),
-      ...receiptRows(ri, targets, "sourceTerm", (ms?.sourceTermFeedback ?? []).map((r) => ({ key: r.sourceTermDefinitionRef, ...(r.riskSignificance === undefined ? {} : { level: r.riskSignificance }), ...(r.status === undefined ? {} : { status: r.status }) })), same),
-    ]),
-    receipt("RC", upstream.rc !== undefined, rc, [
-      ...receiptRows(ri, targets, "measure", (rc?.metricFeedback ?? []).map((r) => ({ key: r.metric, ...(r.riskSignificance === undefined ? {} : { level: r.riskSignificance }) })), measureMatches),
-      ...receiptRows(ri, targets, "category", (rc?.releaseCategoryFeedback ?? []).map((r) => ({ key: r.releaseCategoryReference, ...(r.riskSignificance === undefined ? {} : { level: r.riskSignificance }), ...(r.status === undefined ? {} : { status: r.status }) })), same).filter((row) => row.recorded !== undefined || row.status !== undefined),
-    ]),
-  ];
-}
-
-interface RiImportanceRow {
-  entry: RiInputImportance;
+  value: number;
+  share?: number;
+  limitShare?: number;
   significant?: boolean;
 }
 
-function importanceRows(ri: RiskIntegration): RiImportanceRow[] {
-  const relative = criteriaSetOf(ri).relative;
-  return (ri.inputs?.importance ?? []).map((entry) => {
-    const row: RiImportanceRow = { entry };
-    const fv = entry.fussellVesely;
-    const raw = entry.riskAchievementWorth;
-    if (fv !== undefined || raw !== undefined) {
-      row.significant = (fv !== undefined && fv > relative.fussellVesely.value) || (raw !== undefined && raw > relative.riskAchievementWorth.value);
+interface RiCause {
+  id: RiBreakdownId;
+  parts: RiCausePart[];
+  tested: boolean;
+}
+
+function causesOf(ri: RiskIntegration, total: RiPlantTotal): RiCause[] {
+  if (total.values === undefined) return [];
+  const metrics = integratedRiskMetrics(ri);
+  const tested = metrics[totalIds(metrics).indexOf(total.id)];
+  const testedItems = tested === undefined ? [] : breakdownItems(ri, tested);
+  const bar = absoluteBar(ri, total.metric);
+  const limit = total.metric.limit;
+  const sum = total.metric.total;
+  return breakdownItems(ri, total.metric).map((item): RiCause => {
+    const basis = testedItems.find((i) => i.id === item.id);
+    const flags = new Map<string, boolean>();
+    const limitShares = new Map<string, number>();
+    if (tested !== undefined && basis !== undefined) {
+      const result = breakdownSignificance(ri, tested, basis);
+      const values = bar !== undefined && limit !== undefined && limit > 0 ? testedValues(ri, tested, basis) : [];
+      basis.ranked.forEach((r, index) => {
+        const flag = result[index];
+        if (flag !== undefined) flags.set(r.key, flag);
+        const value = values[index];
+        if (value !== undefined && limit !== undefined) limitShares.set(r.key, value / limit);
+      });
     }
+    return {
+      id: item.id,
+      tested: bar !== undefined || flags.size > 0,
+      parts: item.ranked.map((r): RiCausePart => {
+        const part: RiCausePart = { key: r.key, value: r.value * total.factor };
+        if (sum > 0) part.share = r.value / sum;
+        const limitShare = limitShares.get(r.key);
+        if (limitShare !== undefined) part.limitShare = limitShare;
+        const significant = flags.get(r.key);
+        if (significant !== undefined) part.significant = significant;
+        return part;
+      }),
+    };
+  });
+}
+
+interface RiFrequencyRange {
+  mean: number;
+  p05: number;
+  p95: number;
+}
+
+interface RiSampledFrequencies {
+  sequences: Map<string, RiFrequencyRange>;
+  categories: Map<string, RiFrequencyRange>;
+}
+
+function sampledFrequencies(result: EsqUncertaintyRunResult): RiSampledFrequencies {
+  const sequences = new Map<string, RiFrequencyRange>();
+  const repeated = new Set<string>();
+  for (const entry of result.sequences ?? []) {
+    const id = entry.sequenceIds[entry.sequenceIds.length - 1];
+    if (id === undefined) continue;
+    if (sequences.has(id)) repeated.add(id);
+    sequences.set(id, { mean: entry.mean, p05: entry.p05, p95: entry.p95 });
+  }
+  for (const id of repeated) sequences.delete(id);
+  const categories = new Map<string, RiFrequencyRange>();
+  for (const group of result.groups ?? []) {
+    if (group.kind === "RELEASE_CATEGORY" && group.treeId === null) categories.set(group.key, { mean: group.mean, p05: group.p05, p95: group.p95 });
+  }
+  return { sequences, categories };
+}
+
+type RiUncertaintyCauseId = "sequence" | "family" | "category";
+
+type RiUncertainInput = "Frequency" | "Consequence";
+
+interface RiUncertaintyRow {
+  key: string;
+  input: RiUncertainInput;
+  low: number;
+  high: number;
+  ratio: number;
+}
+
+interface RiUncertaintyCause {
+  id: RiUncertaintyCauseId;
+  rows: RiUncertaintyRow[];
+}
+
+function uncertaintyRow(
+  total: RiPlantTotal,
+  key: string,
+  input: RiUncertainInput,
+  part: number,
+  mean: number | undefined,
+  p05: number | undefined,
+  p95: number | undefined,
+): RiUncertaintyRow[] {
+  if (mean === undefined || p05 === undefined || p95 === undefined) return [];
+  if (!(part > 0) || !(mean > 0) || !(p95 > p05)) return [];
+  const low = (total.metric.total - part * (1 - p05 / mean)) * total.factor;
+  const high = (total.metric.total + part * (p95 / mean - 1)) * total.factor;
+  return low > 0 ? [{ key, input, low, high, ratio: high / low }] : [];
+}
+
+function uncertaintyCauses(ri: RiskIntegration, total: RiPlantTotal, sampled: RiSampledFrequencies | undefined): RiUncertaintyCause[] {
+  if (total.values === undefined) return [];
+  const metric = total.metric;
+  const families: RiUncertaintyRow[] = [];
+  const categoryParts = new Map<string, number>();
+  const sequenceParts = new Map<string, number>();
+  for (const row of metric.rows) {
+    const part = row.contribution ?? 0;
+    if (!(part > 0)) continue;
+    const stats = row.family.frequency;
+    families.push(...uncertaintyRow(total, row.family.id, "Frequency", part, stats?.mean, stats?.p05, stats?.p95));
+    if (row.category !== undefined) categoryParts.set(row.category, (categoryParts.get(row.category) ?? 0) + part);
+    for (const path of chainPaths(ri.inputs, row.family)) {
+      if (path.sequence === undefined) continue;
+      sequenceParts.set(path.sequence.id, (sequenceParts.get(path.sequence.id) ?? 0) + part * path.share);
+    }
+  }
+  const sequences: RiUncertaintyRow[] = [];
+  for (const [id, part] of sequenceParts) {
+    const range = sampled?.sequences.get(id);
+    sequences.push(...uncertaintyRow(total, id, "Frequency", part, range?.mean, range?.p05, range?.p95));
+  }
+  const categories: RiUncertaintyRow[] = [];
+  const exceedance = metric.targetId === "DOSE_100_MREM_EXCEEDANCE";
+  for (const [category, part] of categoryParts) {
+    const range = sampled?.categories.get(category);
+    categories.push(...uncertaintyRow(total, category, "Frequency", part, range?.mean, range?.p05, range?.p95));
+    const statistics = exceedance ? undefined : chainResult(ri.inputs, category, metric.measureName)?.statistics;
+    if (statistics === undefined) continue;
+    categories.push(...uncertaintyRow(total, category, "Consequence", part, statistics.mean, consequenceAt(statistics, "P05"), consequenceAt(statistics, "P95")));
+  }
+  const ranked = (rows: RiUncertaintyRow[]): RiUncertaintyRow[] => [...rows].sort((a, b) => b.ratio - a.ratio);
+  return [
+    { id: "sequence", rows: ranked(sequences) },
+    { id: "family", rows: ranked(families) },
+    { id: "category", rows: ranked(categories) },
+  ];
+}
+
+const SCALED_CAUSES: readonly RiBreakdownId[] = ["state", "initiating", "sequence", "family", "category", "source", "function"];
+
+const TOTAL_ROUNDING = 1e-9;
+
+interface RiSensitivityRow {
+  key: string;
+  zero: number;
+  scaled?: number;
+}
+
+function causeScales(id: RiBreakdownId): boolean {
+  return SCALED_CAUSES.includes(id);
+}
+
+function sensitivityCauses(ri: RiskIntegration, total: RiPlantTotal): RiCause[] {
+  const base = total.values?.mean;
+  if (base === undefined || !(base > 0)) return [];
+  return causesOf(ri, total).filter((cause) => cause.id !== "eventCategory" && cause.parts.length > 0);
+}
+
+function sensitivityRows(total: RiPlantTotal, cause: RiCause, factor: number): RiSensitivityRow[] {
+  const base = total.values?.mean;
+  if (base === undefined) return [];
+  const scales = causeScales(cause.id);
+  return cause.parts.map((part): RiSensitivityRow => {
+    const rest = base - part.value;
+    const row: RiSensitivityRow = { key: part.key, zero: Math.abs(rest) <= TOTAL_ROUNDING * base ? 0 : rest };
+    if (scales) row.scaled = base + (factor - 1) * part.value;
     return row;
   });
 }
 
-function withModuleAdded(ri: RiskIntegration, name: string): RiskIntegration {
-  const trimmed = name.trim();
-  const modules = ri.scopeDefinition.reactorModules ?? [];
-  const recorded = [...modules, ...(ri.scopeDefinition.scopeExclusions ?? []).filter((e) => e.aspect === "MODULE").map((e) => e.item)];
-  if (trimmed.length === 0 || recorded.some((item) => sameItem(item, trimmed))) return ri;
-  return { ...ri, scopeDefinition: { ...ri.scopeDefinition, reactorModules: [...modules, trimmed] } };
+interface RiCaseRow {
+  id: string;
+  name: string;
+  value: number;
+  change: number;
+  limitShare?: number;
+  withinLimit?: boolean;
+}
+
+function linkedCaseName(esq: EventSequenceQuantification, caseId: string): string {
+  for (const study of esq.sensitivityStudies ?? []) {
+    const source = study.dataAnalysisCaseRef?.caseId;
+    if (source === undefined) continue;
+    if (caseId === `${source}-LOW`) return `${study.name} · low`;
+    if (caseId === `${source}-HIGH`) return `${study.name} · high`;
+  }
+  return caseId;
+}
+
+function caseRows(total: RiPlantTotal, esq: EventSequenceQuantification | undefined): RiCaseRow[] {
+  const base = total.values?.mean;
+  if (esq === undefined || base === undefined || !(base > 0)) return [];
+  const before = new Map<string, number>();
+  for (const family of esq.solve?.families ?? []) {
+    const value = family.run?.annualFrequency;
+    if (value !== undefined) before.set(family.familyId, value);
+  }
+  const own = (esq.sensitivityWork?.cases ?? []).map((entry) => ({ id: entry.id, name: entry.name, run: entry.run }));
+  const linked = (esq.sensitivityWork?.linkedCaseRuns ?? [])
+    .filter((entry) => !own.some((other) => other.id === entry.caseId))
+    .map((entry) => ({ id: entry.caseId, name: linkedCaseName(esq, entry.caseId), run: entry.run }));
+  const metric = total.metric;
+  const limit = metric.limit;
+  return [...own, ...linked].flatMap((entry): RiCaseRow[] => {
+    const run = entry.run;
+    if (run === undefined) return [];
+    const after = new Map(run.families.map((family): [string, number] => [family.familyId, family.annualFrequency]));
+    let sum = 0;
+    for (const row of metric.rows) {
+      const part = row.contribution ?? 0;
+      const from = before.get(row.family.id);
+      const to = after.get(row.family.id);
+      sum += from !== undefined && from > 0 && to !== undefined ? part * (to / from) : part;
+    }
+    const value = sum * total.factor;
+    const out: RiCaseRow = { id: entry.id, name: entry.name, value, change: value / base - 1 };
+    if (limit !== undefined) {
+      out.withinLimit = sum <= limit;
+      if (limit > 0) out.limitShare = sum / limit;
+    }
+    return [out];
+  });
 }
 
 function countText(count: number, one: string, many: string): string {
@@ -2889,9 +2150,9 @@ function countText(count: number, one: string, many: string): string {
 function conformanceMeta(ri: RiskIntegration, code: string): string | undefined {
   const inputs = ri.inputs;
   switch (code) {
-    case "RI-A1": return countText(ri.scopeDefinition.consequenceMeasures.length, "measure", "measures");
+    case "RI-A1": return countText(measuresInUse(ri).length, "measure", "measures");
     case "RI-A4": return `${sciText(ri.reportingThresholds.minimumReportingFrequencyPerPlantYear)} per yr`;
-    case "RI-B1": return inputs === undefined ? "No inputs" : countText(inputs.families.filter((f) => f.included).length, "family", "families");
+    case "RI-B1": return inputs === undefined ? "No inputs" : countText(inputs.families.length, "family", "families");
     case "RI-B6": return inputs?.contributors === undefined ? "No contributors" : countText(new Set(inputs.contributors.map((c) => c.name)).size, "contributor", "contributors");
     case "RI-C1": return countText(ri.modelUncertaintySources.length, "source", "sources");
     default: return undefined;
@@ -2975,30 +2236,18 @@ function stepsFromMef(ri: RiskIntegration, persona: RiPersona): RiStep[] {
   const base = stepsForPersona(persona);
   const appType = appTypeFromMef(ri);
   const criteria = applicationCriteriaReview(ri, appType);
-  const measures = ri.scopeDefinition.consequenceMeasures;
+  const measures = measuresInUse(ri);
   const applicationComplete = measures.length > 0
     && measures.every((m) => measureIssues(m).length === 0)
-    && measureRoleIssues(measures, appType).length === 0
     && criteria.unjustified === 0
     && criteria.invalid === 0;
   const inputsComplete = ri.inputs !== undefined
-    && ri.inputs.families.some((f) => f.included)
-    && riInputChecks(ri).every((finding) => finding.severity !== "error");
-  const categoriesComplete = inputsComplete
-    && familyCategories(ri).filter((view) => view.below).every((view) => cliffEdgeReviewed(ri, view.family.id));
-  const fcComplete = categoriesComplete
-    && fcFamilies(ri).every((row) => row.significant !== undefined && row.withinTarget !== undefined);
-  const integrateComplete = inputsComplete
-    && contributionMetrics(ri).every((m) => m.measureName !== undefined && m.missing.length === 0)
-    && aggregationIssues(ri).length === 0;
-  const aggregateComplete = inputsComplete
-    && ri.inputs?.contributors !== undefined
-    && sscContributors(ri).every((c) => sscOf(ri, c.name) !== undefined);
-  const uncertaintyComplete = inputsComplete
-    && registerIssues(ri).length === 0
-    && groupingIssues(ri).length === 0
-    && ri.uncertaintyAnalyses.some((u) => !missing(u.uncertaintyRangeDiscussion));
-  const handoffComplete = inputsComplete && handoffIssues(ri).length === 0;
+    && ri.inputs.families.length > 0
+    && riInputProblems(ri).length === 0;
+  const familiesComplete = inputsComplete
+    && fcFamilies(ri).every((row) => !row.tested || (row.significant !== undefined && row.withinTarget !== undefined));
+  const totalsComplete = inputsComplete
+    && contributionMetrics(ri, "MEAN").every(totalComplete);
   const draftComplete = ri.workflowState !== "DRAFT" && ri.workflowState !== "REVISION_REQUIRED";
   const reviewComplete = ri.workflowState === "FINAL";
 
@@ -3006,19 +2255,17 @@ function stepsFromMef(ri: RiskIntegration, persona: RiPersona): RiStep[] {
     return complete ? "complete" : "idle";
   }
 
-  const shown = appType === "baseline_risk" ? base.filter((s) => s.id !== "categories" && s.id !== "fc") : base;
+  const shown = appType === "baseline_risk" ? base.filter((s) => s.id !== "families") : base;
 
   return shown.map((step, index) => {
     const s = { ...step, num: String(index + 1).padStart(2, "0") };
     switch (s.id) {
       case "application": return { ...s, status: status(applicationComplete) };
       case "inputs": return { ...s, status: status(inputsComplete) };
-      case "categories": return { ...s, status: status(categoriesComplete) };
-      case "fc": return { ...s, status: status(fcComplete) };
-      case "integrate": return { ...s, status: status(integrateComplete) };
-      case "aggregate": return { ...s, status: status(aggregateComplete) };
-      case "uncertainty": return { ...s, status: status(uncertaintyComplete) };
-      case "handoff": return { ...s, status: status(handoffComplete) };
+      case "families": return { ...s, status: status(familiesComplete) };
+      case "integrate":
+      case "aggregate": return { ...s, status: status(totalsComplete) };
+      case "uncertainty": return { ...s, status: status(totalsComplete) };
       case "draft": return { ...s, status: status(draftComplete) };
       case "review": return { ...s, status: status(reviewComplete) };
       default: return { ...s, status: "idle" as const };
@@ -3049,14 +2296,8 @@ export {
   initialsOf,
   appTypeFromMef,
   applicationContextOf,
-  scopeRowsView,
-  scopeLinked,
-  scopeSummaryOf,
   scopeWithLinkedData,
   scopeWithoutLinkedData,
-  withScopeState,
-  withScopeReason,
-  withModuleAdded,
   criteriaSetOf,
   withAbsoluteCriteria,
   withRelativeCriteria,
@@ -3068,139 +2309,90 @@ export {
   targetChanged,
   nextTarget,
   criteriaIssues,
-  criteriaReview,
   withFrequencyFloor,
   withFrequencyJustification,
   reportingFloorIssue,
   applicationCriteriaReview,
-  measureNeeds,
-  measureRcCheck,
-  measureIssues,
-  measureRoleIssues,
-  measureFromPreset,
+  measureSourceOf,
+  measuresInUse,
+  typedMeasuresInUse,
+  roleMeasureOf,
+  roleRcMetrics,
+  rcMetricsToAdd,
+  withRoleResultsFrom,
+  withTypedMeasureAdded,
+  withRcMeasureAdded,
+  withMeasureRemoved,
+  withMeasureRenamed,
+  measureNameFree,
   riLinkedRows,
   consequenceInputs,
-  cloneConsequenceStats,
   sameItem,
-  sameFrequency,
-  sameConsequence,
-  riInputChecks,
-  withLeftoverRemoved,
-  LEFTOVER_CHECK,
-  frequencyEdited,
-  consequenceEdited,
-  consequenceKey,
-  withFrequencyStat,
-  withInputs,
-  metricCoverage,
-  withInputsCreated,
-  withFamilyRenamed,
+  riInputProblems,
+  resultKey,
+  withTypedFamilyAdded,
+  withFamilyPatched,
+  withFamilyFrequency,
+  withFamilyRemoved,
+  withTypedSequenceAdded,
+  withSequencePatched,
+  withSequenceShare,
   withSequenceRenamed,
-  withSequenceFamily,
-  withUnavailableReason,
-  measuresWithoutResults,
-  unavailableReasonOf,
+  withSequenceRemoved,
+  sequenceCodeFree,
+  withTypedResult,
+  measureUnitOf,
+  statsInUnit,
+  withRoleUnit,
+  withMeasureUnit,
   remPerUnit,
-  countedItems,
-  familyCategories,
-  inDbeRange,
-  familyDose,
-  cliffEdgeCheckOf,
-  withCliffEdgeStatus,
-  withCliffEdgeBasis,
   targetAnchors,
-  targetFrequencyAt,
-  targetDoseAt,
   fcFamilies,
-  integratedRiskMetrics,
-  contributionMetrics,
-  contributionsBy,
-  initiatingEventGroups,
-  hazardGroupOf,
-  withHazardAssignment,
-  curveMeasures,
   exceedanceCurve,
-  withAggregation,
-  reviewScopeItems,
-  detailNoteOf,
-  withDetailNote,
-  aggregationIssues,
-  NOT_ATTRIBUTED,
-  NOT_RECORDED,
-  NOT_ASSIGNED,
-  breakdownItems,
-  breakdownSignificance,
-  absoluteBar,
-  significantLbes,
-  shortMetricLabel,
-  handoffTargets,
-  handoffEntryOf,
-  handoffLevelOf,
-  withHandoffEntry,
-  handoffMessageOf,
-  withHandoffMessage,
-  withHandoffSent,
-  handoffReceiverOf,
-  handoffChangeCount,
-  withHandoffsUpdated,
-  handoffIssues,
-  handoffReceipts,
-  HANDOFF_RECEIVERS,
-  contributorValues,
-  contributorTypeLabel,
-  isSscType,
-  sscContributors,
-  sscOf,
-  withSscAssignment,
-  sscGroups,
-  importanceRows,
-  nextId,
   registerCandidates,
-  screeningCandidates,
-  sharedReleaseCategories,
-  groupingIssues,
-  registerIssues,
-  analysisTotalOf,
-  propagateTotals,
-  PROPAGATION_SAMPLES,
+  uncertaintySourceRows,
+  plantTotals,
+  causesOf,
+  sampledFrequencies,
+  uncertaintyCauses,
+  causeScales,
+  sensitivityCauses,
+  sensitivityRows,
+  caseRows,
+  familyBasicEvents,
+  withBasicEventAdded,
+  withBasicEventPatched,
+  withBasicEventRemoved,
+  importanceFamilyOf,
+  withImportanceAdded,
+  withImportanceEdited,
+  importanceInFamily,
+  importanceWithValue,
+  withImportanceRemoved,
   compiledById,
   lognormalBounds,
-  type ScopeRowView,
-  type ScopeState,
-  type ScopeSummary,
   type CriteriaIssues,
   type CriteriaReview,
-  type RiInputFinding,
-  type RiFindingSeverity,
-  type RiLeftover,
+  type RiInputProblem,
+  type RiInputCard,
   type RiLinkedRows,
   type RiRegisterCandidate,
   type RiRegisterWorkbook,
-  type RiScreenCandidate,
-  type RiScreeningWorkbook,
-  type RiCategory,
   type RiFamilyCategory,
-  type RiFamilyDose,
   type RiFcFamily,
-  type RiMargin,
-  type RiIntegratedMetric,
-  type RiContributionDimension,
-  type RiContributionRow,
-  type RiExceedanceCurve,
-  type RiBreakdownItem,
+  type RiCurvePoint,
   type RiBreakdownId,
-  type RiRanked,
-  type RiSscGroup,
-  type RiImportanceRow,
-  type RiPropagated,
-  type RiHandoffTarget,
-  type RiHandoffEntry,
-  type RiHandoffGroup,
-  type RiHandoffReceiver,
-  type RiReceipt,
-  type RiReceiptRow,
-  type MeasureNeeds,
-  type MeasureRcCheck,
+  type RiPlantTotal,
+  type RiCause,
+  type RiCausePart,
+  type RiSampledFrequencies,
+  type RiUncertaintyCause,
+  type RiUncertaintyCauseId,
+  type RiUncertaintyRow,
+  type RiSensitivityRow,
+  type RiCaseRow,
+  type RiMeasureSource,
+  type RiMeasureRoleSpec,
   type CommentView,
   type CcScore,
 };

@@ -629,6 +629,7 @@ export interface RiInputSequence {
   endState: EndState;
   releaseCategoryId?: string;
   reactorSourceCombinations: string[];
+  familyShare?: number;
   frequencySource?: RiFrequencySource;
   imported?: RiFrequencyStats;
   frequency?: RiFrequencyStats;
@@ -781,15 +782,19 @@ export interface RiskIntegration extends TechnicalElement<TechnicalElementTypes.
 
 export type RiMeasureRole = "EAB_DOSE" | "EARLY_FATALITY_RISK" | "LATENT_CANCER_RISK";
 
+export type RiMeasureResultsFrom = { kind: "RC"; metricId: string } | { kind: "TYPED" };
+
 export interface ConsequenceMeasure {
   name: string;
   description?: string;
   role?: RiMeasureRole;
   quantity?: RcMetricQuantity;
   customUnit?: string;
+  unit?: string;
   receptor?: RcMetricReceptor;
   window?: RcMetricWindow;
   protectiveActionsCredited?: boolean;
+  resultsFrom?: RiMeasureResultsFrom;
 }
 
 export interface ExampleDocumentRef {

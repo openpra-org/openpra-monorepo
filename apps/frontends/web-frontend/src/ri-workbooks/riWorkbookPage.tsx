@@ -41,7 +41,6 @@ const STEP_SR_HINT: Record<string, string | undefined> = {
   integrate: "RI-B2",
   aggregate: "RI-B3",
   uncertainty: "RI-C1",
-  handoff: "RI-D1",
 };
 
 interface RiExampleResponse {

@@ -12,6 +12,9 @@ import {
 } from "docx";
 import type { WorkbookLinkedRevision } from "interfaces-shared-types/workbooks";
 import { type RiskIntegration } from "interfaces-mef-types/ri/risk-integration";
+import { uncertaintySourceRows } from "./riSelectors";
+import { ELEMENT_CODE_BY_TYPE } from "./riViewData";
+import { type RiUpstream } from "./riWorkbookContext";
 
 function heading(text: string, level: (typeof HeadingLevel)[keyof typeof HeadingLevel]): Paragraph {
   return new Paragraph({ text, heading: level, spacing: { before: 240, after: 120 }, pageBreakBefore: level === HeadingLevel.HEADING_1 });
@@ -53,7 +56,7 @@ function val(v: number | undefined): string {
   return v === undefined ? "n/a" : v.toExponential(1).replace("e", "E");
 }
 
-function buildChildren(a: RiskIntegration, final: boolean): (Paragraph | Table)[] {
+function buildChildren(a: RiskIntegration, final: boolean, upstream: RiUpstream): (Paragraph | Table)[] {
   const out: (Paragraph | Table)[] = [];
   const ccLabel = a.capabilityCategory ?? "N/A";
   const doc = a.documentation;
@@ -129,12 +132,9 @@ function buildChildren(a: RiskIntegration, final: boolean): (Paragraph | Table)[
   out.push(heading("Uncertainty Analysis", HeadingLevel.HEADING_1));
   out.push(para(doc.keyUncertaintySources));
   out.push(dataTable(
-    ["Source", "Originating element", "Impact"],
-    a.modelUncertaintySources.map((u) => [u.name, u.originatingElement, u.impactAssessment]),
+    ["Element", "Uncertainty source", "Effect"],
+    uncertaintySourceRows(a, upstream).map(({ source, effect }) => [ELEMENT_CODE_BY_TYPE[source.originatingElement] ?? "RI", source.name, effect]),
   ));
-  for (const u of a.uncertaintyAnalyses) {
-    out.push(para(`${u.name}: ${u.description ?? ""} Propagation: ${u.propagationMethod}.`));
-  }
 
   out.push(heading("Sensitivity Analyses", HeadingLevel.HEADING_1));
   for (const s of a.sensitivityStudies ?? []) out.push(bullet(`${s.name ?? "Sensitivity study"}: ${s.results ?? ""}`));
@@ -169,8 +169,8 @@ function linkedSection(linked: readonly WorkbookLinkedRevision[]): (Paragraph | 
   ];
 }
 
-async function generateRiReport(ri: RiskIntegration, final: boolean, linked: readonly WorkbookLinkedRevision[] = []): Promise<void> {
-  const doc = new Document({ sections: [{ children: [...buildChildren(ri, final), ...linkedSection(linked)] }] });
+async function generateRiReport(ri: RiskIntegration, final: boolean, upstream: RiUpstream, linked: readonly WorkbookLinkedRevision[] = []): Promise<void> {
+  const doc = new Document({ sections: [{ children: [...buildChildren(ri, final, upstream), ...linkedSection(linked)] }] });
   const blob = await Packer.toBlob(doc);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

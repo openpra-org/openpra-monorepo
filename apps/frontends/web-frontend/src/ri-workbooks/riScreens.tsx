@@ -1,24 +1,20 @@
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { WorkbookInput, WorkbookTextarea } from "../workbooks/commitOnDeactivateFields";
+import { RiSignButton } from "./riSignButton";
 import { importedSections } from "interfaces-mef-types/technical-element-handoff";
 import { withEndStateCatalog } from "interfaces-mef-types/es/es-end-states";
 import { type EventSequenceAnalysis } from "interfaces-mef-types/es/event-sequence-analysis";
-import { COUNT_VIEW, TEXT_VIEW, useWorkbookView } from "../workbooks/workbookViewMemory";
-import { Fragment, JSX, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type EventSequenceQuantification } from "interfaces-mef-types/esq/event-sequence-quantification";
+import { COUNT_VIEW, TEXT_VIEW, jsonView, useWorkbookView } from "../workbooks/workbookViewMemory";
+import { Fragment, JSX, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 import {
   PUBLISHED_REPORTING_FLOORS,
   PUBLISHED_RI_CRITERIA,
   type ConsequenceMeasure,
-  type ModelUncertaintySource,
-  type RiskUncertaintyAnalysis,
-  type ScreenedItemLedgerEntry,
   type RiConsequenceStats,
-  type RiFrequencyStats,
   type RiInputConsequence,
-  type RiInputContributor,
-  type RiInputImportance,
   type RiInputFamily,
-  type RiInputs,
   type RiInputSequence,
   type RiskIntegration,
   type RiAbsoluteCriteria,
@@ -29,55 +25,31 @@ import {
   type RiRelativeCriteria,
   type RiStatistic,
 } from "interfaces-mef-types/ri/risk-integration";
-import { type RcMetricQuantity, type RcMetricReceptor, type RcMetricWindow, type RcMetricWindowStart } from "interfaces-mef-types/rc/metrics";
+import { type RcMetricQuantity } from "interfaces-mef-types/rc/metrics";
 import { EndState } from "interfaces-mef-types/core/events";
-import { type SensitivityStudy } from "interfaces-mef-types/core/shared-patterns";
-import {
-  rcMetricDurationText,
-  rcMetricQuantityLabels,
-  rcMetricReceptorLabels,
-  rcMetricUnit,
-  rcMetricWindowStartLabels,
-  rcMetricWindowUnit,
-  rcMetricWindowUnits,
-  rcMetricWindowValue,
-  rcOrdinal,
-  type RcMetricWindowUnit,
-} from "interfaces-shared-types/rc-workbooks/metrics";
-import { RIIcon } from "./riIcons";
-import {
-  CHAR_LEVEL_OPTIONS,
-  CONSIDERED_OPTIONS,
-  DrawerHead,
-  ELEMENT_CODE_OPTIONS,
-  ELEMENT_OPTIONS,
-  EVAL_SCOPE_OPTIONS,
-  EVAL_TYPE_OPTIONS,
-  SCREENED_ITEM_TYPE_OPTIONS,
-  labelOf,
-} from "./riFields";
-import { TechnicalElementTypes } from "interfaces-mef-types/technical-element";
-import { RiProvenanceChip, RiTabs, sciText, shareText } from "./riShared";
-import { useRiWorkbook } from "./riWorkbookContext";
+import { rcOrdinal } from "interfaces-shared-types/rc-workbooks/metrics";
+import { DrawerHead } from "./riFields";
+import { RiTabs, sciText, shareText } from "./riShared";
+import { useRiWorkbook, type RiUpstream } from "./riWorkbookContext";
+import { loadLinkedEsqUncertainty } from "./riWorkbookApi";
+import { chainCategories, chainResult, riChain } from "./riChain";
 import {
   APPLICATION_TYPES,
-  CLIFF_EDGE_STATUSES,
   CUMULATIVE_TARGET_SPECS,
   FC_ANCHOR_SPECS,
-  MEASURE_QUANTITY_LABELS,
-  ELEMENT_CODE_BY_TYPE,
-  REGISTER_SIDE,
   MEASURE_ROLE_SPECS,
-  MEASURE_WINDOW_START_LABELS,
   NEI_SET_LABEL,
   CRITERIA_SET_SHORT,
+  REPORTING_FLOOR_LABEL,
+  REPORTING_FLOOR_SOURCE,
+  TYPED_RESULTS_LABEL,
   RELATIVE_CRITERIA_SPECS,
   RELATIVE_SET_LABEL,
   RI_CRITERIA_SPECS,
   RI_CRITERIA_SUBTABS,
   RI_LINK_CODES,
   RI_LINK_ROUTES,
-  RI_SCOPE_ASPECTS,
+  RI_SOURCE_SECTIONS,
   RI_STATISTICS,
   RI_STATISTIC_SHORT,
   exampleLinkLabel,
@@ -90,88 +62,73 @@ import {
 import {
   anchorChanged,
   appTypeFromMef,
-  consequenceEdited,
-  consequenceKey,
-  frequencyEdited,
-  cloneConsequenceStats,
-  riInputChecks,
-  withLeftoverRemoved,
-  withFrequencyStat,
-  withInputs,
-  familyCategories,
-  familyDose,
-  inDbeRange,
-  cliffEdgeCheckOf,
-  withCliffEdgeBasis,
-  withCliffEdgeStatus,
   fcFamilies,
   targetAnchors,
-  integratedRiskMetrics,
-  contributionMetrics,
-  contributionsBy,
-  initiatingEventGroups,
-  hazardGroupOf,
-  withHazardAssignment,
-  curveMeasures,
   exceedanceCurve,
-  withAggregation,
-  reviewScopeItems,
-  detailNoteOf,
-  withDetailNote,
-  aggregationIssues,
-  NOT_ATTRIBUTED,
-  NOT_RECORDED,
-  NOT_ASSIGNED,
-  breakdownItems,
-  breakdownSignificance,
-  shortMetricLabel,
-  absoluteBar,
-  metricCoverage,
-  withInputsCreated,
-  withFamilyRenamed,
   withSequenceRenamed,
-  withSequenceFamily,
-  withUnavailableReason,
-  measuresWithoutResults,
-  unavailableReasonOf,
+  riInputProblems,
+  resultKey,
+  sequenceCodeFree,
+  withTypedFamilyAdded,
+  withFamilyPatched,
+  withFamilyFrequency,
+  withFamilyRemoved,
+  withTypedSequenceAdded,
+  withSequencePatched,
+  withSequenceShare,
+  withSequenceRemoved,
+  withTypedResult,
+  type RiInputProblem,
   remPerUnit,
-  countedItems,
-  contributorValues,
-  contributorTypeLabel,
-  isSscType,
-  sscContributors,
-  sscOf,
-  withSscAssignment,
-  sscGroups,
-  importanceRows,
-  nextId,
-  sharedReleaseCategories,
-  groupingIssues,
-  registerIssues,
-  analysisTotalOf,
-  propagateTotals,
-  PROPAGATION_SAMPLES,
+  measureUnitOf,
+  statsInUnit,
+  withRoleUnit,
+  withMeasureUnit,
+  plantTotals,
+  causesOf,
+  sampledFrequencies,
+  uncertaintyCauses,
+  causeScales,
+  sensitivityCauses,
+  sensitivityRows,
+  caseRows,
+  familyBasicEvents,
+  withBasicEventAdded,
+  withBasicEventPatched,
+  withBasicEventRemoved,
+  importanceFamilyOf,
+  withImportanceAdded,
+  withImportanceEdited,
+  importanceInFamily,
+  importanceWithValue,
+  withImportanceRemoved,
   type RiBreakdownId,
-  type RiIntegratedMetric,
-  type RiContributionDimension,
-  type RiExceedanceCurve,
+  type RiCause,
+  type RiCausePart,
+  type RiCaseRow,
+  type RiSampledFrequencies,
+  type RiSensitivityRow,
+  type RiUncertaintyCause,
+  type RiUncertaintyCauseId,
+  type RiCurvePoint,
+  type RiPlantTotal,
   type RiFcFamily,
-  type RiMargin,
-  type RiCategory,
   type RiFamilyCategory,
-  type RiFamilyDose,
-  type RiFindingSeverity,
-  type RiInputFinding,
   applicationContextOf,
-  measureFromPreset,
-  measureIssues,
-  measureNeeds,
-  measureRcCheck,
-  measureRoleIssues,
+  measureNameFree,
+  measureSourceOf,
+  measuresInUse,
+  rcMetricsToAdd,
+  roleMeasureOf,
+  roleRcMetrics,
+  withMeasureRemoved,
+  withMeasureRenamed,
+  withRcMeasureAdded,
+  withRoleResultsFrom,
+  withTypedMeasureAdded,
   withFrequencyFloor,
   withFrequencyJustification,
   criteriaIssues,
-  criteriaReview,
   criteriaSetOf,
   nextAnchor,
   nextCriterion,
@@ -181,21 +138,13 @@ import {
   withAbsoluteField,
   withRelativeCriteria,
   withRelativeField,
-  scopeRowsView,
-  scopeLinked,
-  scopeSummaryOf,
   applicationCriteriaReview,
   reportingFloorIssue,
-  withModuleAdded,
-  withScopeReason,
-  withScopeState,
-  type ScopeRowView,
-  type ScopeState,
 } from "./riSelectors";
-import { loadRiLinkReplacement, riRowsReplacedByLink, riScreenedItemLink, riUncertaintyLink, withScreenedItemLinked, withUncertaintyLinked } from "./riLinkedData";
+import { loadRiLinkReplacement, riRowsReplacedByLink } from "./riLinkedData";
 
 interface RiDrawerContext {
-  kind: "criteria" | "scope" | "measure" | "inputFamily" | "inputSequence" | "inputConsequence" | "inputContributor" | "inputImportance" | "inputGap" | "cliffEdge" | "aggregationNote" | "sscAssignment" | "uncertaintySource" | "screenedItem" | "uncertaintyAnalysis" | "sensitivityStudy";
+  kind: "criteria";
   id: string;
 }
 
@@ -269,7 +218,7 @@ function RiSourcesCard(): JSX.Element {
       <div className="poscard__head"><WorkbookSectionHeading title="Sources" level={3} /></div>
       <table className="postable ri-rowtable ri-sources" aria-label="Sources">
         <thead>
-          <tr><th>Element</th><th>Workbook</th><th>RI reads</th><th><span className="riscope__sr-only">Open</span></th></tr>
+          <tr><th>Element</th><th>Workbook</th><th>RI reads</th><th><span className="ri-sr-only">Open</span></th></tr>
         </thead>
         <tbody>
           {RI_LINK_CODES.map((code) => {
@@ -301,7 +250,7 @@ function RiSourcesCard(): JSX.Element {
                     {unavailable && <span className="ricriteria__error" role="alert">Linked workbook unavailable</span>}
                   </td>
                   <td className="ri-sources__reads">
-                    {importedSections("RI", code).map((section) => <span key={section.key} className="wbhandoff__chip posmono">{section.name}</span>)}
+                    {importedSections("RI", code).filter((section) => RI_SOURCE_SECTIONS[code].includes(section.key)).map((section) => <span key={section.key} className="wbhandoff__chip posmono">{section.name}</span>)}
                   </td>
                   <td className="ri-sources__open">
                     {linked !== undefined && <a className="posnav__btn posnav__btn--sm" href={`${RI_LINK_ROUTES[code]}/${linked.id}`} target="_blank" rel="noopener noreferrer">Open</a>}
@@ -373,142 +322,10 @@ function DecisionCard({ appType, setAppType, openDrawer }: {
   );
 }
 
-function RiScopeCard({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri, upstream } = useRiWorkbook();
-  return (
-    <div className="poscard">
-      <div className="poscard__head"><WorkbookSectionHeading title="Scope" level={3} /></div>
-      <table className="postable ri-rowtable ri-scope-summary" aria-label="Scope">
-        <thead><tr><th>Item</th><th>Included</th><th>Not included</th></tr></thead>
-        <tbody>
-          {RI_SCOPE_ASPECTS.map((a) => {
-            const summary = scopeSummaryOf(scopeRowsView(ri, upstream, a.aspect));
-            return (
-              <tr key={a.aspect}>
-                <td><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "scope", id: a.aspect })}>{a.label}</button></td>
-                <td className="ri-rowtable__wrap">{summary.included}</td>
-                <td>{summary.notIncluded}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function ScopeDrawer({ aspect, onClose }: { aspect: string; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
-  const [moduleName, setModuleName] = useState("");
-  const spec = RI_SCOPE_ASPECTS.find((a) => a.aspect === aspect);
-  if (spec === undefined) return null;
-  const scopeAspect = spec.aspect;
-  const rows = scopeRowsView(ri, upstream, scopeAspect);
-  const isModule = scopeAspect === "MODULE";
-  const linked = scopeLinked(upstream, scopeAspect);
-  const multiReactor = upstream.esq?.modelIntegration?.multiReactorSequencesIncluded;
-
-  function onState(row: ScopeRowView, next: ScopeState): void {
-    if (!editable) return;
-    mutateRi((draft) => withScopeState(draft, scopeAspect, row, next));
-  }
-  function onReason(row: ScopeRowView, reason: string): void {
-    if (!editable) return;
-    mutateRi((draft) => withScopeReason(draft, scopeAspect, row, reason));
-  }
-  function onAddModule(): void {
-    if (!editable || moduleName.trim().length === 0) return;
-    mutateRi((draft) => withModuleAdded(draft, moduleName));
-    setModuleName("");
-  }
-
-  return (
-    <>
-      <DrawerHead title={spec.label} onClose={onClose} />
-      <div className="modal__body ri-scope-window">
-        <table className={`postable riscope__table${isModule ? " riscope__table--modules" : ""}`} aria-label={spec.label}>
-          <thead>
-            <tr>
-              <th>{isModule ? "Module" : "Item"}</th>
-              <th>Included</th>
-              <th>Reason for exclusion</th>
-              {isModule && <th><span className="riscope__sr-only">Actions</span></th>}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
-              <tr><td colSpan={isModule ? 4 : 3} className="riscope__empty">{isModule ? "No reactor modules recorded." : "Nothing recorded yet."}</td></tr>
-            )}
-            {rows.map((row) => {
-              const reasonMissing = row.state === "excluded" && row.reason.trim().length === 0;
-              return (
-                <tr key={row.key}>
-                  <td><strong>{row.label}</strong>{row.detail !== undefined && <span className="riscope__hint">{row.detail}</span>}</td>
-                  <td>
-                    {linked ? (row.state === "included" ? "Yes" : "No") : (
-                      <select
-                        className="posfield__select"
-                        aria-label={`${row.label} inclusion`}
-                        value={row.state}
-                        disabled={!editable}
-                        onChange={(e) => onState(row, e.target.value === "included" ? "included" : e.target.value === "excluded" ? "excluded" : "unset")}
-                      >
-                        {!isModule && <option value="unset">Not set</option>}
-                        <option value="included">Included</option>
-                        <option value="excluded">Excluded</option>
-                      </select>
-                    )}
-                  </td>
-                  <td>
-                    {linked ? (row.state !== "included" && row.reason.trim().length > 0 ? row.reason : "—") : row.state === "excluded" ? (
-                      <>
-                        <WorkbookInput
-                          className="posfield__input"
-                          aria-label={`${row.label} exclusion reason`}
-                          aria-invalid={reasonMissing}
-                          value={row.reason}
-                          disabled={!editable}
-                          onChange={(e) => onReason(row, e.target.value)}
-                        />
-                        {reasonMissing && <span className="riscope__error" role="alert">Reason required</span>}
-                      </>
-                    ) : "—"}
-                  </td>
-                  {isModule && (
-                    <td>
-                      {editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => onState(row, "unset")}>Remove</button>}
-                    </td>
-                  )}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {isModule && editable && (
-          <div className="riscope__add">
-            <WorkbookInput
-              className="posfield__input"
-              aria-label="New reactor module"
-              placeholder="e.g. Reactor module 1"
-              value={moduleName}
-              onChange={(e) => setModuleName(e.target.value)}
-            />
-            <button type="button" className="posnav__btn posnav__btn--sm" disabled={moduleName.trim().length === 0} onClick={onAddModule}><RIIcon.Plus /> Add module</button>
-          </div>
-        )}
-        {isModule && multiReactor !== undefined && (
-          <p className="posmuted riscope__note">{multiReactor ? "The linked ESQ model includes multi-reactor sequences." : "The linked ESQ model covers a single reactor."}</p>
-        )}
-      </div>
-      <FormFoot onClose={onClose} />
-    </>
-  );
-}
-
 interface CriterionRowModel {
   id: string;
   label: string;
-  hint: string;
+  hint?: string;
   value: JSX.Element;
   published: string;
   changed: boolean;
@@ -571,64 +388,105 @@ function CriterionStatistic({ label, value, percentilesOnly, disabled, onCommit 
   );
 }
 
+function unbrokenHyphens(text: string): string {
+  return text.split("-").join("\u2011");
+}
+
 function CriteriaTable({ label, rows, editable }: { label: string; rows: CriterionRowModel[]; editable: boolean }): JSX.Element {
+  const fieldId = useId();
   return (
-    <div className="ricriteria__table-wrap">
-      <table className="postable ricriteria__table" aria-label={label}>
-        <thead><tr><th>Criterion</th><th>Value</th><th>Published</th><th>Justification</th></tr></thead>
-        <tbody>
-          {rows.map((row) => {
-            const missing = row.changed && row.justification.trim().length === 0;
-            return (
-              <tr key={row.id}>
-                <td><strong>{row.label}</strong><span className="ricriteria__hint">{row.hint}</span></td>
-                <td>
-                  {row.value}
-                  {row.issue !== undefined && <span className="ricriteria__error" role="alert">{row.issue}</span>}
-                </td>
-                <td className="ricriteria__published">{row.published}</td>
-                <td>
-                  {row.changed ? (
-                    <>
+    <table className="postable ricriteria__table" aria-label={label}>
+      <thead><tr><th>Criterion</th><th>Value</th></tr></thead>
+      <tbody>
+        {rows.map((row) => {
+          const missing = row.changed && row.justification.trim().length === 0;
+          const justificationId = `${fieldId}-${row.id}`;
+          return (
+            <tr key={row.id}>
+              <td><strong>{unbrokenHyphens(row.label)}</strong>{row.hint !== undefined && <span className="ricriteria__hint">{row.hint}</span>}</td>
+              <td>
+                {row.value}
+                {row.issue !== undefined && <span className="ricriteria__error" role="alert">{row.issue}</span>}
+                {row.changed && (
+                  <div className="ricriteria__changed">
+                    <span>Published: {row.published}</span>
+                    <div className="ricriteria__justification">
+                      <label className="posfield__label" htmlFor={justificationId}>Justification</label>
                       <WorkbookInput
+                        id={justificationId}
                         className="posfield__input"
-                        aria-label={`${row.label} justification`}
                         aria-invalid={missing}
                         value={row.justification}
                         disabled={!editable}
                         onChange={(e) => row.onJustification(e.target.value)}
                       />
-                      {missing && <span className="ricriteria__error" role="alert">Justification required</span>}
-                    </>
-                  ) : "—"}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                    </div>
+                    {missing && <span className="ricriteria__error" role="alert">Justification required</span>}
+                  </div>
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function reportingFloorRow(ri: RiskIntegration, editable: boolean, mutateRi: (fn: (draft: RiskIntegration) => RiskIntegration) => void, hint?: string): CriterionRowModel {
+  const thresholds = ri.reportingThresholds;
+  const published = PUBLISHED_REPORTING_FLOORS.minimumReportingFrequencyPerPlantYear;
+  function mutate(fn: (draft: RiskIntegration) => RiskIntegration): void {
+    if (editable) mutateRi(fn);
+  }
+  return {
+    id: "minimum-reporting-frequency",
+    label: REPORTING_FLOOR_LABEL,
+    hint,
+    value: <CriterionNumber label={REPORTING_FLOOR_LABEL} value={thresholds.minimumReportingFrequencyPerPlantYear} unit="per plant-year" format="sci" disabled={!editable} onCommit={(v) => mutate((d) => withFrequencyFloor(d, v))} />,
+    published: `${sciText(published)} per plant-year`,
+    changed: thresholds.minimumReportingFrequencyPerPlantYear !== published,
+    justification: thresholds.frequencyJustification ?? "",
+    issue: reportingFloorIssue(thresholds),
+    onJustification: (text) => mutate((d) => withFrequencyJustification(d, text)),
+  };
+}
+
+function withPublishedCriteria(ri: RiskIntegration, appType: AppTypeId): RiskIntegration {
+  const set = criteriaSetOf(ri);
+  const criteriaSet = appType === "baseline_risk"
+    ? { ...set, relative: PUBLISHED_RI_CRITERIA.relative }
+    : { ...set, absolute: PUBLISHED_RI_CRITERIA.absolute };
+  return withFrequencyFloor({ ...ri, criteriaSet }, PUBLISHED_REPORTING_FLOORS.minimumReportingFrequencyPerPlantYear);
+}
+
+function CriteriaDocument({ appType }: { appType: AppTypeId }): JSX.Element {
+  const { ri, editable, mutateRi } = useRiWorkbook();
+  const review = applicationCriteriaReview(ri, appType);
+  return (
+    <div className="ricriteria__doc">
+      <span>{appType === "baseline_risk" ? RELATIVE_SET_LABEL : NEI_SET_LABEL}</span>
+      {editable && review.changed > 0 && (
+        <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => mutateRi((draft) => withPublishedCriteria(draft, appType))}>Restore published values</button>
+      )}
     </div>
   );
 }
 
-function AbsoluteCriteriaCard(): JSX.Element {
+function AbsoluteCriteria(): JSX.Element {
   const { ri, editable, mutateRi } = useRiWorkbook();
-  const [sub, setSub] = useState<RiCriteriaSubTab>("target");
+  const [savedSub, setSub] = useWorkbookView<string>("application.criteria.tab", "target", TEXT_VIEW);
+  const sub: RiCriteriaSubTab = RI_CRITERIA_SUBTABS.find((t) => t.id === savedSub)?.id ?? "target";
   const tabId = useId();
   const set = criteriaSetOf(ri);
   const a = set.absolute;
   const published = PUBLISHED_RI_CRITERIA.absolute;
   const issues = criteriaIssues(set);
-  const review = criteriaReview(set, "fixed_risk_target");
   const dis = !editable;
 
   function patch(fn: (criteria: RiResolvedAbsoluteCriteria) => RiResolvedAbsoluteCriteria): void {
     if (!editable) return;
     mutateRi((draft) => withAbsoluteCriteria(draft, fn));
-  }
-  function restore(): void {
-    if (!editable) return;
-    mutateRi((draft) => ({ ...draft, criteriaSet: { ...criteriaSetOf(draft), absolute: PUBLISHED_RI_CRITERIA.absolute } }));
   }
 
   function specRow(spec: RiCriterionSpec): CriterionRowModel {
@@ -673,10 +531,10 @@ function AbsoluteCriteriaCard(): JSX.Element {
     return {
       id: `anchor-${index}`,
       label,
-      hint: spec?.source ?? "",
+      hint: spec?.source,
       value: (
         <span className="ricriteria__pair">
-          <CriterionNumber label={`${label} dose`} value={anchor.doseRem} unit="rem" disabled={dis} onCommit={(v) => setAnchor(index, (item) => nextAnchor({ ...item, doseRem: v }, index))} />
+          <CriterionNumber label={`${label} dose`} value={anchor.doseRem} unit="rem at" disabled={dis} onCommit={(v) => setAnchor(index, (item) => nextAnchor({ ...item, doseRem: v }, index))} />
           <CriterionNumber label={`${label} frequency`} value={anchor.frequencyPerPlantYear} unit="per plant-year" format="sci" disabled={dis} onCommit={(v) => setAnchor(index, (item) => nextAnchor({ ...item, frequencyPerPlantYear: v }, index))} />
         </span>
       ),
@@ -691,7 +549,6 @@ function AbsoluteCriteriaCard(): JSX.Element {
   const targetRows: CriterionRowModel[] = a.cumulativeTargets.map((target) => {
     const spec = CUMULATIVE_TARGET_SPECS[target.id];
     const pub = published.cumulativeTargets.find((t) => t.id === target.id);
-    const threshold = (target.limitPerPlantYear * a.sscCumulativePercent.value) / 100;
     function setTarget(next: (item: RiCumulativeTarget) => RiCumulativeTarget): void {
       patch((x) => ({ ...x, cumulativeTargets: x.cumulativeTargets.map((item) => (item.id === target.id ? next(item) : item)) }));
     }
@@ -699,12 +556,7 @@ function AbsoluteCriteriaCard(): JSX.Element {
       id: target.id,
       label: spec.label,
       hint: `${spec.receptor} · ${spec.source}`,
-      value: (
-        <>
-          <CriterionNumber label={`${spec.label} limit`} value={target.limitPerPlantYear} unit="per plant-year" format="sci" disabled={dis} onCommit={(v) => setTarget((item) => nextTarget({ ...item, limitPerPlantYear: v }))} />
-          <span className="ricriteria__derived">SSC threshold {sciText(threshold)} per plant-year</span>
-        </>
-      ),
+      value: <CriterionNumber label={`${spec.label} limit`} value={target.limitPerPlantYear} unit="per plant-year" format="sci" disabled={dis} onCommit={(v) => setTarget((item) => nextTarget({ ...item, limitPerPlantYear: v }))} />,
       published: pub === undefined ? "—" : `${sciText(pub.limitPerPlantYear)} per plant-year`,
       changed: targetChanged(target),
       justification: target.justification ?? "",
@@ -714,39 +566,38 @@ function AbsoluteCriteriaCard(): JSX.Element {
   });
 
   const specRows = RI_CRITERIA_SPECS[sub].map(specRow);
-  const rows = sub === "target" ? [...anchorRows, ...specRows] : sub === "cumulative" ? [...targetRows, ...specRows] : specRows;
+  const rows = sub === "target"
+    ? [...anchorRows, ...specRows]
+    : sub === "cumulative"
+      ? [...targetRows, ...specRows]
+      : sub === "categories" ? [...specRows, reportingFloorRow(ri, editable, mutateRi, REPORTING_FLOOR_SOURCE)] : specRows;
   const subLabel = RI_CRITERIA_SUBTABS.find((t) => t.id === sub)?.label ?? "";
 
   return (
-    <div className="poscard">
-      <div className="poscard__head">
-        <WorkbookSectionHeading title="Absolute criteria" level={3} />
-        {editable && review.changed > 0 && <button type="button" className="posnav__btn posnav__btn--sm" onClick={restore}>Restore published values</button>}
+    <div className="ricriteria__split">
+      <div className="ricriteria__side">
+        <RiTabs label="Criteria set sections" tabs={RI_CRITERIA_SUBTABS} active={sub} onChange={setSub} idBase={tabId} className="ri-subtabs" />
+        <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${sub}`} tabIndex={0}>
+          <CriteriaTable label={subLabel} rows={rows} editable={editable} />
+        </div>
       </div>
-      <div className="ricriteria__set"><span className="posfield__label">Published set</span><span>{NEI_SET_LABEL}</span></div>
-      <RiTabs label="Criteria set sections" tabs={RI_CRITERIA_SUBTABS} active={sub} onChange={setSub} idBase={tabId} className="ri-subtabs" />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${sub}`} tabIndex={0}>
-        <CriteriaTable label={subLabel} rows={rows} editable={editable} />
+      <div className="ricriteria__side">
+        <FcTargetPreview criteria={a} />
       </div>
     </div>
   );
 }
 
-function RelativeCriteriaCard(): JSX.Element {
+function RelativeCriteria(): JSX.Element {
   const { ri, editable, mutateRi } = useRiWorkbook();
   const set = criteriaSetOf(ri);
   const r = set.relative;
   const published = PUBLISHED_RI_CRITERIA.relative;
   const issues = criteriaIssues(set);
-  const review = criteriaReview(set, "baseline_risk");
 
   function patch(fn: (criteria: RiRelativeCriteria) => RiRelativeCriteria): void {
     if (!editable) return;
     mutateRi((draft) => withRelativeCriteria(draft, fn));
-  }
-  function restore(): void {
-    if (!editable) return;
-    mutateRi((draft) => ({ ...draft, criteriaSet: { ...criteriaSetOf(draft), relative: PUBLISHED_RI_CRITERIA.relative } }));
   }
 
   const rows: CriterionRowModel[] = RELATIVE_CRITERIA_SPECS.map((spec) => {
@@ -755,7 +606,6 @@ function RelativeCriteriaCard(): JSX.Element {
     return {
       id: key,
       label: spec.label,
-      hint: RELATIVE_SET_LABEL,
       value: <CriterionNumber label={spec.label} value={current.value} unit={spec.unit} disabled={!editable} onCommit={(v) => patch((x) => withRelativeField(x, key, nextCriterion(x[key], v, published[key].value)))} />,
       published: withUnit(String(published[key].value), spec.unit),
       changed: current.value !== published[key].value,
@@ -765,16 +615,7 @@ function RelativeCriteriaCard(): JSX.Element {
     };
   });
 
-  return (
-    <div className="poscard">
-      <div className="poscard__head">
-        <WorkbookSectionHeading title="Relative criteria" level={3} />
-        {editable && review.changed > 0 && <button type="button" className="posnav__btn posnav__btn--sm" onClick={restore}>Restore published values</button>}
-      </div>
-      <div className="ricriteria__set"><span className="posfield__label">Published set</span><span>{RELATIVE_SET_LABEL}</span></div>
-      <CriteriaTable label="Relative criteria" rows={rows} editable={editable} />
-    </div>
-  );
+  return <CriteriaTable label="Relative criteria" rows={[...rows, reportingFloorRow(ri, editable, mutateRi)]} editable={editable} />;
 }
 
 interface FcPoint {
@@ -899,171 +740,139 @@ function FcTargetPreview({ criteria }: { criteria: RiAbsoluteCriteria }): JSX.El
   );
 }
 
-function ReportingFloorCard(): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const t = ri.reportingThresholds;
-  const published = PUBLISHED_REPORTING_FLOORS.minimumReportingFrequencyPerPlantYear;
-  const changed = t.minimumReportingFrequencyPerPlantYear !== published;
-  const issue = reportingFloorIssue(t);
-  const justification = t.frequencyJustification ?? "";
-  const justificationMissing = changed && justification.trim().length === 0;
-
-  function mutate(fn: (draft: RiskIntegration) => RiskIntegration): void {
-    if (!editable) return;
-    mutateRi(fn);
-  }
-
-  return (
-    <div className="poscard">
-      <div className="poscard__head"><WorkbookSectionHeading title="Minimum reporting frequency" level={3} /></div>
-      <div className="ri-floor">
-        <CriterionNumber label="Minimum reporting frequency" value={t.minimumReportingFrequencyPerPlantYear} unit="per plant-year" format="sci" disabled={!editable} onCommit={(v) => mutate((d) => withFrequencyFloor(d, v))} />
-        <span className="ri-floor__published">Published: {sciText(published)} per plant-year</span>
-      </div>
-      {issue !== undefined && <span className="ricriteria__error" role="alert">{issue}</span>}
-      {changed && (
-        <div className="ri-floor__justification">
-          <label className="posfield__label" htmlFor={fieldId}>Justification</label>
-          <WorkbookInput
-            id={fieldId}
-            className="posfield__input"
-            aria-invalid={justificationMissing}
-            value={justification}
-            disabled={!editable}
-            onChange={(e) => mutate((d) => withFrequencyJustification(d, e.target.value))}
-          />
-          {justificationMissing && <span className="ricriteria__error" role="alert">Justification required</span>}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function CriteriaDrawer({ onClose }: { onClose: () => void }): JSX.Element {
   const { ri } = useRiWorkbook();
-  const relative = appTypeFromMef(ri) === "baseline_risk";
+  const appType = appTypeFromMef(ri);
   return (
     <>
       <DrawerHead title="Criteria" onClose={onClose} />
       <div className="modal__body ri-criteria-window">
-        {relative ? <RelativeCriteriaCard /> : (
-          <>
-            <AbsoluteCriteriaCard />
-            <div className="poscard">
-              <div className="poscard__head"><WorkbookSectionHeading title="Target preview" level={3} /></div>
-              <FcTargetPreview criteria={criteriaSetOf(ri).absolute} />
-            </div>
-          </>
-        )}
-        <ReportingFloorCard />
+        <CriteriaDocument appType={appType} />
+        {appType === "baseline_risk" ? <RelativeCriteria /> : <AbsoluteCriteria />}
       </div>
       <FormFoot onClose={onClose} />
     </>
   );
 }
 
-const MEASURE_QUANTITIES: RcMetricQuantity[] = [
-  "INDIVIDUAL_DOSE",
-  "INDIVIDUAL_EARLY_FATALITY_RISK",
-  "INDIVIDUAL_LATENT_CANCER_FATALITY_RISK",
-  "POPULATION_DOSE",
-  "LAND_CONTAMINATION_AREA",
-  "ECONOMIC_COST",
-  "CUSTOM",
-];
-
-const MEASURE_RECEPTORS: RcMetricReceptor["kind"][] = ["EAB_MAXIMUM", "DISTANCE_PROFILE", "AVERAGE_BEYOND_EAB", "WITHIN_RADIUS", "OTHER"];
-
-const WINDOW_STARTS: RcMetricWindowStart[] = ["RELEASE_ONSET", "PLUME_ARRIVAL"];
-
-const MILE_KM = 1.609344;
-
-function receptorFor(kind: RcMetricReceptor["kind"], current: RcMetricReceptor | undefined): RcMetricReceptor {
-  const distance = current?.kind === "AVERAGE_BEYOND_EAB" ? current.distanceKm : current?.kind === "WITHIN_RADIUS" ? current.radiusKm : undefined;
-  switch (kind) {
-    case "EAB_MAXIMUM": return { kind };
-    case "DISTANCE_PROFILE": return { kind };
-    case "AVERAGE_BEYOND_EAB": return { kind, distanceKm: distance };
-    case "WITHIN_RADIUS": return { kind, radiusKm: distance };
-    case "OTHER": return { kind, description: current?.kind === "OTHER" ? current.description : "" };
-  }
+function measureLabel(name: string): string {
+  return name.trim().length > 0 ? name : "Unnamed measure";
 }
 
-function distanceText(km: number): string {
-  const miles = km / MILE_KM;
-  const whole = Math.round(miles);
-  return whole > 0 && Math.abs(miles - whole) < 1e-3 ? `${whole} mi` : `${Number(km.toPrecision(3))} km`;
+function MeasureUnit({ measure, label, onCommit }: { measure: ConsequenceMeasure; label: string; onCommit: (unit: string) => void }): JSX.Element {
+  const { ri, editable, upstream } = useRiWorkbook();
+  const { choices, unit } = measureUnitOf(ri, measure, upstream.rc);
+  if (choices.length === 0) return <>{unit}</>;
+  return (
+    <select className="posfield__select" aria-label={`Unit of ${label}`} value={unit} disabled={!editable} onChange={(e) => onCommit(e.target.value)}>
+      {choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+    </select>
+  );
 }
 
-function measureReceptorText(receptor: RcMetricReceptor | undefined): string {
-  if (receptor === undefined) return "Not set";
-  switch (receptor.kind) {
-    case "EAB_MAXIMUM": return "EAB maximum";
-    case "DISTANCE_PROFILE": return "Maximum by distance";
-    case "AVERAGE_BEYOND_EAB": return receptor.distanceKm === undefined ? "Average beyond the EAB" : `Average, EAB to ${distanceText(receptor.distanceKm)}`;
-    case "WITHIN_RADIUS": return receptor.radiusKm === undefined ? "Within a radius" : `Within ${distanceText(receptor.radiusKm)}`;
-    case "OTHER": return receptor.description.trim().length > 0 ? receptor.description : "Other receptors";
-  }
-}
-
-function measureWindowText(window: RcMetricWindow | undefined): string {
-  if (window === undefined) return "Not set";
-  return `${rcMetricDurationText(window.seconds)}, ${MEASURE_WINDOW_START_LABELS[window.start].toLowerCase()}`;
-}
-
-function MeasuresCard({ appType, openDrawer }: { appType: AppTypeId; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
+function LicensingMeasures(): JSX.Element {
   const { ri, editable, mutateRi, upstream } = useRiWorkbook();
   const measures = ri.scopeDefinition.consequenceMeasures;
-  const set = criteriaSetOf(ri);
-  const absolute = appType !== "baseline_risk";
-  const roleProblems = measureRoleIssues(measures, appType);
-  const missingRoles = MEASURE_ROLE_SPECS.filter((r) => !measures.some((m) => m.role === r.id));
+  return (
+    <div className="rimeasures__table-wrap">
+      <table className="postable ri-rowtable rimeasures__table rimeasures__table--roles" aria-label="Consequence measures">
+        <thead><tr><th>Used for</th><th>Results from</th><th>Unit</th></tr></thead>
+        <tbody>
+          {MEASURE_ROLE_SPECS.map((role) => {
+            const measure = roleMeasureOf(measures, role);
+            const source = measureSourceOf(measure, upstream.rc);
+            const metrics = roleRcMetrics(ri, role, upstream.rc);
+            return (
+              <tr key={role.id}>
+                <td>{role.label}</td>
+                <td>
+                  {metrics.length === 0 ? TYPED_RESULTS_LABEL : (
+                    <select
+                      className="posfield__select"
+                      aria-label={`${role.label} results from`}
+                      value={source.kind === "RC" ? source.metric.id : ""}
+                      disabled={!editable}
+                      onChange={(e) => {
+                        const metricId = e.target.value;
+                        mutateRi((draft) => withRoleResultsFrom(draft, role, metricId.length === 0 ? { kind: "TYPED" } : { kind: "RC", metricId }));
+                      }}
+                    >
+                      {metrics.map((m) => <option key={m.id} value={m.id}>{m.name} · RC</option>)}
+                      <option value="">{TYPED_RESULTS_LABEL}</option>
+                    </select>
+                  )}
+                </td>
+                <td><MeasureUnit measure={measure} label={role.label} onCommit={(unit) => mutateRi((draft) => withRoleUnit(draft, role, unit))} /></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
-  function setMeasures(fn: (list: ConsequenceMeasure[]) => ConsequenceMeasure[]): void {
+function RankingMeasures(): JSX.Element {
+  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
+  const measures = ri.scopeDefinition.consequenceMeasures;
+  const metrics = rcMetricsToAdd(ri, upstream.rc);
+  const [choice, setChoice] = useState("");
+  const [rejected, setRejected] = useState(0);
+  const [savedPage, setPage] = useWorkbookView("application.measures.page", 0, COUNT_VIEW);
+  const addId = useId();
+  const picked = metrics.some((m) => m.id === choice) ? choice : "";
+  const total = measures.length;
+  const paged = total > INPUT_PAGE;
+  const page = Math.min(savedPage, pageCount(total) - 1);
+  const first = page * INPUT_PAGE;
+
+  function add(): void {
     if (!editable) return;
-    mutateRi((draft) => ({ ...draft, scopeDefinition: { ...draft.scopeDefinition, consequenceMeasures: fn(draft.scopeDefinition.consequenceMeasures) } }));
+    const metric = metrics.find((m) => m.id === picked);
+    mutateRi((draft) => (metric === undefined ? withTypedMeasureAdded(draft) : withRcMeasureAdded(draft, metric)));
+    setPage(Math.floor(total / INPUT_PAGE));
   }
-  function addMeasure(): void {
+  function rename(index: number, name: string): void {
     if (!editable) return;
-    const index = measures.length;
-    setMeasures((list) => [...list, { name: "" }]);
-    openDrawer({ kind: "measure", id: String(index) });
-  }
-  function addNei(): void {
-    setMeasures((list) => [...list, ...MEASURE_ROLE_SPECS.filter((r) => !list.some((m) => m.role === r.id)).map(measureFromPreset)]);
+    if (!measureNameFree(measures, index, name)) {
+      setRejected((count) => count + 1);
+      return;
+    }
+    mutateRi((draft) => withMeasureRenamed(draft, index, name));
   }
 
   return (
-    <div className="poscard">
-      <div className="poscard__head"><WorkbookSectionHeading title="Consequence measures" level={3} /></div>
-      {measures.length === 0 ? (
+    <>
+      {total === 0 ? (
         <p className="posmuted">No consequence measures yet.</p>
       ) : (
-        <div className="ricriteria__table-wrap">
-          <table className="postable ri-rowtable" aria-label="Consequence measures">
-            <thead>
-              <tr>
-                <th>Measure</th>
-                {absolute && <th>Used for</th>}
-                <th>RC check</th>
-              </tr>
-            </thead>
+        <div className="rimeasures__table-wrap">
+          <table className="postable ri-rowtable rimeasures__table rimeasures__table--list" aria-label="Consequence measures">
+            <thead><tr><th>Measure</th><th>Results from</th><th>Unit</th><th aria-label="Remove" /></tr></thead>
             <tbody>
-              {measures.map((m, index) => {
-                const issues = measureIssues(m);
-                const needs = measureNeeds(m, set, appType);
-                const check = measureRcCheck(m, needs, upstream.rc);
+              {pageRows(measures, page).map((m, offset) => {
+                const index = first + offset;
+                const typed = measureSourceOf(m, upstream.rc).kind === "TYPED";
+                const name = measureLabel(m.name);
                 return (
                   <tr key={index}>
-                    <td className="ri-rowtable__wrap">
-                      <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "measure", id: String(index) })}>
-                        {m.name.trim().length > 0 ? m.name : "Unnamed measure"}
-                      </button>
-                      {issues.length > 0 && <span className="ri-rowtable__note">{issues.length} {issues.length === 1 ? "item" : "items"} to complete</span>}
+                    <td>
+                      {typed ? (
+                        <WorkbookInput
+                          key={`${m.name}:${rejected}`}
+                          className="posfield__input"
+                          aria-label={`Name of measure ${index + 1}`}
+                          value={m.name}
+                          disabled={!editable}
+                          onChange={(e) => rename(index, e.target.value)}
+                        />
+                      ) : name}
                     </td>
-                    {absolute && <td>{MEASURE_ROLE_SPECS.find((r) => r.id === m.role)?.short ?? "Reported only"}</td>}
-                    <td title={check.detail} className={`ri-tone--${check.tone}`}>{check.text}</td>
+                    <td>{typed ? TYPED_RESULTS_LABEL : "RC"}</td>
+                    <td><MeasureUnit measure={m} label={name} onCommit={(unit) => mutateRi((draft) => withMeasureUnit(draft, index, unit))} /></td>
+                    <td className="rimeasures__remove">
+                      {editable && <RiSignButton sign="minus" label={`Remove ${name}`} onClick={() => mutateRi((draft) => withMeasureRemoved(draft, index))} />}
+                    </td>
                   </tr>
                 );
               })}
@@ -1071,28 +880,36 @@ function MeasuresCard({ appType, openDrawer }: { appType: AppTypeId; openDrawer:
           </table>
         </div>
       )}
-      {roleProblems.length > 0 && (
-        <div className="rimeasures__problems" role="alert">
-          {roleProblems.map((p) => <span key={p} className="ricriteria__error">{p}</span>)}
-        </div>
-      )}
-      {editable && (
-        <div className="rimeasures__actions">
-          <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addMeasure}><RIIcon.Plus /> Add measure</button>
-          {absolute && missingRoles.length > 0 && (
-            <button type="button" className="posnav__btn posnav__btn--sm" onClick={addNei}><RIIcon.Plus /> Add NEI 18-04 measures</button>
+      {(editable || paged) && (
+        <div className="rimeasures__add">
+          {editable && (
+            <>
+              <label htmlFor={addId}>Measure to add</label>
+              <select id={addId} className="posfield__select" value={picked} onChange={(e) => setChoice(e.target.value)}>
+                <option value="">Typed measure</option>
+                {metrics.map((m) => <option key={m.id} value={m.id}>{m.name} · RC</option>)}
+              </select>
+              <RiSignButton sign="plus" label="Add measure" onClick={add} />
+            </>
+          )}
+          {paged && (
+            <div className="rimeasures__pages">
+              <span className="ri-inputs__count">{`${first + 1} to ${Math.min(first + INPUT_PAGE, total)} of ${total} measures`}</span>
+              <button type="button" className="posnav__btn posnav__btn--sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+              <button type="button" className="posnav__btn posnav__btn--sm" disabled={page >= pageCount(total) - 1} onClick={() => setPage(page + 1)}>Next</button>
+            </div>
           )}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
-function FormRow({ label, htmlFor, top = false, children }: { label: string; htmlFor: string; top?: boolean; children: ReactNode }): JSX.Element {
+function MeasuresCard({ appType }: { appType: AppTypeId }): JSX.Element {
   return (
-    <div className={`ri-form__row${top ? " ri-form__row--top" : ""}`}>
-      <label className="posfield__label ri-form__label" htmlFor={htmlFor}>{label}</label>
-      <div className="ri-form__control">{children}</div>
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Consequence measures" level={3} /></div>
+      {appType === "baseline_risk" ? <RankingMeasures /> : <LicensingMeasures />}
     </div>
   );
 }
@@ -1106,173 +923,6 @@ function FormFoot({ onClose, children }: { onClose: () => void; children?: React
   );
 }
 
-function MeasureDrawer({ index, onClose }: { index: number; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const measure = ri.scopeDefinition.consequenceMeasures[index];
-  const [windowUnit, setWindowUnit] = useState<RcMetricWindowUnit>(() => rcMetricWindowUnit(measure?.window?.seconds));
-  const fieldId = useId();
-  if (measure === undefined) return null;
-  const dis = !editable;
-  const absolute = appTypeFromMef(ri) !== "baseline_risk";
-  const receptor = measure.receptor;
-  const window = measure.window;
-  const unitSeconds = rcMetricWindowUnits.find((u) => u.id === windowUnit)?.seconds ?? 86400;
-  const fid = (name: string): string => `${fieldId}-${name}`;
-
-  function patch(next: Partial<ConsequenceMeasure>): void {
-    if (!editable) return;
-    mutateRi((d) => ({
-      ...d,
-      scopeDefinition: { ...d.scopeDefinition, consequenceMeasures: d.scopeDefinition.consequenceMeasures.map((m, i) => (i === index ? { ...m, ...next } : m)) },
-    }));
-  }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => ({
-      ...d,
-      scopeDefinition: { ...d.scopeDefinition, consequenceMeasures: d.scopeDefinition.consequenceMeasures.filter((_, i) => i !== index) },
-    }));
-  }
-  function distanceRow(label: string, value: number | undefined, commit: (km: number | undefined) => void): JSX.Element {
-    return (
-      <FormRow label={label} htmlFor={fid("distance")}>
-        <WorkbookInput
-          id={fid("distance")}
-          className="posfield__input ri-form__number"
-          type="number"
-          min={0}
-          step="any"
-          value={value === undefined ? "" : String(value)}
-          disabled={dis}
-          onChange={(e) => {
-            const km = Number(e.target.value);
-            commit(e.target.value === "" || !Number.isFinite(km) || km <= 0 ? undefined : km);
-          }}
-        />
-        <span className="ri-form__unit">km</span>
-      </FormRow>
-    );
-  }
-
-  return (
-    <>
-      <DrawerHead cap="Consequence measure" title={measure.name.trim().length > 0 ? measure.name : "Unnamed measure"} onClose={onClose} />
-      <div className="modal__body ri-form">
-        <FormRow label="Name" htmlFor={fid("name")}>
-          <WorkbookInput id={fid("name")} className="posfield__input" value={measure.name} disabled={dis} onChange={(e) => patch({ name: e.target.value })} />
-        </FormRow>
-        {absolute && (
-          <FormRow label="Used for" htmlFor={fid("role")}>
-            <select id={fid("role")} className="posfield__select" value={measure.role ?? ""} disabled={dis} onChange={(e) => patch({ role: MEASURE_ROLE_SPECS.find((r) => r.id === e.target.value)?.id })}>
-              <option value="">Reported only</option>
-              {MEASURE_ROLE_SPECS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-            </select>
-          </FormRow>
-        )}
-        <FormRow label="Description" htmlFor={fid("description")} top>
-          <WorkbookTextarea id={fid("description")} className="posfield__textarea" rows={2} fitContent value={measure.description ?? ""} disabled={dis} onChange={(e) => patch({ description: e.target.value })} />
-        </FormRow>
-        <FormRow label="Quantity" htmlFor={fid("quantity")}>
-          <select
-            id={fid("quantity")}
-            className="posfield__select"
-            value={measure.quantity ?? ""}
-            disabled={dis}
-            onChange={(e) => {
-              const quantity = MEASURE_QUANTITIES.find((q) => q === e.target.value);
-              patch({ quantity, customUnit: quantity === "CUSTOM" ? measure.customUnit ?? "" : undefined });
-            }}
-          >
-            {measure.quantity === undefined && <option value="">Choose a quantity</option>}
-            {MEASURE_QUANTITIES.map((q) => <option key={q} value={q}>{rcMetricQuantityLabels[q]}</option>)}
-          </select>
-        </FormRow>
-        {measure.quantity === "CUSTOM" && (
-          <FormRow label="Unit" htmlFor={fid("unit")}>
-            <WorkbookInput id={fid("unit")} className="posfield__input" value={measure.customUnit ?? ""} disabled={dis} onChange={(e) => patch({ customUnit: e.target.value })} />
-          </FormRow>
-        )}
-        <FormRow label="Receptors" htmlFor={fid("receptors")}>
-          <select
-            id={fid("receptors")}
-            className="posfield__select"
-            value={receptor?.kind ?? ""}
-            disabled={dis}
-            onChange={(e) => {
-              const kind = MEASURE_RECEPTORS.find((k) => k === e.target.value);
-              if (kind !== undefined) patch({ receptor: receptorFor(kind, receptor) });
-            }}
-          >
-            {receptor === undefined && <option value="">Choose receptors</option>}
-            {MEASURE_RECEPTORS.map((k) => <option key={k} value={k}>{rcMetricReceptorLabels[k]}</option>)}
-          </select>
-        </FormRow>
-        {receptor?.kind === "AVERAGE_BEYOND_EAB" && distanceRow("Distance beyond the EAB", receptor.distanceKm, (km) => patch({ receptor: { kind: "AVERAGE_BEYOND_EAB", distanceKm: km } }))}
-        {receptor?.kind === "WITHIN_RADIUS" && distanceRow("Radius from the release", receptor.radiusKm, (km) => patch({ receptor: { kind: "WITHIN_RADIUS", radiusKm: km } }))}
-        {receptor?.kind === "OTHER" && (
-          <FormRow label="Receptor description" htmlFor={fid("other")}>
-            <WorkbookInput id={fid("other")} className="posfield__input" value={receptor.description} disabled={dis} onChange={(e) => patch({ receptor: { kind: "OTHER", description: e.target.value } })} />
-          </FormRow>
-        )}
-        <FormRow label="Exposure window" htmlFor={fid("window")}>
-          <WorkbookInput
-            id={fid("window")}
-            className="posfield__input ri-form__number"
-            type="number"
-            min={0}
-            step="any"
-            value={window === undefined ? "" : String(rcMetricWindowValue(window.seconds, windowUnit))}
-            disabled={dis}
-            onChange={(e) => {
-              if (e.target.value === "") {
-                patch({ window: undefined });
-                return;
-              }
-              const value = Number(e.target.value);
-              if (!Number.isFinite(value) || value <= 0) return;
-              patch({ window: { seconds: Math.round(value * unitSeconds), start: window?.start ?? "RELEASE_ONSET" } });
-            }}
-          />
-          <select className="posfield__select" aria-label="Exposure window unit" value={windowUnit} disabled={dis} onChange={(e) => setWindowUnit(rcMetricWindowUnits.find((u) => u.id === e.target.value)?.id ?? "days")}>
-            {rcMetricWindowUnits.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Window starts at" htmlFor={fid("start")}>
-          <select
-            id={fid("start")}
-            className="posfield__select"
-            value={window?.start ?? "RELEASE_ONSET"}
-            disabled={dis || window === undefined}
-            onChange={(e) => {
-              const start = WINDOW_STARTS.find((s) => s === e.target.value);
-              if (window !== undefined && start !== undefined) patch({ window: { ...window, start } });
-            }}
-          >
-            {WINDOW_STARTS.map((s) => <option key={s} value={s}>{rcMetricWindowStartLabels[s]}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Protective actions" htmlFor={fid("protective")}>
-          <select
-            id={fid("protective")}
-            className="posfield__select"
-            value={measure.protectiveActionsCredited === undefined ? "" : measure.protectiveActionsCredited ? "yes" : "no"}
-            disabled={dis}
-            onChange={(e) => patch({ protectiveActionsCredited: e.target.value === "" ? undefined : e.target.value === "yes" })}
-          >
-            <option value="">Not set</option>
-            <option value="no">Not credited</option>
-            <option value="yes">Credited</option>
-          </select>
-        </FormRow>
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove measure</button>}
-      </FormFoot>
-    </>
-  );
-}
-
 function ApplicationScreen({ appType, setAppType, openDrawer }: {
   appType: AppTypeId;
   setAppType: (a: AppTypeId) => void;
@@ -1282,50 +932,69 @@ function ApplicationScreen({ appType, setAppType, openDrawer }: {
     <div className="ri-step ri-step--page">
       <RiSourcesCard />
       <DecisionCard appType={appType} setAppType={setAppType} openDrawer={openDrawer} />
-      <RiScopeCard openDrawer={openDrawer} />
-      <MeasuresCard appType={appType} openDrawer={openDrawer} />
+      <MeasuresCard appType={appType} />
     </div>
   );
 }
 
-type InputsTab = "families" | "sequences" | "consequences" | "checks";
-
-const INPUT_TABS: InputsTab[] = ["families", "sequences", "consequences", "checks"];
-
-const INPUT_ADD: Record<InputsTab, string | undefined> = { families: "Add family", sequences: "Add sequence", consequences: "Add result", checks: undefined };
-
 const INPUT_PAGE = 10;
-
-const EMPTY_INPUTS: RiInputs = { sources: [], families: [], sequences: [], consequences: [] };
-
-interface Nouns {
-  one: string;
-  many: string;
-}
-
-const FAMILY_NOUNS: Nouns = { one: "family", many: "families" };
-const SEQUENCE_NOUNS: Nouns = { one: "sequence", many: "sequences" };
-const CONSEQUENCE_NOUNS: Nouns = { one: "consequence", many: "consequences" };
 
 const DOSE_100_MREM_SV = 0.001;
 
-const END_STATE_TEXT: Record<EndState, string> = {
-  [EndState.SUCCESSFUL_MITIGATION]: "No release",
-  [EndState.RADIONUCLIDE_RELEASE]: "Release",
+const NO_RELEASE = "No release";
+
+const HAZARD_PIECES = ["Internal flood", "Internal fire", "Seismic", "High winds", "External flood", "Other hazards"];
+
+type FrequencyKey = "mean" | "p05" | "p50" | "p95";
+
+const FREQUENCY_COLUMNS: { key: FrequencyKey; label: string }[] = [
+  { key: "mean", label: "Mean" },
+  { key: "p05", label: "5th" },
+  { key: "p50", label: "50th" },
+  { key: "p95", label: "95th" },
+];
+
+const RESULT_PERCENTILES = [5, 50, 95];
+
+const BOX_DIGITS: Record<RiNumberFormat, number> = { sci: 9, plain: 12 };
+
+const CELL_DIGITS = 4;
+
+const RESULT_NOUNS: Record<RcMetricQuantity, string> = {
+  INDIVIDUAL_DOSE: "Dose",
+  INDIVIDUAL_EARLY_FATALITY_RISK: "Risk",
+  INDIVIDUAL_LATENT_CANCER_FATALITY_RISK: "Risk",
+  POPULATION_DOSE: "Dose",
+  LAND_CONTAMINATION_AREA: "Area",
+  ECONOMIC_COST: "Cost",
+  CUSTOM: "Value",
 };
 
-const SEVERITY_TEXT: Record<RiFindingSeverity, string> = { error: "Error", warning: "Warning", note: "Note" };
+interface InputNames {
+  states: Map<string, string>;
+  initiators: Map<string, string>;
+  functions: Map<string, string>;
+}
 
-function statText(value: number | undefined): string {
-  return value === undefined ? "—" : sciText(value);
+function inputNumberText(value: number | undefined, format: RiNumberFormat = "sci"): string {
+  return value === undefined ? "" : numberInputText(Number(value.toPrecision(BOX_DIGITS[format])), format);
+}
+
+function inputCellText(value: number | undefined): string {
+  return value === undefined ? "—" : numberInputText(Number(value.toPrecision(CELL_DIGITS)), "sci");
+}
+
+function typedNumber(text: string): number | undefined {
+  const value = Number(text);
+  return text.trim().length === 0 || !Number.isFinite(value) ? undefined : value;
+}
+
+function typedList(text: string): string[] {
+  return [...new Set(text.split(",").map((item) => item.trim()).filter((item) => item.length > 0))];
 }
 
 function percentileOf(stats: RiConsequenceStats, percentile: number): number | undefined {
   return stats.percentiles.find((p) => p.percentile === percentile)?.value;
-}
-
-function thresholdText(threshold: number, unit: string): string {
-  return unit === "Sv" ? `${Number((threshold * 100000).toPrecision(6))} mrem` : `${threshold} ${unit}`.trim();
 }
 
 function releaseNamesOf(es: EventSequenceAnalysis | undefined): Map<string, string> {
@@ -1348,8 +1017,62 @@ function releaseText(ids: string[], names: Map<string, string>): string {
   return ids.map((id) => names.get(id) ?? id).join(", ");
 }
 
+function namesByUuid(items: readonly { uuid: string; name: string }[]): [string, string][] {
+  return items.map((item): [string, string] => [item.uuid, item.name]);
+}
+
+function inputNamesOf(upstream: RiUpstream): InputNames {
+  const functions = new Map<string, string>();
+  for (const tree of upstream.es?.eventTrees ?? []) {
+    for (const event of Object.values(tree.functionalEvents)) {
+      const code = event.label ?? event.name;
+      if (!functions.has(code)) functions.set(code, event.name);
+    }
+  }
+  return {
+    states: new Map(namesByUuid(upstream.pos?.plantOperatingStates ?? [])),
+    initiators: new Map([...namesByUuid(upstream.ie?.initiators ?? []), ...namesByUuid(upstream.ie?.initiatingEventGroups ?? [])]),
+    functions,
+  };
+}
+
+function useInputNames(): InputNames {
+  const { upstream } = useRiWorkbook();
+  return useMemo(() => inputNamesOf(upstream), [upstream]);
+}
+
 function familyName(family: RiInputFamily): string {
   return family.name.trim().length > 0 ? family.name : family.id;
+}
+
+function familySourceText(family: RiInputFamily): string {
+  if (family.manual !== undefined) return "Typed";
+  if (family.frequencySource === undefined) return "—";
+  return family.frequencySource === "ESQ" && family.quantificationIds.length > 1 ? `ESQ, ${family.quantificationIds.length} results` : family.frequencySource;
+}
+
+function familyReleaseText(family: RiInputFamily, names: Map<string, string>): string {
+  if (family.releaseCategoryIds.length > 0) return releaseText(family.releaseCategoryIds, names);
+  return family.endState === EndState.SUCCESSFUL_MITIGATION ? NO_RELEASE : "—";
+}
+
+function releaseBoxText(family: Pick<RiInputFamily, "endState" | "releaseCategoryIds">): string {
+  return family.endState === EndState.RADIONUCLIDE_RELEASE ? family.releaseCategoryIds.join(", ") : NO_RELEASE;
+}
+
+function releasePatch(text: string): Pick<RiInputFamily, "endState" | "releaseCategoryIds"> {
+  const ids = typedList(text);
+  const none = ids.length === 0 || text.trim().toLowerCase() === NO_RELEASE.toLowerCase();
+  return none ? { endState: EndState.SUCCESSFUL_MITIGATION, releaseCategoryIds: [] } : { endState: EndState.RADIONUCLIDE_RELEASE, releaseCategoryIds: ids };
+}
+
+function failedFunctions(sequence: RiInputSequence): string[] {
+  return sequence.topEvents.filter((event) => event.state === "FAILURE").map((event) => event.event);
+}
+
+function withFailedFunctions(sequence: RiInputSequence, functions: string[]): RiInputSequence["topEvents"] {
+  const failed: RiInputSequence["topEvents"] = functions.map((event) => ({ event, state: "FAILURE" }));
+  return [...sequence.topEvents.filter((event) => event.state !== "FAILURE"), ...failed];
 }
 
 function pageCount(total: number): number {
@@ -1360,619 +1083,30 @@ function pageRows<T>(rows: T[], page: number): T[] {
   return rows.slice(page * INPUT_PAGE, (page + 1) * INPUT_PAGE);
 }
 
-function InputsBar({ total, page, nouns, onPage, filter, add }: {
-  total: number;
-  page: number;
-  nouns: Nouns;
-  onPage: (page: number) => void;
-  filter?: ReactNode;
-  add?: ReactNode;
-}): JSX.Element | null {
-  const paged = total > INPUT_PAGE;
-  if (!paged && filter === undefined && add === undefined) return null;
-  const first = page * INPUT_PAGE;
-  return (
-    <div className="ri-inputs__bar ri-inputs__bar--split">
-      <div className="ri-inputs__group">
-        {filter}
-        <span className="ri-inputs__count">
-          {paged ? `${first + 1} to ${Math.min(first + INPUT_PAGE, total)} of ${total} ${nouns.many}` : `${total} ${total === 1 ? nouns.one : nouns.many}`}
-        </span>
-      </div>
-      <div className="ri-inputs__group">
-        {paged && (
-          <>
-            <button type="button" className="posnav__btn posnav__btn--sm" disabled={page === 0} onClick={() => onPage(page - 1)}>Previous</button>
-            <button type="button" className="posnav__btn posnav__btn--sm" disabled={page >= pageCount(total) - 1} onClick={() => onPage(page + 1)}>Next</button>
-          </>
-        )}
-        {add}
-      </div>
-    </div>
-  );
-}
-
-function FamiliesTable({ inputs, openDrawer, add }: { inputs: RiInputs; openDrawer: (ctx: RiDrawerContext) => void; add?: ReactNode }): JSX.Element {
-  const names = useReleaseNames();
-  const [saved, setPage] = useWorkbookView("inputs.families.page", 0, COUNT_VIEW);
-  const rows = inputs.families;
-  const page = Math.min(saved, pageCount(rows.length) - 1);
-  if (rows.length === 0 && add === undefined) return <p className="posmuted">No family yet.</p>;
-  return (
-    <>
-      <InputsBar total={rows.length} page={page} nouns={FAMILY_NOUNS} onPage={setPage} add={add} />
-      {rows.length > 0 && (
-        <div className="ricriteria__table-wrap">
-          <table className="postable ri-rowtable" aria-label="Event sequence families">
-            <thead><tr><th>Family</th><th>Release category</th><th>Mean</th></tr></thead>
-            <tbody>
-              {pageRows(rows, page).map((f) => (
-                <tr key={f.id} className={f.included ? undefined : "ri-rowtable__muted"}>
-                  <td className="ri-rowtable__wrap">
-                    <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputFamily", id: f.id })}>{familyName(f)}</button>
-                  </td>
-                  <td className="ri-rowtable__wrap">{f.releaseCategoryIds.length > 0 ? releaseText(f.releaseCategoryIds, names) : END_STATE_TEXT[f.endState]}</td>
-                  <td>{statText(f.frequency?.mean)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </>
-  );
-}
-
-function SequencesTable({ inputs, openDrawer, add }: { inputs: RiInputs; openDrawer: (ctx: RiDrawerContext) => void; add?: ReactNode }): JSX.Element {
-  const [family, setFamily] = useWorkbookView("inputs.sequences.family", "", TEXT_VIEW);
-  const [saved, setPage] = useWorkbookView("inputs.sequences.page", 0, COUNT_VIEW);
-  const filterId = useId();
-  if (inputs.sequences.length === 0 && add === undefined) return <p className="posmuted">No sequence yet.</p>;
-  const families = new Map(inputs.families.map((f): [string, string] => [f.id, familyName(f)]));
-  const chosen = families.has(family) ? family : "";
-  const rows = chosen === "" ? inputs.sequences : inputs.sequences.filter((s) => s.familyId === chosen);
-  const page = Math.min(saved, pageCount(rows.length) - 1);
-  const filter = inputs.sequences.length === 0 ? undefined : (
-    <>
-      <label className="posfield__label" htmlFor={filterId}>Family</label>
-      <select id={filterId} className="posfield__select ri-inputs__filter" value={chosen} onChange={(e) => { setFamily(e.target.value); setPage(0); }}>
-        <option value="">All families</option>
-        {inputs.families.map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
-      </select>
-    </>
-  );
-  return (
-    <>
-      <InputsBar total={rows.length} page={page} nouns={SEQUENCE_NOUNS} onPage={setPage} filter={filter} add={add} />
-      {rows.length > 0 && (
-        <div className="ricriteria__table-wrap">
-          <table className="postable ri-rowtable" aria-label="Event sequences">
-            <thead><tr><th>Sequence</th><th>Family</th><th>Mean</th></tr></thead>
-            <tbody>
-              {pageRows(rows, page).map((s) => (
-                <tr key={s.id}>
-                  <td title={s.name}>
-                    <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputSequence", id: s.id })}>{s.id}</button>
-                  </td>
-                  <td className="ri-rowtable__wrap">{s.familyId === undefined ? "—" : families.get(s.familyId) ?? s.familyId}</td>
-                  <td>{statText(s.frequency?.mean)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </>
-  );
-}
-
 function chanceAbove100Mrem(c: RiInputConsequence): number | undefined {
   const factor = remPerUnit(c.unit);
   if (factor === undefined) return undefined;
   return c.statistics.exceedances.find((x) => Math.abs(x.threshold * factor - DOSE_100_MREM_SV * 100) <= 1e-9)?.probability;
 }
 
-function meanWithUnit(c: RiInputConsequence): string {
-  if (c.statistics.mean === undefined) return "—";
-  return c.unit.length > 0 ? `${sciText(c.statistics.mean)} ${c.unit}` : sciText(c.statistics.mean);
+function targetLevelIn(factor: number): number {
+  return Number(((DOSE_100_MREM_SV * 100) / factor).toPrecision(12));
 }
 
-function ConsequencesTable({ inputs, measures, openDrawer, add }: { inputs: RiInputs; measures: ConsequenceMeasure[]; openDrawer: (ctx: RiDrawerContext) => void; add?: ReactNode }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const names = useReleaseNames();
-  const [saved, setPage] = useWorkbookView("inputs.consequences.page", 0, COUNT_VIEW);
-  const gaps = measuresWithoutResults(ri);
-  const order = (c: RiInputConsequence): number => {
-    const index = measures.findIndex((m) => m.name === c.measure);
-    return index < 0 ? measures.length : index;
-  };
-  const rows = [...inputs.consequences].sort((a, b) => a.releaseCategoryId.localeCompare(b.releaseCategoryId, undefined, { numeric: true }) || order(a) - order(b));
-  const page = Math.min(saved, pageCount(rows.length) - 1);
-  return (
-    <>
-      <InputsBar total={rows.length} page={page} nouns={CONSEQUENCE_NOUNS} onPage={setPage} add={add} />
-      {rows.length === 0 ? (
-        add === undefined && <p className="posmuted">No result yet.</p>
-      ) : (
-        <div className="ricriteria__table-wrap">
-          <table className="postable ri-rowtable" aria-label="Consequences by release category">
-            <thead><tr><th>Release category</th><th>Measure</th><th>Mean</th></tr></thead>
-            <tbody>
-              {pageRows(rows, page).map((c) => (
-                <tr key={consequenceKey(c)}>
-                  <td className="ri-rowtable__wrap">
-                    <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputConsequence", id: consequenceKey(c) })}>
-                      {c.releaseCategoryId.trim().length > 0 ? names.get(c.releaseCategoryId) ?? c.releaseCategoryId : "No category"}
-                    </button>
-                  </td>
-                  <td className="ri-rowtable__wrap">{c.measure}</td>
-                  <td>{meanWithUnit(c)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {gaps.length > 0 && (
-        <>
-          <h4 className="ri-step__subhead">Measures without results</h4>
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="Measures without results">
-              <thead><tr><th>Measure</th><th>Families without a result</th><th>Why they are not available</th></tr></thead>
-              <tbody>
-                {gaps.map((gap) => {
-                  const reason = unavailableReasonOf(inputs, gap.measure);
-                  return (
-                    <tr key={gap.measure}>
-                      <td className="ri-rowtable__wrap"><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputGap", id: gap.measure })}>{gap.measure}</button></td>
-                      <td>{gap.families.length}</td>
-                      <td className="ri-rowtable__wrap">{reason ?? "Not recorded yet"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-    </>
-  );
+function targetLevelText(unit: string): string {
+  const factor = remPerUnit(unit);
+  return factor === undefined ? "" : `${String(targetLevelIn(factor))} ${unit}`;
 }
 
-function ChecksTable({ findings, openDrawer }: { findings: RiInputFinding[]; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { editable, mutateRi } = useRiWorkbook();
-  if (findings.length === 0) return <p className="posmuted">Every check passes.</p>;
-  return (
-    <div className="ricriteria__table-wrap">
-      <table className="postable ri-rowtable" aria-label="Data checks">
-        <thead><tr><th>Severity</th><th>Check</th><th>Item</th><th>Detail</th></tr></thead>
-        <tbody>
-          {findings.map((f, index) => {
-            const target = f.target;
-            const leftover = f.leftover;
-            return (
-              <tr key={`${f.check}:${f.item}:${index}`}>
-                <td className={`ri-severity ri-severity--${f.severity}`}>{SEVERITY_TEXT[f.severity]}</td>
-                <td className="ri-rowtable__wrap">{f.check}</td>
-                <td>
-                  {target === undefined ? f.item : (
-                    <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: target.kind, id: target.id })}>{f.item}</button>
-                  )}
-                </td>
-                <td className="ri-rowtable__wrap">
-                  {f.detail}
-                  {editable && leftover !== undefined && (
-                    <button type="button" className="posnav__btn posnav__btn--sm ri-leftover__remove" onClick={() => mutateRi((d) => withLeftoverRemoved(d, leftover))}>Remove</button>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
+function resultGroupLabel(measure: ConsequenceMeasure | undefined, unit: string): string {
+  const noun = remPerUnit(unit) !== undefined ? RESULT_NOUNS.INDIVIDUAL_DOSE : measure?.quantity === undefined ? RESULT_NOUNS.CUSTOM : RESULT_NOUNS[measure.quantity];
+  if (unit.length === 0) return noun;
+  return unit.startsWith("per ") ? `${noun} ${unit}` : `${noun} in ${unit}`;
 }
 
-function doseUnitOf(measure: ConsequenceMeasure | undefined): string {
-  if (measure?.quantity === undefined) return "";
-  return rcMetricUnit({ quantity: measure.quantity, customUnit: measure.customUnit });
-}
-
-function InputsScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const [saved, setTab] = useWorkbookView("inputs.tab", "families", TEXT_VIEW);
-  const tab = INPUT_TABS.find((t) => t === saved) ?? "families";
-  const tabId = useId();
-  const inputs = ri.inputs;
-  const links = applicationContextOf(ri).linkedWorkbooks;
-  const owner: Record<InputsTab, string | undefined> = {
-    families: links.ES,
-    sequences: links.ES,
-    consequences: links.RC,
-    checks: undefined,
-  };
-  const findings = riInputChecks(ri);
-  const count = (n: number): string => (inputs === undefined ? "" : ` (${n})`);
-  const tabs: { id: InputsTab; label: string }[] = [
-    { id: "families", label: `Families${count(inputs?.families.length ?? 0)}` },
-    { id: "sequences", label: `Sequences${count(inputs?.sequences.length ?? 0)}` },
-    { id: "consequences", label: `Consequences${count(inputs?.consequences.length ?? 0)}` },
-    { id: "checks", label: `Checks${count(findings.length)}` },
-  ];
-
-  function add(): void {
-    if (!editable) return;
-    const current = ri.inputs ?? EMPTY_INPUTS;
-    if (tab === "families") {
-      const id = nextId("FAM", current.families.map((f) => f.id));
-      const family: RiInputFamily = { id, name: "", plantOperatingStateId: "", initiatingEventId: "", releaseCategoryIds: [], endState: EndState.RADIONUCLIDE_RELEASE, memberSequenceIds: [], quantificationIds: [], included: true, manual: { source: "" } };
-      mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, families: [...i.families, family] })));
-      openDrawer({ kind: "inputFamily", id });
-    } else if (tab === "sequences") {
-      const id = nextId("SEQ", current.sequences.map((s) => s.id));
-      const sequence: RiInputSequence = { id, name: "", plantOperatingStateId: "", initiatingEventId: "", topEvents: [], endState: EndState.RADIONUCLIDE_RELEASE, reactorSourceCombinations: [], manual: { source: "" } };
-      mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, sequences: [...i.sequences, sequence] })));
-      openDrawer({ kind: "inputSequence", id });
-    } else if (tab === "consequences") {
-      const key = nextId("M", current.consequences.filter((c) => c.manual !== undefined).map((c) => c.rcMetricId));
-      const measure = ri.scopeDefinition.consequenceMeasures[0];
-      const consequence: RiInputConsequence = { releaseCategoryId: "", measure: measure?.name ?? "", rcMetricId: key, unit: doseUnitOf(measure), statistics: { percentiles: [], exceedances: [] }, manual: { source: "" } };
-      mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, consequences: [...i.consequences, consequence] })));
-      openDrawer({ kind: "inputConsequence", id: `manual:${key}` });
-    }
-  }
-
-  const addLabel = INPUT_ADD[tab];
-  const addButton = editable && addLabel !== undefined && owner[tab] === undefined
-    ? <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={add}>{addLabel}</button>
-    : undefined;
-  const shown = inputs ?? EMPTY_INPUTS;
-
-  return (
-    <div className="ri-step">
-      <RiTabs label="Input sections" tabs={tabs} active={tab} onChange={setTab} idBase={tabId} className="ri-step__tabs" />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
-        <div className="poscard">
-          {inputs === undefined && addButton === undefined ? (
-            <p className="posmuted">Nothing is linked or entered yet.</p>
-          ) : tab === "families" ? (
-            <FamiliesTable inputs={shown} openDrawer={openDrawer} add={addButton} />
-          ) : tab === "sequences" ? (
-            <SequencesTable inputs={shown} openDrawer={openDrawer} add={addButton} />
-          ) : tab === "consequences" ? (
-            <ConsequencesTable inputs={shown} measures={ri.scopeDefinition.consequenceMeasures} openDrawer={openDrawer} add={addButton} />
-          ) : (
-            <ChecksTable findings={findings} openDrawer={openDrawer} />
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-interface StatCell {
-  key: string;
-  label: string;
-  value: number | undefined;
-  disabled: boolean;
-  onChange: (value: number | undefined) => void;
-}
-
-function StatGridRow({ label, unit, cells }: { label: string; unit: string; cells: StatCell[] }): JSX.Element {
-  const baseId = useId();
-  return (
-    <div className="ri-form__row ri-form__row--stats">
-      <div className="ri-form__label ri-form__label--stack" id={`${baseId}-label`}>
-        <span className="posfield__label">{label}</span>
-        {unit.length > 0 && <span className="ri-form__unit">{unit}</span>}
-      </div>
-      <div className="ri-form__stats" role="group" aria-labelledby={`${baseId}-label`}>
-        {cells.map((cell) => (
-          <div key={cell.key} className="ri-form__stat">
-            <label className="ri-form__stat-label" htmlFor={`${baseId}-${cell.key}`}>{cell.label}</label>
-            <WorkbookInput
-              id={`${baseId}-${cell.key}`}
-              className="posfield__input"
-              type="number"
-              step="any"
-              value={cell.value === undefined ? "" : numberInputText(Number(cell.value.toPrecision(6)), "sci")}
-              disabled={cell.disabled}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                cell.onChange(e.target.value === "" || !Number.isFinite(next) ? undefined : next);
-              }}
-            />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function FrequencyGrid({ stats, disabled, onChange }: {
-  stats: RiFrequencyStats | undefined;
-  disabled: boolean;
-  onChange: (key: "mean" | "p05" | "p50" | "p95", value: number | undefined) => void;
-}): JSX.Element {
-  const locked = disabled || stats === undefined;
-  return (
-    <StatGridRow
-      label="Frequency"
-      unit="per plant-year"
-      cells={[
-        { key: "mean", label: "Mean", value: stats?.mean, disabled, onChange: (v) => onChange("mean", v) },
-        { key: "p05", label: "5th", value: stats?.p05, disabled: locked, onChange: (v) => onChange("p05", v) },
-        { key: "p50", label: "50th", value: stats?.p50, disabled: locked, onChange: (v) => onChange("p50", v) },
-        { key: "p95", label: "95th", value: stats?.p95, disabled: locked, onChange: (v) => onChange("p95", v) },
-      ]}
-    />
-  );
-}
-
-function ReasonRow({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (value: string) => void }): JSX.Element {
-  const id = useId();
-  return (
-    <FormRow label="Reason for change" htmlFor={id} top>
-      <WorkbookTextarea id={id} className="posfield__textarea" rows={2} fitContent value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
-    </FormRow>
-  );
-}
-
-function ValuesFromRow({ label, source, typed, disabled, onChange }: { label: string; source: string; typed: boolean; disabled: boolean; onChange: (typed: boolean) => void }): JSX.Element {
-  const id = useId();
-  return (
-    <FormRow label={label} htmlFor={id}>
-      <select id={id} className="posfield__select" value={typed ? "typed" : "linked"} disabled={disabled} onChange={(e) => onChange(e.target.value === "typed")}>
-        <option value="linked">{source}</option>
-        <option value="typed">Typed in RI</option>
-      </select>
-    </FormRow>
-  );
-}
-
-const DOSE_UNITS = ["Sv", "mSv", "rem", "mrem"];
-
-function linesOf(text: string): string[] {
-  return text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
-}
-
-function SourceRow({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (value: string) => void }): JSX.Element {
-  const id = useId();
-  return (
-    <FormRow label="Where the values come from" htmlFor={id} top>
-      <WorkbookTextarea id={id} className="posfield__textarea" rows={2} fitContent value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
-    </FormRow>
-  );
-}
-
-function EndStateRow({ value, disabled, onChange }: { value: EndState; disabled: boolean; onChange: (value: EndState) => void }): JSX.Element {
-  const id = useId();
-  return (
-    <FormRow label="End state" htmlFor={id}>
-      <select id={id} className="posfield__select" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value === EndState.SUCCESSFUL_MITIGATION ? EndState.SUCCESSFUL_MITIGATION : EndState.RADIONUCLIDE_RELEASE)}>
-        <option value={EndState.RADIONUCLIDE_RELEASE}>{END_STATE_TEXT[EndState.RADIONUCLIDE_RELEASE]}</option>
-        <option value={EndState.SUCCESSFUL_MITIGATION}>{END_STATE_TEXT[EndState.SUCCESSFUL_MITIGATION]}</option>
-      </select>
-    </FormRow>
-  );
-}
-
-function InputFamilyDrawer({ id, onClose, onRetarget }: { id: string; onClose: () => void; onRetarget: (ctx: RiDrawerContext) => void }): JSX.Element | null {
-  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
-  const fieldId = useId();
-  const family = ri.inputs?.families.find((f) => f.id === id);
-  if (family === undefined) return null;
-  const dis = !editable;
-  const manual = family.manual !== undefined;
-  const linkedRow = !manual && upstream.es !== undefined;
-  const typed = family.overridesLink === true;
-  const frequencyOwner = family.frequencySource ?? (applicationContextOf(ri).linkedWorkbooks.ESQ === undefined ? "ES" : "ESQ");
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  function patch(next: Partial<RiInputFamily>): void {
-    if (!editable) return;
-    mutateRi((d) => withInputs(d, (inputs) => ({ ...inputs, families: inputs.families.map((f) => (f.id === id ? { ...f, ...next } : f)) })));
-  }
-  function rename(value: string): void {
-    if (!editable) return;
-    const next = value.trim();
-    if (next.length === 0 || next === id || (ri.inputs?.families ?? []).some((f) => f.id !== id && f.id.trim().toLowerCase() === next.toLowerCase())) return;
-    mutateRi((d) => withFamilyRenamed(d, id, next));
-    onRetarget({ kind: "inputFamily", id: next });
-  }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => withInputs(d, (inputs) => ({
-      ...inputs,
-      families: inputs.families.filter((f) => f.id !== id),
-      sequences: inputs.sequences.map((s) => {
-        if (s.familyId !== id) return s;
-        const { familyId: _removed, ...rest } = s;
-        return rest;
-      }),
-    })));
-  }
-  const states = ri.scopeDefinition.plantOperatingStateRefs;
-  return (
-    <>
-      <DrawerHead cap="Event sequence family" title={familyName(family)} onClose={onClose} />
-      <div className="modal__body ri-form">
-        {manual && (
-          <>
-            <FormRow label="ID" htmlFor={fid("id")}>
-              <WorkbookInput id={fid("id")} className="posfield__input" value={family.id} disabled={dis} onChange={(e) => rename(e.target.value)} />
-            </FormRow>
-            <FormRow label="Name" htmlFor={fid("name")} top>
-              <WorkbookTextarea id={fid("name")} className="posfield__textarea" rows={2} fitContent value={family.name} disabled={dis} onChange={(e) => patch({ name: e.target.value })} />
-            </FormRow>
-            <FormRow label="Operating state" htmlFor={fid("state")}>
-              <WorkbookInput id={fid("state")} className="posfield__input" list={fid("states")} value={family.plantOperatingStateId} disabled={dis} onChange={(e) => patch({ plantOperatingStateId: e.target.value })} />
-              <datalist id={fid("states")}>{states.map((s) => <option key={s} value={s} />)}</datalist>
-            </FormRow>
-            <FormRow label="Initiating event" htmlFor={fid("initiator")}>
-              <WorkbookInput id={fid("initiator")} className="posfield__input" value={family.initiatingEventId} disabled={dis} onChange={(e) => patch({ initiatingEventId: e.target.value })} />
-            </FormRow>
-            <EndStateRow value={family.endState} disabled={dis} onChange={(endState) => patch(endState === EndState.SUCCESSFUL_MITIGATION ? { endState, releaseCategoryIds: [] } : { endState })} />
-            {family.endState === EndState.RADIONUCLIDE_RELEASE && (
-              <FormRow label="Release category" htmlFor={fid("category")}>
-                <WorkbookInput id={fid("category")} className="posfield__input" value={family.releaseCategoryIds.join(", ")} disabled={dis} onChange={(e) => patch({ releaseCategoryIds: e.target.value.split(",").map((c) => c.trim()).filter((c) => c.length > 0) })} />
-              </FormRow>
-            )}
-          </>
-        )}
-        <FormRow label="Integration" htmlFor={fid("integration")}>
-          <select
-            id={fid("integration")}
-            className="posfield__select"
-            value={family.included ? "included" : "excluded"}
-            disabled={dis}
-            onChange={(e) => patch(e.target.value === "included" ? { included: true, exclusionReason: undefined } : { included: false, exclusionReason: family.exclusionReason ?? "" })}
-          >
-            <option value="included">Included</option>
-            <option value="excluded">Excluded</option>
-          </select>
-        </FormRow>
-        {!family.included && (
-          <FormRow label="Reason for exclusion" htmlFor={fid("exclusion")} top>
-            <WorkbookTextarea id={fid("exclusion")} className="posfield__textarea" rows={2} fitContent value={family.exclusionReason ?? ""} disabled={dis} onChange={(e) => patch({ exclusionReason: e.target.value })} />
-          </FormRow>
-        )}
-        {linkedRow && (
-          <ValuesFromRow
-            label="Frequency from"
-            source={frequencyOwner}
-            typed={typed}
-            disabled={dis}
-            onChange={(next) => patch(next ? { overridesLink: true } : { overridesLink: undefined, frequency: family.imported === undefined ? undefined : { ...family.imported }, changeReason: undefined })}
-          />
-        )}
-        <FrequencyGrid stats={family.frequency} disabled={dis || (linkedRow && !typed)} onChange={(key, value) => patch({ frequency: withFrequencyStat(family.frequency, key, value) })} />
-        {manual && <SourceRow value={family.manual?.source ?? ""} disabled={dis} onChange={(source) => patch({ manual: { source } })} />}
-        {!manual && (typed || !linkedRow) && <ReasonRow value={family.changeReason ?? ""} disabled={dis} onChange={(changeReason) => patch({ changeReason })} />}
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && manual && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove family</button>}
-        {editable && !manual && !linkedRow && frequencyEdited(family) && (
-          <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => patch({ frequency: family.imported === undefined ? undefined : { ...family.imported }, changeReason: undefined })}>Restore imported values</button>
-        )}
-      </FormFoot>
-    </>
-  );
-}
-
-function InputSequenceDrawer({ id, onClose, onRetarget }: { id: string; onClose: () => void; onRetarget: (ctx: RiDrawerContext) => void }): JSX.Element | null {
-  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
-  const fieldId = useId();
-  const sequence = ri.inputs?.sequences.find((s) => s.id === id);
-  if (sequence === undefined) return null;
-  const dis = !editable;
-  const manual = sequence.manual !== undefined;
-  const linkedRow = !manual && upstream.es !== undefined;
-  const typed = sequence.overridesLink === true;
-  const frequencyOwner = sequence.frequencySource ?? (applicationContextOf(ri).linkedWorkbooks.ESQ === undefined ? "ES" : "ESQ");
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  function patch(next: Partial<RiInputSequence>): void {
-    if (!editable) return;
-    mutateRi((d) => withInputs(d, (inputs) => ({ ...inputs, sequences: inputs.sequences.map((s) => (s.id === id ? { ...s, ...next } : s)) })));
-  }
-  function rename(value: string): void {
-    if (!editable) return;
-    const next = value.trim();
-    if (next.length === 0 || next === id || (ri.inputs?.sequences ?? []).some((s) => s.id !== id && s.id.trim().toLowerCase() === next.toLowerCase())) return;
-    mutateRi((d) => withSequenceRenamed(d, id, next));
-    onRetarget({ kind: "inputSequence", id: next });
-  }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => withInputs(d, (inputs) => ({
-      ...inputs,
-      sequences: inputs.sequences.filter((s) => s.id !== id),
-      families: inputs.families.map((f) => (f.memberSequenceIds.includes(id) ? { ...f, memberSequenceIds: f.memberSequenceIds.filter((m) => m !== id) } : f)),
-    })));
-  }
-  const failed = sequence.topEvents.filter((e) => e.state === "FAILURE").map((e) => e.event);
-  return (
-    <>
-      <DrawerHead cap="Event sequence" title={sequence.id} onClose={onClose} />
-      <div className="modal__body ri-form">
-        {manual && (
-          <>
-            <FormRow label="ID" htmlFor={fid("id")}>
-              <WorkbookInput id={fid("id")} className="posfield__input" value={sequence.id} disabled={dis} onChange={(e) => rename(e.target.value)} />
-            </FormRow>
-            <FormRow label="Name" htmlFor={fid("name")} top>
-              <WorkbookTextarea id={fid("name")} className="posfield__textarea" rows={2} fitContent value={sequence.name} disabled={dis} onChange={(e) => patch({ name: e.target.value })} />
-            </FormRow>
-            <FormRow label="Family" htmlFor={fid("family")}>
-              <select id={fid("family")} className="posfield__select" value={sequence.familyId ?? ""} disabled={dis}
-                onChange={(e) => { if (!editable) return; const value = e.target.value; mutateRi((d) => withSequenceFamily(d, id, value.length === 0 ? undefined : value)); }}>
-                <option value="">No family</option>
-                {(ri.inputs?.families ?? []).map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
-              </select>
-            </FormRow>
-            <FormRow label="Operating state" htmlFor={fid("state")}>
-              <WorkbookInput id={fid("state")} className="posfield__input" value={sequence.plantOperatingStateId} disabled={dis} onChange={(e) => patch({ plantOperatingStateId: e.target.value })} />
-            </FormRow>
-            <FormRow label="Initiating event" htmlFor={fid("initiator")}>
-              <WorkbookInput id={fid("initiator")} className="posfield__input" value={sequence.initiatingEventId} disabled={dis} onChange={(e) => patch({ initiatingEventId: e.target.value })} />
-            </FormRow>
-            <EndStateRow
-              value={sequence.endState}
-              disabled={dis}
-              onChange={(endState) => {
-                if (endState === EndState.SUCCESSFUL_MITIGATION) {
-                  if (!editable) return;
-                  mutateRi((d) => withInputs(d, (inputs) => ({
-                    ...inputs,
-                    sequences: inputs.sequences.map((s) => {
-                      if (s.id !== id) return s;
-                      const { releaseCategoryId: _dropped, ...rest } = s;
-                      return { ...rest, endState };
-                    }),
-                  })));
-                } else {
-                  patch({ endState });
-                }
-              }}
-            />
-            {sequence.endState === EndState.RADIONUCLIDE_RELEASE && (
-              <FormRow label="Release category" htmlFor={fid("category")}>
-                <WorkbookInput id={fid("category")} className="posfield__input" value={sequence.releaseCategoryId ?? ""} disabled={dis} onChange={(e) => patch({ releaseCategoryId: e.target.value.trim() })} />
-              </FormRow>
-            )}
-            <FormRow label="Failed functions" htmlFor={fid("failed")} top>
-              <WorkbookTextarea id={fid("failed")} className="posfield__textarea" rows={2} fitContent value={failed.join("\n")} disabled={dis}
-                onChange={(e) => patch({ topEvents: linesOf(e.target.value).map((event) => ({ event, state: "FAILURE" as const })) })} />
-            </FormRow>
-            <FormRow label="Reactors or sources" htmlFor={fid("sources")} top>
-              <WorkbookTextarea id={fid("sources")} className="posfield__textarea" rows={2} fitContent value={sequence.reactorSourceCombinations.join("\n")} disabled={dis}
-                onChange={(e) => patch({ reactorSourceCombinations: linesOf(e.target.value) })} />
-            </FormRow>
-          </>
-        )}
-        {linkedRow && (
-          <ValuesFromRow
-            label="Frequency from"
-            source={frequencyOwner}
-            typed={typed}
-            disabled={dis}
-            onChange={(next) => patch(next ? { overridesLink: true } : { overridesLink: undefined, frequency: sequence.imported === undefined ? undefined : { ...sequence.imported }, changeReason: undefined })}
-          />
-        )}
-        <FrequencyGrid stats={sequence.frequency} disabled={dis || (linkedRow && !typed)} onChange={(key, value) => patch({ frequency: withFrequencyStat(sequence.frequency, key, value) })} />
-        {manual && <SourceRow value={sequence.manual?.source ?? ""} disabled={dis} onChange={(source) => patch({ manual: { source } })} />}
-        {!manual && (typed || !linkedRow) && <ReasonRow value={sequence.changeReason ?? ""} disabled={dis} onChange={(changeReason) => patch({ changeReason })} />}
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && manual && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove sequence</button>}
-        {editable && !manual && !linkedRow && frequencyEdited(sequence) && (
-          <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => patch({ frequency: sequence.imported === undefined ? undefined : { ...sequence.imported }, changeReason: undefined })}>Restore imported values</button>
-        )}
-      </FormFoot>
-    </>
-  );
+function withResultMean(stats: RiConsequenceStats, value: number | undefined): RiConsequenceStats {
+  const { mean: _mean, ...rest } = stats;
+  return value === undefined ? rest : { ...rest, mean: value };
 }
 
 function withPercentile(stats: RiConsequenceStats, percentile: number, value: number | undefined): RiConsequenceStats {
@@ -1984,624 +1118,769 @@ function withPercentile(stats: RiConsequenceStats, percentile: number, value: nu
 function withChanceAbove100Mrem(stats: RiConsequenceStats, unit: string, value: number | undefined): RiConsequenceStats {
   const factor = remPerUnit(unit);
   if (factor === undefined) return stats;
-  const threshold = Number(((DOSE_100_MREM_SV * 100) / factor).toPrecision(12));
+  const threshold = targetLevelIn(factor);
   const others = stats.exceedances.filter((x) => Math.abs(x.threshold * factor - DOSE_100_MREM_SV * 100) > 1e-9);
   return { ...stats, exceedances: value === undefined ? others : [...others, { threshold, probability: value }] };
 }
 
-function InputConsequenceDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
-  const fieldId = useId();
-  const names = useReleaseNames();
-  const item = ri.inputs?.consequences.find((c) => consequenceKey(c) === id);
-  if (item === undefined) return null;
-  const stats = item.statistics;
-  const manual = item.manual !== undefined;
-  const linkedRow = !manual && upstream.rc !== undefined;
-  const typed = item.overridesLink === true;
-  const dis = !editable || (linkedRow && !typed);
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  const measures = ri.scopeDefinition.consequenceMeasures;
-  const categories = [...new Set((ri.inputs?.families ?? []).flatMap((f) => f.releaseCategoryIds))];
-  function patch(next: Partial<RiInputConsequence>): void {
-    if (!editable) return;
-    mutateRi((d) => withInputs(d, (inputs) => ({ ...inputs, consequences: inputs.consequences.map((c) => (consequenceKey(c) === id ? { ...c, ...next } : c)) })));
-  }
-  function setStatistics(next: RiConsequenceStats): void {
-    patch({ statistics: next });
-  }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => withInputs(d, (inputs) => ({ ...inputs, consequences: inputs.consequences.filter((c) => consequenceKey(c) !== id) })));
-  }
-  const meanCell: StatCell = {
-    key: "mean",
-    label: "Mean",
-    value: stats.mean,
-    disabled: dis,
-    onChange: (value) => setStatistics(value === undefined ? { percentiles: stats.percentiles, exceedances: stats.exceedances } : { ...stats, mean: value }),
-  };
-  const dose = remPerUnit(item.unit) !== undefined;
-  return (
-    <>
-      <DrawerHead cap="Consequence result" title={`${item.releaseCategoryId.trim().length > 0 ? names.get(item.releaseCategoryId) ?? item.releaseCategoryId : "No category"} · ${item.measure}`} onClose={onClose} />
-      <div className="modal__body ri-form">
-        {manual && (
-          <>
-            <FormRow label="Release category" htmlFor={fid("category")}>
-              <WorkbookInput id={fid("category")} className="posfield__input" list={fid("categories")} value={item.releaseCategoryId} disabled={dis} onChange={(e) => patch({ releaseCategoryId: e.target.value.trim() })} />
-              <datalist id={fid("categories")}>{categories.map((c) => <option key={c} value={c} />)}</datalist>
-            </FormRow>
-            <FormRow label="Measure" htmlFor={fid("measure")}>
-              <select id={fid("measure")} className="posfield__select" value={item.measure} disabled={dis}
-                onChange={(e) => { const measure = measures.find((m) => m.name === e.target.value); if (measure !== undefined) patch({ measure: measure.name, unit: doseUnitOf(measure) }); }}>
-                {measures.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
-              </select>
-            </FormRow>
-            {dose && (
-              <FormRow label="Unit" htmlFor={fid("unit")}>
-                <select id={fid("unit")} className="posfield__select" value={item.unit} disabled={dis} onChange={(e) => patch({ unit: e.target.value })}>
-                  {DOSE_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
-                </select>
-              </FormRow>
-            )}
-          </>
-        )}
-        {linkedRow && (
-          <ValuesFromRow
-            label="Result from"
-            source="RC"
-            typed={typed}
-            disabled={!editable}
-            onChange={(next) => patch(next ? { overridesLink: true } : { overridesLink: undefined, statistics: item.imported === undefined ? item.statistics : cloneConsequenceStats(item.imported), changeReason: undefined })}
-          />
-        )}
-        <StatGridRow
-          label="Result"
-          unit={item.unit}
-          cells={manual
-            ? [
-              meanCell,
-              ...[5, 50, 95].map((percentile): StatCell => ({ key: `p${percentile}`, label: rcOrdinal(percentile), value: percentileOf(stats, percentile), disabled: dis, onChange: (value) => setStatistics(withPercentile(stats, percentile, value)) })),
-            ]
-            : [
-              meanCell,
-              ...stats.percentiles.map((p): StatCell => ({
-                key: `p${p.percentile}`,
-                label: rcOrdinal(p.percentile),
-                value: p.value,
-                disabled: dis,
-                onChange: (value) => {
-                  if (value === undefined) return;
-                  setStatistics({ ...stats, percentiles: stats.percentiles.map((x) => (x.percentile === p.percentile ? { percentile: x.percentile, value } : x)) });
-                },
-              })),
-            ]}
-        />
-        {manual && dose ? (
-          <StatGridRow
-            label="Chance above"
-            unit=""
-            cells={[{ key: "x100", label: "100 mrem", value: chanceAbove100Mrem(item), disabled: dis, onChange: (value) => setStatistics(withChanceAbove100Mrem(stats, item.unit, value)) }]}
-          />
-        ) : stats.exceedances.length > 0 && (
-          <StatGridRow
-            label="Chance above"
-            unit=""
-            cells={stats.exceedances.map((x): StatCell => ({
-              key: `x${x.threshold}`,
-              label: thresholdText(x.threshold, item.unit),
-              value: x.probability,
-              disabled: dis,
-              onChange: (value) => {
-                if (value === undefined) return;
-                setStatistics({ ...stats, exceedances: stats.exceedances.map((y) => (y.threshold === x.threshold ? { threshold: y.threshold, probability: value } : y)) });
-              },
-            }))}
-          />
-        )}
-        {manual && <SourceRow value={item.manual?.source ?? ""} disabled={dis} onChange={(source) => patch({ manual: { source } })} />}
-        {!manual && (typed || !linkedRow) && <ReasonRow value={item.changeReason ?? ""} disabled={dis} onChange={(changeReason) => patch({ changeReason })} />}
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && manual && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove result</button>}
-        {editable && !manual && !linkedRow && consequenceEdited(item) && item.imported !== undefined && (
-          <button
-            type="button"
-            className="posnav__btn posnav__btn--sm"
-            onClick={() => {
-              const imported = item.imported;
-              if (imported === undefined) return;
-              patch({
-                statistics: {
-                  ...(imported.mean === undefined ? {} : { mean: imported.mean }),
-                  percentiles: imported.percentiles.map((p) => ({ percentile: p.percentile, value: p.value })),
-                  exceedances: imported.exceedances.map((x) => ({ threshold: x.threshold, probability: x.probability })),
-                },
-                changeReason: undefined,
-              });
-            }}
-          >
-            Restore imported values
-          </button>
-        )}
-      </FormFoot>
-    </>
-  );
-}
-
-function InputContributorDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const item = (ri.inputs?.contributors ?? []).find((c) => c.manual !== undefined && c.quantificationId === id);
-  if (item === undefined) return null;
-  const dis = !editable;
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  const known = [...new Set((ri.sscAssignments ?? []).map((a) => a.ssc).filter((s) => s.trim().length > 0))].sort();
-  const name = item.name;
-  function patch(next: Partial<RiInputContributor>): void {
-    if (!editable) return;
-    mutateRi((d) => withInputs(d, (inputs) => ({ ...inputs, contributors: (inputs.contributors ?? []).map((c) => (c.manual !== undefined && c.quantificationId === id ? { ...c, ...next } : c)) })));
-  }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => withInputs(d, (inputs) => ({ ...inputs, contributors: (inputs.contributors ?? []).filter((c) => !(c.manual !== undefined && c.quantificationId === id)) })));
-  }
-  return (
-    <>
-      <DrawerHead cap="Contributor" title={item.name.trim().length > 0 ? item.name : "Unnamed contributor"} onClose={onClose} />
-      <div className="modal__body ri-form">
-        <FormRow label="Name" htmlFor={fid("name")}>
-          <WorkbookInput id={fid("name")} className="posfield__input" value={item.name} disabled={dis} onChange={(e) => patch({ name: e.target.value })} />
-        </FormRow>
-        <FormRow label="Type" htmlFor={fid("type")}>
-          <select id={fid("type")} className="posfield__select" value={item.type} disabled={dis} onChange={(e) => patch({ type: e.target.value })}>
-            {Object.entries(CONTRIBUTOR_TYPE_SINGULAR).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        {isSscType(item.type) && (
-          <FormRow label="SSC" htmlFor={fid("ssc")}>
-            <WorkbookInput
-              id={fid("ssc")}
-              className="posfield__input"
-              list={fid("known")}
-              value={sscOf(ri, name) ?? ""}
-              disabled={dis}
-              onChange={(e) => {
-                if (!editable) return;
-                const ssc = e.target.value;
-                mutateRi((d) => withSscAssignment(d, name, ssc));
-              }}
-            />
-            <datalist id={fid("known")}>
-              {known.map((option) => <option key={option} value={option} />)}
-            </datalist>
-          </FormRow>
-        )}
-        <FormRow label="Family" htmlFor={fid("family")}>
-          <select id={fid("family")} className="posfield__select" value={item.familyId} disabled={dis} onChange={(e) => patch({ familyId: e.target.value })}>
-            {(ri.inputs?.families ?? []).map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
-          </select>
-        </FormRow>
-        <StatGridRow
-          label="Share of the family"
-          unit="fraction of its frequency"
-          cells={[{ key: "fraction", label: "Share", value: item.fraction, disabled: dis, onChange: (value) => patch({ fraction: value ?? 0 }) }]}
-        />
-        <SourceRow value={item.manual?.source ?? ""} disabled={dis} onChange={(source) => patch({ manual: { source } })} />
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove contributor</button>}
-      </FormFoot>
-    </>
-  );
-}
-
-function InputImportanceDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const item = (ri.inputs?.importance ?? []).find((m) => m.manual !== undefined && m.analysisId === id);
-  if (item === undefined) return null;
-  const dis = !editable;
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  function replace(next: RiInputImportance): void {
-    if (!editable) return;
-    mutateRi((d) => withInputs(d, (inputs) => ({ ...inputs, importance: (inputs.importance ?? []).map((m) => (m.manual !== undefined && m.analysisId === id ? next : m)) })));
-  }
-  function patch(next: Partial<RiInputImportance>): void {
-    if (item === undefined) return;
-    replace({ ...item, ...next });
-  }
-  function setMeasure(key: "fussellVesely" | "riskAchievementWorth" | "riskReductionWorth" | "birnbaum", value: number | undefined): void {
-    if (item === undefined) return;
-    const next: RiInputImportance = { ...item };
-    if (value === undefined) delete next[key];
-    else next[key] = value;
-    replace(next);
-  }
-  function setScope(scope: string): void {
-    if (item === undefined) return;
-    if (scope === "PER_FAMILY") {
-      replace({ ...item, scope: "PER_FAMILY", familyRef: item.familyRef ?? ri.inputs?.families[0]?.id ?? "" });
+function InputTextBox({ label, value, disabled, grow = false, accepts, onCommit }: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  grow?: boolean;
+  accepts?: (value: string) => boolean;
+  onCommit: (value: string) => void;
+}): JSX.Element {
+  const [rejected, setRejected] = useState(0);
+  function commit(text: string): void {
+    const next = text.split("\n").join(" ").trim();
+    if (next === value || (accepts !== undefined && !accepts(next))) {
+      setRejected((count) => count + 1);
       return;
     }
-    const { familyRef: _family, ...rest } = item;
-    replace({ ...rest, scope: "OVERALL" });
+    onCommit(next);
   }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => withInputs(d, (inputs) => ({ ...inputs, importance: (inputs.importance ?? []).filter((m) => !(m.manual !== undefined && m.analysisId === id)) })));
-  }
-  return (
-    <>
-      <DrawerHead cap="Importance measure" title={item.entity.trim().length > 0 ? item.entity : "Unnamed entity"} onClose={onClose} />
-      <div className="modal__body ri-form">
-        <FormRow label="Entity" htmlFor={fid("entity")}>
-          <WorkbookInput id={fid("entity")} className="posfield__input" value={item.entity} disabled={dis} onChange={(e) => patch({ entity: e.target.value })} />
-        </FormRow>
-        <FormRow label="Type" htmlFor={fid("type")}>
-          <select id={fid("type")} className="posfield__select" value={item.entityType} disabled={dis} onChange={(e) => patch({ entityType: e.target.value })}>
-            {Object.entries(IMPORTANCE_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Scope" htmlFor={fid("scope")}>
-          <select id={fid("scope")} className="posfield__select" value={item.scope === "PER_FAMILY" ? "PER_FAMILY" : "OVERALL"} disabled={dis} onChange={(e) => setScope(e.target.value)}>
-            <option value="OVERALL">Overall</option>
-            <option value="PER_FAMILY">One family</option>
-          </select>
-        </FormRow>
-        {item.scope === "PER_FAMILY" && (
-          <FormRow label="Family" htmlFor={fid("family")}>
-            <select id={fid("family")} className="posfield__select" value={item.familyRef ?? ""} disabled={dis} onChange={(e) => patch({ familyRef: e.target.value })}>
-              {(ri.inputs?.families ?? []).map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
-            </select>
-          </FormRow>
-        )}
-        <StatGridRow
-          label="Measures"
-          unit=""
-          cells={[
-            { key: "fv", label: "Fussell-Vesely", value: item.fussellVesely, disabled: dis, onChange: (value) => setMeasure("fussellVesely", value) },
-            { key: "raw", label: "RAW", value: item.riskAchievementWorth, disabled: dis, onChange: (value) => setMeasure("riskAchievementWorth", value) },
-            { key: "rrw", label: "RRW", value: item.riskReductionWorth, disabled: dis, onChange: (value) => setMeasure("riskReductionWorth", value) },
-            { key: "birnbaum", label: "Birnbaum", value: item.birnbaum, disabled: dis, onChange: (value) => setMeasure("birnbaum", value) },
-          ]}
-        />
-        <SourceRow value={item.manual?.source ?? ""} disabled={dis} onChange={(source) => patch({ manual: { source } })} />
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && <button type="button" className="posnav__btn posnav__btn--sm ri-form__remove" onClick={remove}>Remove measure</button>}
-      </FormFoot>
-    </>
-  );
+  return grow
+    ? <WorkbookTextarea key={rejected} className="posfield__textarea" rows={1} fitContent aria-label={label} value={value} disabled={disabled} onChange={(e) => commit(e.target.value)} />
+    : <WorkbookInput key={rejected} className="posfield__input" aria-label={label} value={value} disabled={disabled} onChange={(e) => commit(e.target.value)} />;
 }
 
-function InputGapDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const inputs = ri.inputs;
-  if (inputs === undefined) return null;
-  const reason = inputs.unavailable?.find((u) => u.measure === id)?.reason ?? "";
-  return (
-    <>
-      <DrawerHead cap="Measure without results" title={id} onClose={onClose} />
-      <div className="modal__body ri-form">
-        <FormRow label="Why they are not available" htmlFor={fieldId} top>
-          <WorkbookTextarea
-            id={fieldId}
-            className="posfield__textarea"
-            rows={2}
-            fitContent
-            value={reason}
-            disabled={!editable}
-            onChange={(e) => {
-              if (!editable) return;
-              const text = e.target.value;
-              mutateRi((d) => withUnavailableReason(d, id, text));
-            }}
-          />
-        </FormRow>
-      </div>
-      <FormFoot onClose={onClose} />
-    </>
-  );
-}
-
-type CategoriesTab = "categories" | "dbe" | "below";
-
-const CATEGORY_TAB_HEADS: Record<CategoriesTab, { title: string; sr: string }> = {
-  categories: { title: "Event categories", sr: "RI-A3 · B2" },
-  dbe: { title: "Families evaluated in the DBE range", sr: "RI-A3 · B2" },
-  below: { title: "Families below the BDBE floor", sr: "RI-A3 · B2" },
-};
-
-const CATEGORY_ORDER: RiCategory[] = ["AOO", "DBE", "BDBE"];
-
-interface CategoryLabels {
-  central: string;
-  lower: string;
-  upper: string;
-  floor: string;
-  dose: string;
-}
-
-function categoryLabels(a: RiResolvedAbsoluteCriteria): CategoryLabels {
-  return {
-    central: RI_STATISTIC_SHORT[a.categoryStatistic.value],
-    lower: RI_STATISTIC_SHORT[a.bandLowerStatistic.value],
-    upper: RI_STATISTIC_SHORT[a.bandUpperStatistic.value],
-    floor: RI_STATISTIC_SHORT[a.bdbeFloorStatistic.value],
-    dose: RI_STATISTIC_SHORT[a.highConsequenceStatistic.value],
-  };
-}
-
-function countText(n: number, one: string, many: string): string {
-  return `${n === 0 ? "no" : n} ${n === 1 ? one : many}`;
-}
-
-function categorySummary(views: RiFamilyCategory[], labels: CategoryLabels): string {
-  const count = (category: RiCategory): number => views.filter((v) => v.category === category).length;
-  const below = views.filter((v) => v.below).length;
-  const sentences = [
-    `By the ${labels.central.toLowerCase()}: ${countText(count("AOO"), "AOO", "AOOs")}, ${countText(count("DBE"), "DBE", "DBEs")}, ${countText(count("BDBE"), "BDBE", "BDBEs")} and ${countText(below, "family", "families")} below the BDBE floor.`,
-  ];
-  const byFloor = views.filter((v) => v.byFloorRule).length;
-  if (byFloor > 0) sentences.push(`${byFloor} of the BDBEs ${byFloor === 1 ? "is" : "are"} placed by the ${labels.floor}, not the ${labels.central.toLowerCase()}.`);
-  const added = CATEGORY_ORDER.map((category) => ({ category, n: views.filter((v) => v.also.includes(category)).length })).filter((x) => x.n > 0);
-  sentences.push(added.length === 0
-    ? "No band crosses a category bound."
-    : `Also evaluated because of the band: ${added.map((x) => `${x.n} as ${x.category}`).join(", ")}.`);
-  const noBand = views.filter((v) => (v.category !== undefined || v.below) && !v.bandChecked).length;
-  if (noBand > 0) sentences.push(`${noBand} ${noBand === 1 ? "family has" : "families have"} no ${labels.lower} to ${labels.upper} band.`);
-  const high = views.filter((v) => v.highConsequence === true).length;
-  sentences.push(high === 0 ? "No high-consequence BDBE." : `${countText(high, "high-consequence BDBE", "high-consequence BDBEs")}.`);
-  const unknown = views.filter((v) => (v.category === "BDBE" || v.also.includes("BDBE")) && v.highConsequence === undefined).length;
-  if (unknown > 0) sentences.push(`${unknown} ${unknown === 1 ? "BDBE has" : "BDBEs have"} no EAB dose to test.`);
-  return sentences.join(" ");
-}
-
-function doseText(dose: RiFamilyDose): string {
-  switch (dose.state) {
-    case "no-release": return "No release";
-    case "no-measure": return "No dose measure";
-    case "not-reported": return "Not reported";
-    case "value": return dose.rem === undefined ? "—" : sciText(dose.rem);
-  }
-}
-
-function alsoText(view: RiFamilyCategory): string {
-  if (view.category === undefined && !view.below) return "—";
-  if (!view.bandChecked) return "No band";
-  return view.also.length === 0 ? "—" : view.also.join(", ");
-}
-
-function highConsequenceText(view: RiFamilyCategory): string {
-  if (view.category !== "BDBE" && !view.also.includes("BDBE")) return "—";
-  if (view.highConsequence === undefined) return "Unknown";
-  return view.highConsequence ? "Yes" : "No";
-}
-
-function CategoriesTable({ views, labels, openDrawer }: { views: RiFamilyCategory[]; labels: CategoryLabels; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  return (
-    <>
-      <p className="ri-step__note">{categorySummary(views, labels)}</p>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Event categories">
-          <thead>
-            <tr>
-              <th>Family</th><th>Name</th><th>{labels.central}</th><th>{labels.lower}</th><th>{labels.upper}</th>
-              <th>Category</th><th>Also evaluated as</th><th>EAB dose, {labels.dose.toLowerCase()} (rem)</th><th>High consequence</th>
-            </tr>
-          </thead>
-          <tbody>
-            {views.map((v) => (
-              <tr key={v.family.id}>
-                <td><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputFamily", id: v.family.id })}>{v.family.id}</button></td>
-                <td className="ri-rowtable__wrap">{v.family.name}</td>
-                <td>{statText(v.central)}</td>
-                <td>{statText(v.lower)}</td>
-                <td>{statText(v.upper)}</td>
-                <td>
-                  {v.category ?? (v.below ? "Below range" : "No frequency")}
-                  {v.byFloorRule && <span className="ri-rowtable__tag">by the {labels.floor}</span>}
-                  {v.below && !v.floorChecked && <span className="ri-rowtable__tag">no {labels.floor}</span>}
-                </td>
-                <td title={v.bandChecked ? undefined : `No ${labels.lower} or ${labels.upper} value, so band crossings are not checked.`}>{alsoText(v)}</td>
-                <td>{doseText(v.dose)}</td>
-                <td>{highConsequenceText(v)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
-function rangeReason(view: RiFamilyCategory, labels: CategoryLabels, a: RiResolvedAbsoluteCriteria): string {
-  if (view.category === "DBE") return `${labels.central} in the DBE range`;
-  if (view.category === "AOO") return `${labels.lower} below ${sciText(a.aooLowerPerPlantYear.value)}`;
-  return `${labels.upper} above ${sciText(a.dbeLowerPerPlantYear.value)}`;
-}
-
-function DbeRangeTable({ views, labels, criteria, openDrawer }: {
-  views: RiFamilyCategory[];
-  labels: CategoryLabels;
-  criteria: RiResolvedAbsoluteCriteria;
-  openDrawer: (ctx: RiDrawerContext) => void;
+function InputNumberBox({ label, value, disabled, format = "sci", upper, onCommit }: {
+  label: string;
+  value: number | undefined;
+  disabled: boolean;
+  format?: RiNumberFormat;
+  upper?: number;
+  onCommit: (value: number | undefined) => void;
 }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  if (views.length === 0) return <p className="posmuted">No family is evaluated in the DBE range.</p>;
+  const [rejected, setRejected] = useState(0);
+  const shown = inputNumberText(value, format);
   return (
-    <>
-      <p className="ri-step__note">Each family here is evaluated as a DBE, so a design basis accident must cover it (NEI 18-04 Task 6, NEI 21-07 Appendix A).</p>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Families evaluated in the DBE range">
-          <thead>
-            <tr>
-              <th>Family</th><th>Name</th><th>Category</th><th>In the DBE range because</th>
-              <th>{labels.central}</th><th>{labels.lower}</th><th>{labels.upper}</th><th>EAB dose, mean (rem)</th><th>EAB dose, 95th (rem)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {views.map((v) => (
-              <tr key={v.family.id}>
-                <td><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputFamily", id: v.family.id })}>{v.family.id}</button></td>
-                <td className="ri-rowtable__wrap">{v.family.name}</td>
-                <td>{v.category ?? "—"}</td>
-                <td>{rangeReason(v, labels, criteria)}</td>
-                <td>{statText(v.central)}</td>
-                <td>{statText(v.lower)}</td>
-                <td>{statText(v.upper)}</td>
-                <td>{doseText(familyDose(ri, v.family, "MEAN"))}</td>
-                <td>{doseText(familyDose(ri, v.family, "P95"))}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+    <WorkbookInput
+      key={rejected}
+      className="posfield__input"
+      type="number"
+      step="any"
+      aria-label={label}
+      value={shown}
+      disabled={disabled}
+      onChange={(e) => {
+        const next = typedNumber(e.target.value);
+        if (inputNumberText(next, format) === shown || (next !== undefined && (next < 0 || (upper !== undefined && next > upper)))) {
+          setRejected((count) => count + 1);
+          return;
+        }
+        onCommit(next);
+      }}
+    />
   );
 }
 
-function BelowRangeTable({ views, labels, openDrawer }: { views: RiFamilyCategory[]; labels: CategoryLabels; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  if (views.length === 0) return <p className="posmuted">No family falls below the BDBE floor.</p>;
+function InputPager({ total, page, noun, onPage, children }: {
+  total: number;
+  page: number;
+  noun: string;
+  onPage: (page: number) => void;
+  children?: ReactNode;
+}): JSX.Element {
+  const first = page * INPUT_PAGE;
   return (
-    <>
-      <p className="ri-step__note">NEI 18-04 keeps these families in the PRA results to confirm there are no cliff-edge effects (Task 4). Record a result and a basis for each.</p>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Families below the BDBE floor">
+    <div className="ri-inputs__pager">
+      {children}
+      <span className="ri-inputs__count">{total === 0 ? `0 ${noun}` : `${first + 1} to ${Math.min(first + INPUT_PAGE, total)} of ${total} ${noun}`}</span>
+      <button type="button" className="posnav__btn posnav__btn--sm" disabled={page === 0} onClick={() => onPage(page - 1)}>Previous</button>
+      <button type="button" className="posnav__btn posnav__btn--sm" disabled={page >= pageCount(total) - 1} onClick={() => onPage(page + 1)}>Next</button>
+    </div>
+  );
+}
+
+function InputProblems({ problems }: { problems: RiInputProblem[] }): JSX.Element {
+  return <>{problems.map((problem) => <span key={problem.text} className="ri-inputs__error">{problem.text}</span>)}</>;
+}
+
+function SequencesCard({ problems }: { problems: RiInputProblem[] }): JSX.Element {
+  const { ri, editable, mutateRi } = useRiWorkbook();
+  const names = useInputNames();
+  const [savedFamily, setFamily] = useWorkbookView("inputs.sequences.family", "", TEXT_VIEW);
+  const [savedPage, setPage] = useWorkbookView("inputs.sequences.page", 0, COUNT_VIEW);
+  const [asked, setAsked] = useState(false);
+  const inputs = ri.inputs;
+  const linked = applicationContextOf(ri).linkedWorkbooks.ES !== undefined;
+  const chain = riChain(inputs);
+  const entry = chain.byFamily.get(savedFamily) ?? chain.families[0];
+  const members = entry?.members ?? [];
+  const rows = linked ? [...members].sort((a, b) => b.share - a.share) : members;
+  const total = rows.length;
+  const page = Math.min(savedPage, pageCount(total) - 1);
+  const first = page * INPUT_PAGE;
+  const flags = entry === undefined ? [] : problems.filter((p) => p.card === "sequences" && p.key === entry.family.id);
+  const adds = editable && !linked;
+
+  function add(): void {
+    if (entry === undefined) {
+      setAsked(true);
+      return;
+    }
+    const familyId = entry.family.id;
+    mutateRi((d) => withTypedSequenceAdded(d, familyId));
+    setPage(Math.floor(total / INPUT_PAGE));
+  }
+
+  return (
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Sequences" level={3} /></div>
+      {entry !== undefined && (
+        <div className="ri-inputs__fields">
+          <label className="ri-inputs__field">
+            <span>Family</span>
+            <select className="posfield__select" value={entry.family.id} onChange={(e) => { setFamily(e.target.value); setPage(0); }}>
+              {chain.families.map((f) => <option key={f.family.id} value={f.family.id}>{familyName(f.family)}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
+      <div className="ri-inputs__wrap">
+        <table className={`postable ri-rowtable ri-inputs__table ri-inputs__table--sequences${linked ? "" : " ri-inputs__table--edit"}`} aria-label="Sequences">
           <thead>
             <tr>
-              <th>Family</th><th>Name</th><th>{labels.central}</th><th>{labels.floor}</th>
-              <th>EAB dose, mean (rem)</th><th>EAB dose, 95th (rem)</th><th>Cliff-edge check</th><th>Basis</th>
+              <th>Operating state</th>
+              <th>Initiating event</th>
+              <th>Sequence</th>
+              <th>Failed functions</th>
+              <th>{linked ? "Share of family" : "Share of family (%)"}</th>
+              {!linked && <th aria-label="Remove" />}
             </tr>
           </thead>
           <tbody>
-            {views.map((v) => {
-              const check = cliffEdgeCheckOf(ri, v.family.id);
-              const status = CLIFF_EDGE_STATUSES.find((s) => s.id === check?.status)?.label ?? "Not reviewed";
+            {pageRows(rows, page).map((member, offset) => {
+              const sequence = member.sequence;
+              const id = sequence.id;
+              const failed = failedFunctions(sequence);
+              if (linked) {
+                return (
+                  <tr key={id}>
+                    <td>{names.states.get(sequence.plantOperatingStateId) ?? sequence.plantOperatingStateId}</td>
+                    <td>{names.initiators.get(sequence.initiatingEventId) ?? sequence.initiatingEventId}</td>
+                    <td className="ri-inputs__code">{id}</td>
+                    <td>{failed.length === 0 ? "None" : failed.map((code) => names.functions.get(code) ?? code).join(", ")}</td>
+                    <td>{shareText(member.share)}</td>
+                  </tr>
+                );
+              }
+              const share = sequence.familyShare;
               return (
-                <tr key={v.family.id}>
-                  <td><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "cliffEdge", id: v.family.id })}>{v.family.id}</button></td>
-                  <td className="ri-rowtable__wrap">{v.family.name}</td>
-                  <td>{statText(v.central)}</td>
-                  <td>{statText(v.floor)}</td>
-                  <td>{doseText(familyDose(ri, v.family, "MEAN"))}</td>
-                  <td>{doseText(familyDose(ri, v.family, "P95"))}</td>
-                  <td>{status}</td>
-                  <td className="ri-rowtable__wrap">{check === undefined || check.basis.trim().length === 0 ? "—" : check.basis}</td>
+                <tr key={first + offset}>
+                  <td>
+                    <InputTextBox grow label={`Operating state of ${id}`} value={sequence.plantOperatingStateId} disabled={!editable} onCommit={(plantOperatingStateId) => mutateRi((d) => withSequencePatched(d, id, { plantOperatingStateId }))} />
+                  </td>
+                  <td>
+                    <InputTextBox grow label={`Initiating event of ${id}`} value={sequence.initiatingEventId} disabled={!editable} onCommit={(initiatingEventId) => mutateRi((d) => withSequencePatched(d, id, { initiatingEventId }))} />
+                  </td>
+                  <td>
+                    <InputTextBox label={`Code of ${id}`} value={id} disabled={!editable} accepts={(next) => sequenceCodeFree(inputs, id, next)} onCommit={(next) => mutateRi((d) => withSequenceRenamed(d, id, next))} />
+                  </td>
+                  <td>
+                    <InputTextBox
+                      grow
+                      label={`Failed functions of ${id}`}
+                      value={failed.join(", ")}
+                      disabled={!editable}
+                      accepts={(next) => typedList(next).join(", ") !== failed.join(", ")}
+                      onCommit={(next) => mutateRi((d) => withSequencePatched(d, id, { topEvents: withFailedFunctions(sequence, typedList(next)) }))}
+                    />
+                  </td>
+                  <td>
+                    <InputNumberBox
+                      label={`Share of family of ${id}`}
+                      value={share === undefined ? undefined : share * 100}
+                      format="plain"
+                      disabled={!editable}
+                      onCommit={(percent) => mutateRi((d) => withSequenceShare(d, id, percent === undefined ? undefined : percent / 100))}
+                    />
+                  </td>
+                  <td className="ri-inputs__end">
+                    {editable && <RiSignButton sign="minus" label={`Remove ${id}`} onClick={() => mutateRi((d) => withSequenceRemoved(d, id))} />}
+                  </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-    </>
+      <InputProblems problems={flags} />
+      {asked && entry === undefined && <span className="ri-inputs__error">Add a family first.</span>}
+      {(adds || total > INPUT_PAGE) && (
+        <InputPager total={total} page={page} noun="sequences" onPage={setPage}>
+          {adds && <RiSignButton sign="plus" label="Add sequence" onClick={add} />}
+        </InputPager>
+      )}
+    </div>
   );
 }
 
-function CategoriesScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const [tab, setTab] = useState<CategoriesTab>("categories");
-  const tabId = useId();
-  const criteria = criteriaSetOf(ri).absolute;
-  const labels = categoryLabels(criteria);
-  const views = familyCategories(ri);
-  const inRange = views.filter(inDbeRange);
-  const below = views.filter((v) => v.below);
-  const imported = ri.inputs !== undefined;
-  const count = (n: number): string => (imported ? ` (${n})` : "");
-  const tabs: { id: CategoriesTab; label: string }[] = [
-    { id: "categories", label: `Categories${count(views.length)}` },
-    { id: "dbe", label: `DBE range${count(inRange.length)}` },
-    { id: "below", label: `Below range${count(below.length)}` },
-  ];
-  const head = CATEGORY_TAB_HEADS[tab];
+function FamiliesCard({ problems }: { problems: RiInputProblem[] }): JSX.Element {
+  const { ri, editable, mutateRi } = useRiWorkbook();
+  const names = useReleaseNames();
+  const [savedPage, setPage] = useWorkbookView("inputs.families.page", 0, COUNT_VIEW);
+  const families = ri.inputs?.families ?? [];
+  const linked = applicationContextOf(ri).linkedWorkbooks.ES !== undefined;
+  const total = families.length;
+  const page = Math.min(savedPage, pageCount(total) - 1);
+  const adds = editable && !linked;
+
+  function add(): void {
+    mutateRi(withTypedFamilyAdded);
+    setPage(Math.floor(total / INPUT_PAGE));
+  }
 
   return (
-    <div className="ri-step">
-      <RiTabs label="Event category sections" tabs={tabs} active={tab} onChange={setTab} idBase={tabId} className="ri-step__tabs" />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
-        <div className="poscard">
-          <div className="poscard__head">
-            <WorkbookSectionHeading title={head.title} level={3} />
-            <RiProvenanceChip>{head.sr}</RiProvenanceChip>
-          </div>
-          {!imported ? (
-            <p className="posmuted">Step 02 has no inputs yet.</p>
-          ) : tab === "categories" ? (
-            <CategoriesTable views={views} labels={labels} openDrawer={openDrawer} />
-          ) : tab === "dbe" ? (
-            <DbeRangeTable views={inRange} labels={labels} criteria={criteria} openDrawer={openDrawer} />
-          ) : (
-            <BelowRangeTable views={below} labels={labels} openDrawer={openDrawer} />
-          )}
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Families" level={3} /></div>
+      <div className="ri-inputs__wrap">
+        <table className={`postable ri-rowtable ri-inputs__table ri-inputs__table--families${linked ? "" : " ri-inputs__table--edit"}`} aria-label="Families">
+          <thead>
+            <tr>
+              <th rowSpan={2}>Family</th>
+              <th colSpan={4} className="ri-inputs__group">Frequency per plant-year</th>
+              <th rowSpan={2}>Release category</th>
+              {linked ? <th rowSpan={2}>From</th> : <th rowSpan={2} aria-label="Remove" />}
+            </tr>
+            <tr className="ri-inputs__sub">
+              {FREQUENCY_COLUMNS.map((column) => <th key={column.key}>{column.label}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {pageRows(families, page).map((family) => {
+              const id = family.id;
+              const label = familyName(family);
+              const flags = problems.filter((p) => p.card === "families" && p.key === id);
+              const frequency = family.frequency;
+              if (linked) {
+                return (
+                  <tr key={id}>
+                    <td>
+                      {label}
+                      <InputProblems problems={flags} />
+                    </td>
+                    {FREQUENCY_COLUMNS.map((column) => <td key={column.key} className="ri-inputs__number">{inputCellText(frequency?.[column.key])}</td>)}
+                    <td>{familyReleaseText(family, names)}</td>
+                    <td>{familySourceText(family)}</td>
+                  </tr>
+                );
+              }
+              return (
+                <tr key={id}>
+                  <td>
+                    <InputTextBox grow label={`Name of ${label}`} value={family.name} disabled={!editable} onCommit={(name) => mutateRi((d) => withFamilyPatched(d, id, { name }))} />
+                    <InputProblems problems={flags} />
+                  </td>
+                  {FREQUENCY_COLUMNS.map((column) => (
+                    <td key={column.key}>
+                      <InputNumberBox
+                        label={`${column.label} frequency of ${label}`}
+                        value={frequency?.[column.key]}
+                        disabled={!editable || (column.key !== "mean" && frequency === undefined)}
+                        onCommit={(value) => mutateRi((d) => withFamilyFrequency(d, id, column.key, value))}
+                      />
+                    </td>
+                  ))}
+                  <td>
+                    <InputTextBox
+                      grow
+                      label={`Release category of ${label}`}
+                      value={releaseBoxText(family)}
+                      disabled={!editable}
+                      accepts={(next) => releaseBoxText(releasePatch(next)) !== releaseBoxText(family)}
+                      onCommit={(next) => mutateRi((d) => withFamilyPatched(d, id, releasePatch(next)))}
+                    />
+                  </td>
+                  <td className="ri-inputs__end">
+                    {editable && <RiSignButton sign="minus" label={`Remove ${label}`} onClick={() => mutateRi((d) => withFamilyRemoved(d, id))} />}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {(adds || total > INPUT_PAGE) && (
+        <InputPager total={total} page={page} noun="families" onPage={setPage}>
+          {adds && <RiSignButton sign="plus" label="Add family" onClick={add} />}
+        </InputPager>
+      )}
+    </div>
+  );
+}
+
+function ConsequencesCard({ problems }: { problems: RiInputProblem[] }): JSX.Element {
+  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
+  const names = useReleaseNames();
+  const [savedMeasure, setMeasure] = useWorkbookView("inputs.consequences.measure", "", TEXT_VIEW);
+  const [savedPage, setPage] = useWorkbookView("inputs.consequences.page", 0, COUNT_VIEW);
+  const inputs = ri.inputs;
+  const measures = measuresInUse(ri);
+  const picked = Math.max(0, measures.findIndex((m) => m.name === savedMeasure));
+  const measure = measures[picked];
+  const measureName = measure?.name;
+  const categories = chainCategories(inputs);
+  const total = categories.length;
+  const page = Math.min(savedPage, pageCount(total) - 1);
+  const waits = applicationContextOf(ri).linkedWorkbooks.RC !== undefined && upstream.rc === undefined;
+  const typed = measure !== undefined && !waits && measureSourceOf(measure, upstream.rc).kind === "TYPED";
+  const unit = measure === undefined ? "" : measureUnitOf(ri, measure, upstream.rc).unit;
+  const level = targetLevelText(unit);
+  const chance = appTypeFromMef(ri) === "fixed_risk_target" && measure?.role === "EAB_DOSE" && remPerUnit(unit) !== undefined;
+
+  function store(category: string, edit: (stats: RiConsequenceStats, unit: string) => RiConsequenceStats): void {
+    if (measureName === undefined) return;
+    mutateRi((d) => withTypedResult(d, category, measureName, unit, edit));
+  }
+
+  return (
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Consequences" level={3} /></div>
+      {measure !== undefined && (
+        <div className="ri-inputs__fields">
+          <label className="ri-inputs__field">
+            <span>Measure</span>
+            <select className="posfield__select" value={picked} onChange={(e) => { setMeasure(measures[Number(e.target.value)]?.name ?? ""); setPage(0); }}>
+              {measures.map((m, index) => <option key={index} value={index}>{measureLabel(m.name)}</option>)}
+            </select>
+          </label>
         </div>
+      )}
+      <div className="ri-inputs__wrap">
+        <table className={`postable ri-rowtable ri-inputs__table ri-inputs__table--results${chance ? " ri-inputs__table--chance" : ""}${typed ? " ri-inputs__table--edit" : ""}`} aria-label="Consequences">
+          <thead>
+            <tr>
+              <th rowSpan={2}>Release category</th>
+              <th colSpan={4} className="ri-inputs__group">{resultGroupLabel(measure, unit)}</th>
+              {chance && <th rowSpan={2}>{`Chance above ${level}`}</th>}
+            </tr>
+            <tr className="ri-inputs__sub">
+              <th>Mean</th>
+              {RESULT_PERCENTILES.map((percentile) => <th key={percentile}>{rcOrdinal(percentile)}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {pageRows(categories, page).map((category) => {
+              const result = chainResult(inputs, category, measureName);
+              const stats = result === undefined ? undefined : statsInUnit(result.statistics, result.unit, unit);
+              const label = names.get(category) ?? category;
+              const flags = measureName === undefined ? [] : problems.filter((p) => p.card === "consequences" && p.key === resultKey(measureName, category));
+              const above = result === undefined ? undefined : chanceAbove100Mrem(result);
+              if (!typed) {
+                return (
+                  <tr key={category}>
+                    <td>
+                      {label}
+                      <InputProblems problems={flags} />
+                    </td>
+                    <td className="ri-inputs__number">{inputCellText(stats?.mean)}</td>
+                    {RESULT_PERCENTILES.map((percentile) => <td key={percentile} className="ri-inputs__number">{inputCellText(stats === undefined ? undefined : percentileOf(stats, percentile))}</td>)}
+                    {chance && <td className="ri-inputs__number">{inputCellText(above)}</td>}
+                  </tr>
+                );
+              }
+              return (
+                <tr key={category}>
+                  <td className="ri-inputs__plain">
+                    {label}
+                    <InputProblems problems={flags} />
+                  </td>
+                  <td>
+                    <InputNumberBox label={`Mean of ${label}`} value={stats?.mean} disabled={!editable} onCommit={(value) => store(category, (current) => withResultMean(current, value))} />
+                  </td>
+                  {RESULT_PERCENTILES.map((percentile) => (
+                    <td key={percentile}>
+                      <InputNumberBox
+                        label={`${rcOrdinal(percentile)} percentile of ${label}`}
+                        value={stats === undefined ? undefined : percentileOf(stats, percentile)}
+                        disabled={!editable}
+                        onCommit={(value) => store(category, (current) => withPercentile(current, percentile, value))}
+                      />
+                    </td>
+                  ))}
+                  {chance && (
+                    <td>
+                      <InputNumberBox
+                        label={`Chance above ${level} of ${label}`}
+                        value={above}
+                        upper={1}
+                        disabled={!editable}
+                        onCommit={(value) => store(category, (current, rowUnit) => withChanceAbove100Mrem(current, rowUnit, value))}
+                      />
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {total > INPUT_PAGE && <InputPager total={total} page={page} noun="release categories" onPage={setPage} />}
+    </div>
+  );
+}
+
+function HazardsCard(): JSX.Element {
+  return (
+    <div className="poscard ri-inputs__soon">
+      <div className="poscard__head ri-inputs__soon-head">
+        <WorkbookSectionHeading title="Hazards" level={3} />
+        <span className="ri-inputs__soon-tag">{COMING_SOON}</span>
+      </div>
+      <div className="ri-inputs__soon-list">
+        {HAZARD_PIECES.map((piece) => <span key={piece}>{piece}</span>)}
       </div>
     </div>
   );
 }
 
-function CliffEdgeDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
+const CONTRIBUTOR_CATEGORY: Record<string, string> = {
+  EQUIPMENT_FAILURE: "Component failure",
+  BASIC_EVENT: "Component failure",
+  CCF: "Common-cause failure",
+  HUMAN_FAILURE_EVENT: "Human error",
+  MAINTENANCE_UNAVAILABILITY: "Maintenance unavailability",
+  INITIATING_EVENT: "Initiating event",
+  OTHER: "Other",
+  BARRIER_FAILURE_MODE: "Barrier failure mode",
+};
+
+const TYPED_CATEGORIES = ["EQUIPMENT_FAILURE", "CCF", "HUMAN_FAILURE_EVENT", "MAINTENANCE_UNAVAILABILITY"];
+
+const IMPORTANCE_KIND: Record<string, string> = {
+  CCF_GROUP: "Common-cause group",
+  SYSTEM: "System",
+  HUMAN_FAILURE_EVENT: "Human error",
+  BASIC_EVENT: "Basic event",
+  COMPONENT: "Component",
+  INITIATING_EVENT: "Initiating event",
+};
+
+const ALL_FAMILIES = "All families";
+
+const COMING_SOON = "Coming soon";
+
+function categoryText(type: string): string {
+  return CONTRIBUTOR_CATEGORY[type] ?? type;
+}
+
+function typedCategory(type: string): string {
+  return type === "BASIC_EVENT" ? "EQUIPMENT_FAILURE" : type;
+}
+
+function importanceNumber(value: number | undefined): string {
+  return value === undefined ? "—" : String(Number(value.toPrecision(3)));
+}
+
+function BasicEventsCard(): JSX.Element {
   const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const family = ri.inputs?.families.find((f) => f.id === id);
-  if (family === undefined) return null;
-  const check = cliffEdgeCheckOf(ri, id);
-  const dis = !editable;
+  const [savedFamily, setFamily] = useWorkbookView("inputs.basicEvents.family", "", TEXT_VIEW);
+  const [savedPage, setPage] = useWorkbookView("inputs.basicEvents.page", 0, COUNT_VIEW);
+  const [asked, setAsked] = useState(false);
+  const inputs = ri.inputs;
+  const linked = applicationContextOf(ri).linkedWorkbooks.ESQ !== undefined;
+  const families = inputs?.families ?? [];
+  const records = inputs?.contributors ?? [];
+  const family = families.find((f) => f.id === savedFamily) ?? families.find((f) => records.some((record) => record.familyId === f.id)) ?? families[0];
+  const familyId = family?.id;
+  const events = useMemo(() => (linked && familyId !== undefined ? familyBasicEvents(inputs, familyId) : []), [linked, inputs, familyId]);
+  const typed = linked ? [] : records.flatMap((record, index) => (record.familyId === familyId ? [{ record, index }] : []));
+  const total = linked ? events.length : typed.length;
+  const page = Math.min(savedPage, pageCount(total) - 1);
+  const first = page * INPUT_PAGE;
+  const adds = editable && !linked;
+
+  function add(): void {
+    if (familyId === undefined) {
+      setAsked(true);
+      return;
+    }
+    setFamily(familyId);
+    mutateRi((d) => withBasicEventAdded(d, familyId));
+    setPage(Math.floor(total / INPUT_PAGE));
+  }
+
   return (
-    <>
-      <DrawerHead cap="Cliff-edge check · NEI 18-04 Task 4" title={`${family.id} · ${family.name}`} onClose={onClose} />
-      <div className="modal__body ri-form">
-        <FormRow label="Result" htmlFor={`${fieldId}-result`}>
-          <select
-            id={`${fieldId}-result`}
-            className="posfield__select"
-            value={check?.status ?? ""}
-            disabled={dis}
-            onChange={(e) => {
-              if (!editable) return;
-              const status = CLIFF_EDGE_STATUSES.find((s) => s.id === e.target.value)?.id;
-              mutateRi((d) => withCliffEdgeStatus(d, id, status));
-            }}
-          >
-            <option value="">Not reviewed</option>
-            {CLIFF_EDGE_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Basis" htmlFor={`${fieldId}-basis`} top>
-          <WorkbookTextarea
-            id={`${fieldId}-basis`}
-            className="posfield__textarea"
-            rows={3}
-            fitContent
-            value={check?.basis ?? ""}
-            disabled={dis}
-            onChange={(e) => {
-              if (!editable) return;
-              const basis = e.target.value;
-              mutateRi((d) => withCliffEdgeBasis(d, id, basis));
-            }}
-          />
-        </FormRow>
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Basic events" level={3} /></div>
+      {family !== undefined && (
+        <div className="ri-inputs__fields">
+          <label className="ri-inputs__field">
+            <span>Family</span>
+            <select className="posfield__select" value={family.id} onChange={(e) => { setFamily(e.target.value); setPage(0); }}>
+              {families.map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
+      <div className="ri-inputs__wrap">
+        <table className={`postable ri-rowtable ri-inputs__table ri-inputs__table--events${linked ? "" : " ri-inputs__table--edit"}`} aria-label="Basic events">
+          <thead>
+            <tr>
+              <th>Basic event</th>
+              <th>Category</th>
+              <th>{linked ? "Share of family" : "Share of family (%)"}</th>
+              {!linked && <th aria-label="Remove" />}
+            </tr>
+          </thead>
+          <tbody>
+            {linked
+              ? pageRows(events, page).map((event) => (
+                <tr key={event.name}>
+                  <td>{event.name}</td>
+                  <td>{categoryText(event.type)}</td>
+                  <td>{shareText(event.share)}</td>
+                </tr>
+              ))
+              : pageRows(typed, page).map(({ record, index }, offset) => {
+                const label = record.name.trim().length > 0 ? record.name : `basic event ${first + offset + 1}`;
+                const type = typedCategory(record.type);
+                return (
+                  <tr key={first + offset}>
+                    <td>
+                      <InputTextBox grow label={`Name of ${label}`} value={record.name} disabled={!editable} onCommit={(name) => mutateRi((d) => withBasicEventPatched(d, index, { name }))} />
+                    </td>
+                    <td>
+                      <select
+                        className="posfield__select"
+                        aria-label={`Category of ${label}`}
+                        value={type}
+                        disabled={!editable}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          mutateRi((d) => withBasicEventPatched(d, index, { type: next }));
+                        }}
+                      >
+                        {TYPED_CATEGORIES.map((option) => <option key={option} value={option}>{categoryText(option)}</option>)}
+                        {!TYPED_CATEGORIES.includes(type) && <option value={type}>{categoryText(type)}</option>}
+                      </select>
+                    </td>
+                    <td>
+                      <InputNumberBox
+                        label={`Share of family of ${label}`}
+                        value={record.fraction > 0 ? record.fraction * 100 : undefined}
+                        format="plain"
+                        upper={100}
+                        disabled={!editable}
+                        onCommit={(percent) => mutateRi((d) => withBasicEventPatched(d, index, { fraction: percent === undefined ? 0 : percent / 100 }))}
+                      />
+                    </td>
+                    <td className="ri-inputs__end">
+                      {editable && (
+                        <RiSignButton
+                          sign="minus"
+                          label={`Remove ${label}`}
+                          onClick={() => {
+                            setFamily(record.familyId);
+                            mutateRi((d) => withBasicEventRemoved(d, index));
+                          }}
+                        />
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+          </tbody>
+        </table>
       </div>
-      <FormFoot onClose={onClose} />
-    </>
+      {asked && family === undefined && <span className="ri-inputs__error">Add a family first.</span>}
+      {(adds || total > INPUT_PAGE) && (
+        <InputPager total={total} page={page} noun="basic events" onPage={setPage}>
+          {adds && <RiSignButton sign="plus" label="Add basic event" onClick={add} />}
+        </InputPager>
+      )}
+    </div>
   );
 }
 
-type FcTab = "chart" | "evaluation" | "margins";
+function ImportanceCard(): JSX.Element {
+  const { ri, editable, mutateRi } = useRiWorkbook();
+  const [savedPage, setPage] = useWorkbookView("inputs.importance.page", 0, COUNT_VIEW);
+  const inputs = ri.inputs;
+  const linked = applicationContextOf(ri).linkedWorkbooks.ESQ !== undefined;
+  const families = inputs?.families ?? [];
+  const rows = inputs?.importance ?? [];
+  const total = rows.length;
+  const page = Math.min(savedPage, pageCount(total) - 1);
+  const first = page * INPUT_PAGE;
+  const adds = editable && !linked;
 
-const FC_TAB_HEADS: Record<FcTab, { title: string; sr: string }> = {
-  chart: { title: "Frequency-consequence chart", sr: "RI-B2" },
-  evaluation: { title: "Target and risk significance", sr: "RI-A3 · B2" },
-  margins: { title: "Margins to the target", sr: "RI-B2" },
-};
+  function add(): void {
+    mutateRi(withImportanceAdded);
+    setPage(Math.floor(total / INPUT_PAGE));
+  }
+
+  return (
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Importance" level={3} /></div>
+      <div className="ri-inputs__wrap">
+        <table className={`postable ri-rowtable ri-inputs__table ri-inputs__table--importance${linked ? "" : " ri-inputs__table--edit"}`} aria-label="Importance">
+          <thead>
+            <tr>
+              <th>Item</th>
+              <th>Kind</th>
+              <th>Family</th>
+              <th>Fussell-Vesely</th>
+              <th>RAW</th>
+              {!linked && <th aria-label="Remove" />}
+            </tr>
+          </thead>
+          <tbody>
+            {pageRows(rows, page).map((entry, offset) => {
+              const index = first + offset;
+              const family = importanceFamilyOf(inputs, entry);
+              const reference = entry.scope === "OVERALL" || family !== undefined ? undefined : entry.familyRef ?? entry.sequenceRef;
+              const stray = reference === undefined || reference.length === 0 ? undefined : reference;
+              if (linked) {
+                return (
+                  <tr key={index}>
+                    <td>{entry.entity}</td>
+                    <td>{IMPORTANCE_KIND[entry.entityType] ?? entry.entityType}</td>
+                    <td>{family === undefined ? stray ?? ALL_FAMILIES : familyName(family)}</td>
+                    <td>{importanceNumber(entry.fussellVesely)}</td>
+                    <td>{importanceNumber(entry.riskAchievementWorth)}</td>
+                  </tr>
+                );
+              }
+              const label = entry.entity.trim().length > 0 ? entry.entity : `item ${index + 1}`;
+              const kind = entry.entityType;
+              return (
+                <tr key={index}>
+                  <td>
+                    <InputTextBox grow label={`Name of ${label}`} value={entry.entity} disabled={!editable} onCommit={(entity) => mutateRi((d) => withImportanceEdited(d, index, (row) => ({ ...row, entity })))} />
+                  </td>
+                  <td>
+                    <select
+                      className="posfield__select"
+                      aria-label={`Kind of ${label}`}
+                      value={kind}
+                      disabled={!editable}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        mutateRi((d) => withImportanceEdited(d, index, (row) => ({ ...row, entityType: next })));
+                      }}
+                    >
+                      {Object.entries(IMPORTANCE_KIND).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+                      {IMPORTANCE_KIND[kind] === undefined && <option value={kind}>{kind}</option>}
+                    </select>
+                  </td>
+                  <td>
+                    <select
+                      className="posfield__select"
+                      aria-label={`Family of ${label}`}
+                      value={family?.id ?? stray ?? ""}
+                      disabled={!editable}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        if (next === stray) return;
+                        mutateRi((d) => withImportanceEdited(d, index, (row) => importanceInFamily(row, next.length === 0 ? undefined : next)));
+                      }}
+                    >
+                      <option value="">{ALL_FAMILIES}</option>
+                      {families.map((f) => <option key={f.id} value={f.id}>{familyName(f)}</option>)}
+                      {stray !== undefined && <option value={stray}>{stray}</option>}
+                    </select>
+                  </td>
+                  <td>
+                    <InputNumberBox
+                      label={`Fussell-Vesely of ${label}`}
+                      value={entry.fussellVesely}
+                      format="plain"
+                      upper={1}
+                      disabled={!editable}
+                      onCommit={(value) => mutateRi((d) => withImportanceEdited(d, index, (row) => importanceWithValue(row, "fussellVesely", value)))}
+                    />
+                  </td>
+                  <td>
+                    <InputNumberBox
+                      label={`RAW of ${label}`}
+                      value={entry.riskAchievementWorth}
+                      format="plain"
+                      disabled={!editable}
+                      onCommit={(value) => mutateRi((d) => withImportanceEdited(d, index, (row) => importanceWithValue(row, "riskAchievementWorth", value)))}
+                    />
+                  </td>
+                  <td className="ri-inputs__end">
+                    {editable && <RiSignButton sign="minus" label={`Remove ${label}`} onClick={() => mutateRi((d) => withImportanceRemoved(d, index))} />}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {(adds || total > INPUT_PAGE) && (
+        <InputPager total={total} page={page} noun="items" onPage={setPage}>
+          {adds && <RiSignButton sign="plus" label="Add item" onClick={add} />}
+        </InputPager>
+      )}
+    </div>
+  );
+}
+
+function InputsScreen(): JSX.Element {
+  const { ri } = useRiWorkbook();
+  const problems = riInputProblems(ri);
+  return (
+    <div className="ri-step ri-step--page">
+      <SequencesCard problems={problems} />
+      <FamiliesCard problems={problems} />
+      <BasicEventsCard />
+      {appTypeFromMef(ri) === "baseline_risk" && <ImportanceCard />}
+      <ConsequencesCard problems={problems} />
+      <HazardsCard />
+    </div>
+  );
+}
+
+const DECADE_TOLERANCE = 1e-9;
+
+const TICK_LABEL_WIDTH = 46;
+
+const TICK_LABEL_HEIGHT = 14;
+
+const POINT_LABEL_OFFSET = 16;
+
+const FREQUENCY_AXIS = "Frequency per plant-year";
+
+const BELOW_DOSE_FLOOR = "Below the dose floor";
+
+interface FamilyDoseAxis {
+  label: string;
+  remPerUnit: number;
+}
+
+interface FamilyPlotPoint {
+  row: RiFcFamily;
+  x: number;
+  y: number;
+  dose: number;
+  frequency: number;
+}
+
+interface FamilyLabelRow {
+  id: string;
+  name: string;
+  value: string;
+  range: string | undefined;
+}
+
+interface PlotBounds {
+  x0: number;
+  x1: number;
+  yTop: number;
+  yBot: number;
+  width: number;
+  height: number;
+}
+
+interface PlotSize {
+  width: number;
+  height: number;
+}
 
 function polylineFrom(line: FcPoint[], dose: number): FcPoint[] {
   const out: FcPoint[] = [];
@@ -2617,563 +1896,177 @@ function polylineFrom(line: FcPoint[], dose: number): FcPoint[] {
   return out;
 }
 
-interface FcPlotPoint {
-  id: string;
-  x: number;
-  y: number;
-  row: RiFcFamily;
+function decadeBelow(value: number): number {
+  return Math.floor(log10(value) + DECADE_TOLERANCE);
 }
 
-interface LabelBox {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
+function decadeAbove(value: number): number {
+  return Math.ceil(log10(value) - DECADE_TOLERANCE);
 }
 
-type Anchor = "middle" | "start" | "end";
-
-const LABEL_CANDIDATES: { dx: number; dy: number; anchor: Anchor }[] = [
-  { dx: 0, dy: -13, anchor: "middle" },
-  { dx: 0, dy: 18, anchor: "middle" },
-  { dx: 12, dy: 4, anchor: "start" },
-  { dx: -12, dy: 4, anchor: "end" },
-  { dx: 12, dy: -9, anchor: "start" },
-  { dx: -12, dy: -9, anchor: "end" },
-  { dx: 12, dy: 16, anchor: "start" },
-  { dx: -12, dy: 16, anchor: "end" },
-  { dx: 0, dy: -25, anchor: "middle" },
-  { dx: 0, dy: 30, anchor: "middle" },
-];
-
-const FAR_LABEL_CANDIDATES: { dx: number; dy: number; anchor: Anchor }[] = [1, 2, 3, 4, 5].flatMap((step) => {
-  const d = 22 + step * 12;
-  const k = Math.round(d * 0.7);
-  return [
-    { dx: 0, dy: -d, anchor: "middle" as const },
-    { dx: 0, dy: d + 5, anchor: "middle" as const },
-    { dx: d, dy: 4, anchor: "start" as const },
-    { dx: -d, dy: 4, anchor: "end" as const },
-    { dx: k, dy: -k, anchor: "start" as const },
-    { dx: -k, dy: -k, anchor: "end" as const },
-    { dx: k, dy: k + 4, anchor: "start" as const },
-    { dx: -k, dy: k + 4, anchor: "end" as const },
-  ];
-});
-
-function labelBox(x: number, y: number, text: string, anchor: Anchor): LabelBox {
-  const w = text.length * 5.4 + 4;
-  const h = 11;
-  const x1 = anchor === "middle" ? x - w / 2 : anchor === "start" ? x : x - w;
-  return { x1, y1: y - h + 2, x2: x1 + w, y2: y + 2 };
+function decadesBetween(low: number, high: number): number[] {
+  const out: number[] = [];
+  for (let exponent = low; exponent <= high; exponent += 1) out.push(exponent);
+  return out;
 }
 
-function boxesHit(a: LabelBox, b: LabelBox): boolean {
-  return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+function tickStep(decades: number, labelSize: number, length: number): number {
+  return Math.max(1, Math.ceil((decades * labelSize) / length));
 }
 
-interface Frame {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
+function statisticText(statistic: RiStatistic): string {
+  return RI_STATISTIC_SHORT[statistic].toLowerCase();
 }
 
-function insidePlot(b: LabelBox, f: Frame): boolean {
-  return b.x1 >= f.left && b.x2 <= f.right && b.y1 >= f.top && b.y2 <= f.bottom;
+function significanceStatisticText(criteria: RiResolvedAbsoluteCriteria): string {
+  const frequency = criteria.lbeFrequencyStatistic.value;
+  const dose = criteria.lbeDoseStatistic.value;
+  return frequency === dose ? statisticText(frequency) : `${statisticText(frequency)} frequency and ${statisticText(dose)} dose`;
 }
 
-function clampInto(x: number, y: number, text: string, anchor: Anchor, f: Frame): { x: number; y: number } {
-  const b = labelBox(x, y, text, anchor);
-  let dx = 0;
-  let dy = 0;
-  if (b.x1 < f.left) dx = f.left - b.x1;
-  else if (b.x2 > f.right) dx = f.right - b.x2;
-  if (b.y1 < f.top) dy = f.top - b.y1;
-  else if (b.y2 > f.bottom) dy = f.bottom - b.y2;
-  return { x: x + dx, y: y + dy };
+function significanceGroupText(criteria: RiResolvedAbsoluteCriteria): string {
+  return `Risk significance, ${significanceStatisticText(criteria)}`;
 }
 
-interface PlacedLabel {
-  id: string;
-  text: string;
-  x: number;
-  y: number;
-  anchor: Anchor;
-  leader?: { x: number; y: number };
+function plotRangeText(value: number, low: number | undefined, high: number | undefined): string | undefined {
+  if (low === undefined || high === undefined || !(low > 0) || !(high > 0)) return undefined;
+  const up = high - value;
+  const down = value - low;
+  const upText = sciText(Math.abs(up));
+  const downText = sciText(Math.abs(down));
+  if (up >= 0 && down >= 0 && upText === downText) return `±${upText}`;
+  return `${up < 0 ? "-" : "+"}${upText} / ${down < 0 ? "+" : "-"}${downText}`;
 }
 
-function freeSpot(it: { id: string; text: string; cx: number; cy: number }, candidates: { dx: number; dy: number; anchor: Anchor }[], taken: LabelBox[], frame: Frame): PlacedLabel | undefined {
-  for (const cand of candidates) {
-    const x = it.cx + cand.dx;
-    const y = it.cy + cand.dy;
-    const box = labelBox(x, y, it.text, cand.anchor);
-    if (!insidePlot(box, frame)) continue;
-    if (taken.some((t) => boxesHit(box, t))) continue;
-    return { id: it.id, text: it.text, x, y, anchor: cand.anchor };
-  }
-  return undefined;
+function pointLabelTop(point: FamilyPlotPoint, above: boolean, height: number, bounds: PlotBounds): number {
+  const wanted = above ? point.y - POINT_LABEL_OFFSET - height : point.y + POINT_LABEL_OFFSET;
+  return Math.max(bounds.yTop, Math.min(wanted, bounds.yBot - height));
 }
 
-function placeLabels(
-  items: { id: string; text: string; cx: number; cy: number; optional?: boolean }[],
-  obstacles: LabelBox[],
-  frame: Frame,
-): PlacedLabel[] {
-  const taken: LabelBox[] = [...obstacles];
-  const placed: PlacedLabel[] = [];
-  for (const it of items) {
-    let best = freeSpot(it, LABEL_CANDIDATES, taken, frame);
-    if (best === undefined && it.optional === true) continue;
-    if (best === undefined && it.optional === false) {
-      const far = freeSpot(it, FAR_LABEL_CANDIDATES, taken, frame);
-      if (far !== undefined) best = { ...far, leader: { x: it.cx, y: it.cy } };
-    }
-    if (best === undefined) {
-      const cand = LABEL_CANDIDATES[0];
-      const c = clampInto(it.cx + cand.dx, it.cy + cand.dy, it.text, cand.anchor, frame);
-      best = { id: it.id, text: it.text, x: c.x, y: c.y, anchor: cand.anchor };
-    }
-    taken.push(labelBox(best.x, best.y, best.text, best.anchor));
-    placed.push(best);
-  }
-  return placed;
+function familyCategoryText(view: RiFamilyCategory): string {
+  if (view.category === undefined) return view.below ? "Below BDBE" : "—";
+  const also = view.also.length === 0 ? "" : `, also ${view.also.join(", ")}`;
+  return `${view.category}${also}${view.highConsequence === true ? ", high consequence" : ""}`;
 }
 
-function FcChart({ criteria, rows }: { criteria: RiResolvedAbsoluteCriteria; rows: RiFcFamily[] }): JSX.Element {
-  const baseId = useId().split(":").join("");
-  const clipId = `ri-fcc-clip-${baseId}`;
-  const hatchId = `ri-fcc-hatch-${baseId}`;
-  const anchors = targetAnchors(criteria);
-  const share = criteria.lbeTargetPercent.value / 100;
-  const floorRem = criteria.lbeDoseFloorMrem.value / 1000;
-  const bands = [
-    { label: "AOO", lower: criteria.aooLowerPerPlantYear.value },
-    { label: "DBE", lower: criteria.dbeLowerPerPlantYear.value },
-    { label: "BDBE", lower: criteria.bdbeLowerPerPlantYear.value },
-  ].filter((b) => b.lower > 0);
-  const first = anchors[0];
-  const last = anchors[anchors.length - 1];
-  if (first === undefined || last === undefined || anchors.length < 2) {
-    return <p className="posmuted">Set at least two target anchors in Step 01 to draw the chart.</p>;
-  }
-
-  const doses = rows.flatMap((r) => [r.doseLow, r.doseMean, r.doseHigh]).filter((v): v is number => v !== undefined && v > 0);
-  const freqs = rows.flatMap((r) => [r.freqLow, r.freqMean, r.freqHigh]).filter((v): v is number => v !== undefined && v > 0);
-  const W = 720;
-  const H = 480;
-  const x0 = 64;
-  const x1 = 704;
-  const yTop = 14;
-  const yBot = 426;
-  const xLoExp = Math.floor(log10(Math.min(first.doseRem, floorRem > 0 ? floorRem : first.doseRem, ...doses)));
-  const xHiExp = Math.max(Math.ceil(log10(last.doseRem)) + 1, ...doses.map((d) => Math.ceil(log10(d))));
-  const yHiExp = Math.max(Math.ceil(log10(first.frequencyPerPlantYear)) + 1, ...freqs.map((f) => Math.ceil(log10(f))));
-  const yLoExp = Math.floor(log10(Math.min(last.frequencyPerPlantYear, ...bands.map((b) => b.lower), ...freqs)));
-  const xMin = Math.pow(10, xLoExp);
-  const xMax = Math.pow(10, xHiExp);
-  const yMin = Math.pow(10, yLoExp);
-  const yMax = Math.pow(10, yHiExp);
-  const mx = (d: number): number => scaleLog(d, xMin, xMax, x0, x1);
-  const my = (f: number): number => scaleLog(f, yMin, yMax, yBot, yTop);
-
-  const isoRisk = first.frequencyPerPlantYear * first.doseRem;
-  const headDose = isoRisk / yMax;
-  const anchorLine: FcPoint[] = [...anchors.map((p) => ({ dose: p.doseRem, freq: p.frequencyPerPlantYear })), { dose: xMax, freq: last.frequencyPerPlantYear }];
-  const head: FcPoint = headDose >= xMin ? { dose: headDose, freq: yMax } : { dose: xMin, freq: isoRisk / xMin };
-  const target: FcPoint[] = [head, ...anchorLine];
-  const lowered = target.map((p) => ({ dose: p.dose, freq: p.freq * share }));
-  const zoneStart = floorRem > 0 ? floorRem : xMin;
-  const zoneUpper = zoneStart < first.doseRem ? [{ dose: zoneStart, freq: isoRisk / zoneStart }, ...anchorLine] : polylineFrom(anchorLine, zoneStart);
-  const zone = [...zoneUpper, ...zoneUpper.map((p) => ({ dose: p.dose, freq: p.freq * share })).reverse()];
-  const points = (list: FcPoint[]): string => list.map((p) => `${mx(p.dose)},${my(p.freq)}`).join(" ");
-  const xTicks: number[] = [];
-  for (let e = xLoExp; e <= xHiExp; e += 1) xTicks.push(e);
-  const yTicks: number[] = [];
-  for (let e = yLoExp; e <= yHiExp; e += 1) yTicks.push(e);
-  const labelX = Math.max(x0 + 6, (floorRem > 0 ? mx(floorRem) : x0) + 6);
-  const boundLines = bands.map((b) => ({
-    label: b.label,
-    y: my(b.lower),
-    xEnd: mx(Math.min(xMax, Math.max(xMin, doseOnTarget(target, b.lower, xMax)))),
-  }));
-  const extraTicks = bands.map((b) => b.lower).filter((v) => {
-    const e = log10(v);
-    if (Math.abs(e - Math.round(e)) < 1e-9) return false;
-    return Math.abs(my(v) - my(Math.pow(10, Math.floor(e)))) >= 11 && Math.abs(my(v) - my(Math.pow(10, Math.ceil(e)))) >= 11;
-  });
-
-  const plotPoints: FcPlotPoint[] = [];
-  for (const row of rows) {
-    if (row.freqMean === undefined || row.doseMean === undefined) continue;
-    plotPoints.push({ id: row.view.family.id, x: row.doseMean > 0 ? mx(row.doseMean) : x0, y: my(row.freqMean), row });
-  }
-  const obstacles: LabelBox[] = [];
-  for (let i = 0; i + 1 < target.length; i += 1) {
-    const a = target[i];
-    const b = target[i + 1];
-    for (let k = 0; k <= 24; k += 1) {
-      const t = k / 24;
-      const sx = mx(a.dose) + (mx(b.dose) - mx(a.dose)) * t;
-      const sy = my(a.freq) + (my(b.freq) - my(a.freq)) * t;
-      obstacles.push({ x1: sx - 3, y1: sy - 3, x2: sx + 3, y2: sy + 3 });
-    }
-  }
-  for (const p of plotPoints) {
-    const r = p.row;
-    obstacles.push({ x1: p.x - 6, y1: p.y - 6, x2: p.x + 6, y2: p.y + 6 });
-    if (r.freqLow !== undefined && r.freqHigh !== undefined) obstacles.push({ x1: p.x - 5, y1: my(r.freqHigh), x2: p.x + 5, y2: my(r.freqLow) });
-    if (r.doseLow !== undefined && r.doseHigh !== undefined && r.doseLow > 0 && r.doseHigh > 0) obstacles.push({ x1: mx(r.doseLow), y1: p.y - 5, x2: mx(r.doseHigh), y2: p.y + 5 });
-  }
-  const labelRank = (p: FcPlotPoint): number => (p.row.significant === true ? 0 : p.row.release ? 1 : 2);
-  const labels = placeLabels(
-    [...plotPoints].sort((a, b) => labelRank(a) - labelRank(b)).map((p) => ({ id: p.id, text: p.id, cx: p.x, cy: p.y, optional: p.row.significant !== true })),
-    obstacles,
-    { left: x0 + 3, right: x1 - 3, top: yTop + 2, bottom: yBot - 3 },
-  );
-  const unlabeled = plotPoints.length - labels.length;
-
-  return (
-    <>
-      <div className="rifc__legend rifc__legend--top">
-        <div className="rifc__legend-item"><span className="rifc__legend-line rifc__legend-line--target" />F-C target</div>
-        <div className="rifc__legend-item"><span className="rifc__legend-line rifc__legend-line--share" />{criteria.lbeTargetPercent.value}% of the target</div>
-        <div className="rifc__legend-item"><span className="rifc__legend-line rifc__legend-line--floor" />{criteria.lbeDoseFloorMrem.value} mrem dose floor</div>
-        <div className="rifc__legend-item"><span className="rifc__legend-line rifc__legend-line--band" />Category bounds</div>
-        <div className="rifc__legend-item"><span className="rifc__legend-zone" />Risk-significant zone</div>
-        <div className="rifc__legend-item"><span className="rifc__legend-dot rifc__legend-dot--family" />Family, mean with 5th to 95th bars</div>
-        <div className="rifc__legend-item"><span className="rifc__legend-dot rifc__legend-dot--significant" />Risk-significant family</div>
-      </div>
-      <div className="rifc__center">
-        <div className="rifc__plot rifc__plot--wide">
-          <svg className="rifc__svg rifc__svg--wide" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Frequency-consequence chart">
-            <defs>
-              <clipPath id={clipId}><rect x={x0} y={yTop} width={x1 - x0} height={yBot - yTop} /></clipPath>
-              <pattern id={hatchId} width={7} height={7} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-                <line className="rifc__hatch" x1={0} y1={0} x2={0} y2={7} />
-              </pattern>
-            </defs>
-            {xTicks.map((p) => (<line key={`gx${p}`} className="rifc__grid" x1={mx(Math.pow(10, p))} y1={yTop} x2={mx(Math.pow(10, p))} y2={yBot} />))}
-            {yTicks.map((p) => (<line key={`gy${p}`} className="rifc__grid" x1={x0} y1={my(Math.pow(10, p))} x2={x1} y2={my(Math.pow(10, p))} />))}
-            {boundLines.map((b) => (<line key={`band${b.label}`} className="rifc__fc-band" x1={x0} y1={b.y} x2={b.xEnd} y2={b.y} />))}
-            {boundLines.map((b) => (<text key={`bandlab${b.label}`} className="rifc__fc-bandlab" x={labelX} y={b.y - 5}>{b.label}</text>))}
-            <g clipPath={`url(#${clipId})`}>
-              <polygon className="rifc__zone" points={points(zone)} fill={`url(#${hatchId})`} />
-              <polyline className="rifc__fc-share" points={points(lowered)} />
-              <polyline className="rifc__fc-target" points={points(target)} />
-              {floorRem > 0 && <line className="rifc__fc-floor" x1={mx(floorRem)} y1={yTop} x2={mx(floorRem)} y2={yBot} />}
-            </g>
-            <line className="rifc__axis" x1={x0} y1={yTop} x2={x0} y2={yBot} />
-            <line className="rifc__axis" x1={x0} y1={yBot} x2={x1} y2={yBot} />
-            {xTicks.map((p) => (<text key={`tx${p}`} className="rifc__lab" x={mx(Math.pow(10, p))} y={yBot + 14} textAnchor="middle">{expTick(p)}</text>))}
-            {yTicks.map((p) => (<text key={`ty${p}`} className="rifc__lab" x={x0 - 6} y={my(Math.pow(10, p)) + 3} textAnchor="end">{expTick(p)}</text>))}
-            {extraTicks.map((v) => (<text key={`tyx${v}`} className="rifc__lab" x={x0 - 6} y={my(v) + 3} textAnchor="end">{sciText(v)}</text>))}
-            <text className="rifc__axlab" x={(x0 + x1) / 2} y={H - 8} textAnchor="middle">30-day TEDE at the EAB (rem)</text>
-            <text className="rifc__axlab" x={-((yTop + yBot) / 2)} y={14} textAnchor="middle" transform="rotate(-90 0 0)">Frequency (per plant-year)</text>
-            {plotPoints.map((p) => {
-              const r = p.row;
-              const tone = r.significant === true ? " rifc__bar--significant" : "";
-              const hasFreqBar = r.freqLow !== undefined && r.freqHigh !== undefined;
-              const hasDoseBar = r.doseLow !== undefined && r.doseHigh !== undefined && r.doseLow > 0 && r.doseHigh > 0;
-              return (
-                <g key={p.id}>
-                  {hasFreqBar && r.freqLow !== undefined && r.freqHigh !== undefined && (
-                    <>
-                      <line className={`rifc__bar${tone}`} x1={p.x} y1={my(r.freqLow)} x2={p.x} y2={my(r.freqHigh)} />
-                      <line className={`rifc__bar${tone}`} x1={p.x - 4} y1={my(r.freqLow)} x2={p.x + 4} y2={my(r.freqLow)} />
-                      <line className={`rifc__bar${tone}`} x1={p.x - 4} y1={my(r.freqHigh)} x2={p.x + 4} y2={my(r.freqHigh)} />
-                    </>
-                  )}
-                  {hasDoseBar && r.doseLow !== undefined && r.doseHigh !== undefined && (
-                    <>
-                      <line className={`rifc__bar${tone}`} x1={mx(r.doseLow)} y1={p.y} x2={mx(r.doseHigh)} y2={p.y} />
-                      <line className={`rifc__bar${tone}`} x1={mx(r.doseLow)} y1={p.y - 4} x2={mx(r.doseLow)} y2={p.y + 4} />
-                      <line className={`rifc__bar${tone}`} x1={mx(r.doseHigh)} y1={p.y - 4} x2={mx(r.doseHigh)} y2={p.y + 4} />
-                    </>
-                  )}
-                  <circle className={`rifc__family${r.significant === true ? " rifc__family--significant" : ""}`} cx={p.x} cy={p.y} r={4.5}>
-                    <title>{`${p.id}: ${sciText(r.freqMean ?? 0)} per plant-year, ${r.release ? `${sciText(r.doseMean ?? 0)} rem` : "no release"}`}</title>
-                  </circle>
-                </g>
-              );
-            })}
-            {labels.map((l) => l.leader === undefined ? null : (<line key={`lead${l.id}`} className="rifc__leader" x1={l.leader.x} y1={l.leader.y} x2={l.x} y2={l.y - 4} />))}
-            {labels.map((l) => (<text key={`lab${l.id}`} className="rifc__famlab" x={l.x} y={l.y} textAnchor={l.anchor}>{l.text}</text>))}
-          </svg>
-        </div>
-      </div>
-      {unlabeled > 0 && <p className="ri-inputs__meta">{unlabeled} of {plotPoints.length} names do not fit on the chart. Hover a point for its name, or see the Evaluation tab.</p>}
-    </>
-  );
-}
-
-function marginText(value: number | undefined): string {
+function verdictText(value: boolean | undefined): string {
   if (value === undefined) return "—";
-  if (!Number.isFinite(value)) return "No limit";
-  return value >= 1000 || value < 0.01 ? sciText(value) : String(Number(value.toPrecision(3)));
+  return value ? "Yes" : "No";
 }
 
-function lbeCategoryText(row: RiFcFamily): string {
-  const category = row.view.category ?? "—";
-  return row.view.also.length === 0 ? category : `${category}, also ${row.view.also.join(", ")}`;
+function targetShareText(row: RiFcFamily): string {
+  if (!row.tested) return "—";
+  return row.release ? shareText(row.targetShare) : NO_RELEASE;
 }
 
-function fcSummary(rows: RiFcFamily[], below: number): string {
-  const ids = (list: RiFcFamily[]): string => list.map((r) => r.view.family.id).join(", ");
-  const outside = rows.filter((r) => r.withinTarget === false);
-  const significant = rows.filter((r) => r.significant === true);
-  const untested = rows.filter((r) => r.significant === undefined).length;
-  const sentences = [`${rows.length} ${rows.length === 1 ? "LBE" : "LBEs"} evaluated.`];
-  sentences.push(outside.length === 0 ? "None lies outside the target." : `${ids(outside)} ${outside.length === 1 ? "lies" : "lie"} outside the target.`);
-  sentences.push(significant.length === 0 ? "None is risk-significant." : `${ids(significant)} ${significant.length === 1 ? "is" : "are"} risk-significant.`);
-  if (untested > 0) sentences.push(`${untested} cannot be tested yet.`);
-  if (below > 0) sentences.push(`Families below the BDBE floor are not LBEs and are left out.`);
-  return sentences.join(" ");
+function significanceShareText(row: RiFcFamily): string {
+  if (!row.tested) return "—";
+  if (!row.release) return NO_RELEASE;
+  return row.belowFloor ? BELOW_DOSE_FLOOR : shareText(row.significanceShare);
 }
 
-function FcEvaluationTable({ rows, below, criteria, openDrawer }: {
+function familyRank(row: RiFcFamily): number {
+  if (row.significanceShare !== undefined) return 0;
+  if (row.targetShare !== undefined) return 1;
+  return row.tested ? 2 : 3;
+}
+
+function familiesInOrder(rows: RiFcFamily[]): RiFcFamily[] {
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => {
+      const rank = familyRank(a.row) - familyRank(b.row);
+      if (rank !== 0) return rank;
+      const share = (b.row.significanceShare ?? b.row.targetShare ?? 0) - (a.row.significanceShare ?? a.row.targetShare ?? 0);
+      return share !== 0 ? share : a.index - b.index;
+    })
+    .map((entry) => entry.row);
+}
+
+function familyDoseAxis(ri: RiskIntegration, rc: RiUpstream["rc"]): FamilyDoseAxis {
+  const measure = measuresInUse(ri).find((m) => m.role === "EAB_DOSE");
+  const unit = measure === undefined ? "" : measureUnitOf(ri, measure, rc).unit;
+  const factor = remPerUnit(unit);
+  const name = measure !== undefined && measure.name.trim().length > 0 ? measure.name : RESULT_NOUNS.INDIVIDUAL_DOSE;
+  return factor === undefined ? { label: `${name} (rem)`, remPerUnit: 1 } : { label: `${name} (${unit})`, remPerUnit: factor };
+}
+
+function usePlotSize(): [RefObject<HTMLDivElement>, PlotSize | undefined] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<PlotSize>();
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (node === null) return undefined;
+    function measure(box: HTMLDivElement): void {
+      const rect = box.getBoundingClientRect();
+      const width = Math.round(rect.width);
+      const height = Math.round(rect.height);
+      setSize((current) => (current !== undefined && current.width === width && current.height === height ? current : { width, height }));
+    }
+    measure(node);
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => measure(node));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, size];
+}
+
+function FamiliesTable({ rows, criteria, page, selectedId, onSelect }: {
   rows: RiFcFamily[];
-  below: number;
   criteria: RiResolvedAbsoluteCriteria;
-  openDrawer: (ctx: RiDrawerContext) => void;
+  page: number;
+  selectedId: string | undefined;
+  onSelect: (id: string) => void;
 }): JSX.Element {
-  const freqLabel = RI_STATISTIC_SHORT[criteria.lbeFrequencyStatistic.value];
-  const doseLabel = RI_STATISTIC_SHORT[criteria.lbeDoseStatistic.value];
-  const pointLabel = RI_STATISTIC_SHORT[criteria.fcStatistic.value];
   return (
-    <>
-      <p className="ri-step__note">{fcSummary(rows, below)}</p>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Target and risk significance">
-          <thead>
-            <tr>
-              <th>Family</th><th>Name</th><th>Category</th><th>{pointLabel} point</th>
-              <th>{freqLabel} frequency</th><th>{doseLabel} dose (rem)</th><th>Share of target</th><th>Risk-significant</th><th>Reason</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.view.family.id}>
-                <td><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputFamily", id: r.view.family.id })}>{r.view.family.id}</button></td>
-                <td className="ri-rowtable__wrap">{r.view.family.name}</td>
-                <td>{lbeCategoryText(r)}</td>
-                <td>{r.withinTarget === undefined ? "—" : r.withinTarget ? "Within target" : "Outside target"}</td>
-                <td>{statText(r.sigFrequency)}</td>
-                <td>{r.release ? statText(r.sigDose) : "No release"}</td>
-                <td>{shareText(r.share)}</td>
-                <td>{r.significant === undefined ? "Unknown" : r.significant ? "Yes" : "No"}</td>
-                <td className="ri-rowtable__wrap">{r.reason}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
-function MarginCells({ margin }: { margin: RiMargin | undefined }): JSX.Element {
-  return (
-    <>
-      <td>{marginText(margin?.frequency)}</td>
-      <td>{marginText(margin?.dose)}</td>
-    </>
-  );
-}
-
-function FcMarginsTable({ rows, openDrawer }: { rows: RiFcFamily[]; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const least = (r: RiFcFamily): number => Math.min(r.marginHigh?.frequency ?? Number.POSITIVE_INFINITY, r.marginHigh?.dose ?? Number.POSITIVE_INFINITY);
-  const groups = CATEGORY_ORDER.map((category) => ({
-    category,
-    items: rows.filter((r) => r.view.category === category).sort((a, b) => least(a) - least(b)),
-  })).filter((g) => g.items.length > 0);
-  return (
-    <>
-      <p className="ri-step__note">A frequency margin is the target frequency at the family's dose divided by its frequency. A dose margin is the target dose at its frequency divided by its dose. Both are above 1 inside the target (NEI 18-04 Section 5.7.1).</p>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Margins to the target">
-          <thead>
-            <tr>
-              <th>Family</th><th>Name</th>
-              <th>Mean, frequency margin</th><th>Mean, dose margin</th><th>95th, frequency margin</th><th>95th, dose margin</th>
-            </tr>
-          </thead>
-          {groups.map((g) => (
-            <tbody key={g.category}>
-              <tr className="ri-rowtable__group"><td colSpan={6}>{g.category}</td></tr>
-              {g.items.map((r) => (
-                <tr key={r.view.family.id}>
-                  <td><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputFamily", id: r.view.family.id })}>{r.view.family.id}</button></td>
-                  <td className="ri-rowtable__wrap">{r.view.family.name}</td>
-                  {r.release ? (
-                    <>
-                      <MarginCells margin={r.marginMean} />
-                      <MarginCells margin={r.marginHigh} />
-                    </>
-                  ) : <td colSpan={4}>No release</td>}
-                </tr>
-              ))}
-            </tbody>
-          ))}
-        </table>
-      </div>
-    </>
-  );
-}
-
-function FcScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const [tab, setTab] = useState<FcTab>("chart");
-  const tabId = useId();
-  const criteria = criteriaSetOf(ri).absolute;
-  const rows = fcFamilies(ri);
-  const below = familyCategories(ri).filter((v) => v.below).length;
-  const imported = ri.inputs !== undefined;
-  const count = (n: number): string => (imported ? ` (${n})` : "");
-  const tabs: { id: FcTab; label: string }[] = [
-    { id: "chart", label: "Chart" },
-    { id: "evaluation", label: `Evaluation${count(rows.length)}` },
-    { id: "margins", label: `Margins${count(rows.length)}` },
-  ];
-  const head = FC_TAB_HEADS[tab];
-
-  return (
-    <div className="ri-step">
-      <RiTabs label="Frequency-consequence sections" tabs={tabs} active={tab} onChange={setTab} idBase={tabId} className="ri-step__tabs" />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
-        <div className="poscard">
-          <div className="poscard__head">
-            <WorkbookSectionHeading title={head.title} level={3} />
-            <RiProvenanceChip>{head.sr}</RiProvenanceChip>
-          </div>
-          {!imported ? (
-            <p className="posmuted">Step 02 has no inputs yet.</p>
-          ) : tab === "chart" ? (
-            <>
-              <p className="ri-step__note">Each LBE sits at its mean, with bars from the 5th to the 95th percentile. Families with no release sit on the frequency axis. Families below the BDBE floor are not LBEs and are not shown.</p>
-              <FcChart criteria={criteria} rows={rows} />
-            </>
-          ) : tab === "evaluation" ? (
-            <FcEvaluationTable rows={rows} below={below} criteria={criteria} openDrawer={openDrawer} />
-          ) : (
-            <FcMarginsTable rows={rows} openDrawer={openDrawer} />
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-type RiskTab = "targets" | "contributions" | "curve" | "review";
-
-const RISK_TAB_HEADS: Record<RiskTab, { title: string; sr: string }> = {
-  targets: { title: "Integrated risk", sr: "RI-B2" },
-  contributions: { title: "Contributions", sr: "RI-B3 · B4" },
-  curve: { title: "Exceedance-frequency curve", sr: "RI-B2" },
-  review: { title: "Aggregation review", sr: "RI-B3 · B4" },
-};
-
-const CONTRIBUTION_TABS: { id: RiContributionDimension; label: string }[] = [
-  { id: "family", label: "Families" },
-  { id: "category", label: "Release categories" },
-  { id: "state", label: "Operating states" },
-  { id: "hazard", label: "Hazard groups" },
-  { id: "source", label: "Sources and modules" },
-];
-
-const CONTRIBUTION_HEADS: Record<RiContributionDimension, string> = {
-  family: "Family",
-  category: "Release category",
-  state: "Operating state",
-  hazard: "Hazard group",
-  source: "Reactor or source",
-  initiating: "Initiating event",
-  sequence: "Event sequence",
-};
-
-function missingText(ri: RiskIntegration, metric: RiIntegratedMetric): string {
-  const reason = ri.inputs === undefined || metric.measureName === undefined ? undefined : unavailableReasonOf(ri.inputs, metric.measureName);
-  if (reason !== undefined) return `${metric.label} is not computed. ${reason}`;
-  if (metricCoverage(metric) === "none") return `${metric.label} is not computed. No release family has ${metric.targetId === "DOSE_100_MREM_EXCEEDANCE" ? "a chance above 100 mrem" : "a result for it"}.`;
-  const count = metric.missing.length;
-  return `${metric.label} leaves out ${count} ${count === 1 ? "family" : "families"} for lack of data: ${countedItems(metric.missing, 4)}.`;
-}
-
-function totalText(value: number): string {
-  return value === 0 ? "0" : sciText(value);
-}
-
-function RiskTotalsTable({ metrics, measures }: { metrics: RiIntegratedMetric[]; measures: ConsequenceMeasure[] }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const incomplete = metrics.filter((m) => m.missing.length > 0);
-  return (
-    <>
-      <p className="ri-step__note">Each total adds up every included family's mean frequency times the mean value for its release category (RI-B2). Families below the BDBE floor count too. The 100 mrem total uses each result's reported chance of exceeding 100 mrem.</p>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Integrated risk">
-          <thead>
-            <tr><th>Metric</th><th>Measure</th><th>Receptors</th><th>Total</th><th>Unit</th><th>Limit</th><th>Margin</th><th>Result</th></tr>
-          </thead>
-          <tbody>
-            {metrics.map((m) => {
-              const measure = measures.find((x) => x.name === m.measureName);
-              const receptors = m.targetId !== undefined ? CUMULATIVE_TARGET_SPECS[m.targetId].receptor : measureReceptorText(measure?.receptor);
-              const complete = m.measureName !== undefined && m.missing.length === 0;
-              const none = metricCoverage(m) === "none";
-              const result = none ? "Not computed" : m.limit === undefined ? "Reported" : !complete ? "Incomplete" : m.total <= m.limit ? "Meets the target" : "Exceeds the target";
-              return (
-                <tr key={m.key}>
-                  <td className="ri-rowtable__wrap">{m.label}</td>
-                  <td className="ri-rowtable__wrap">{m.measureName ?? "No measure with this role"}</td>
-                  <td>{receptors}</td>
-                  <td>{none ? "—" : totalText(m.total)}</td>
-                  <td>{m.unit}</td>
-                  <td>{m.limit === undefined ? "—" : sciText(m.limit)}</td>
-                  <td>{m.limit === undefined || !(m.total > 0) ? "—" : marginText(m.limit / m.total)}</td>
-                  <td>{result}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {incomplete.length > 0 && (
-        <p className="ri-inputs__meta">{incomplete.map((m) => missingText(ri, m)).join(" ")}</p>
-      )}
-    </>
-  );
-}
-
-function HazardAssignmentTable(): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const groups = ri.scopeDefinition.hazardGroups;
-  const ids = initiatingEventGroups(ri);
-  return (
-    <div className="ricriteria__table-wrap ri-step__block">
-      <table className="postable ri-rowtable" aria-label="Hazard group of each initiating event group">
-        <thead><tr><th>Initiating event group</th><th>Hazard group</th></tr></thead>
+    <div className="ri-inputs__wrap">
+      <table className="postable ri-rowtable ri-inputs__table ri-families__table" aria-label="Category and F-C target">
+        <colgroup>
+          <col />
+          <col className="ri-families__col--category" />
+          <col className="ri-families__col--share" />
+          <col className="ri-families__col--within" />
+          <col className="ri-families__col--share" />
+          <col className="ri-families__col--significant" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th rowSpan={2}>Family</th>
+            <th rowSpan={2}>Category</th>
+            <th colSpan={2} className="ri-inputs__group">{`F-C target, ${statisticText(criteria.fcStatistic.value)}`}</th>
+            <th colSpan={2} className="ri-inputs__group">{significanceGroupText(criteria)}</th>
+          </tr>
+          <tr className="ri-inputs__sub">
+            <th>Share of target</th>
+            <th>Within target</th>
+            <th>Share of target</th>
+            <th>Risk-significant</th>
+          </tr>
+        </thead>
         <tbody>
-          {ids.map((id) => {
-            const current = hazardGroupOf(ri, id);
+          {pageRows(rows, page).map((row) => {
+            const id = row.view.family.id;
+            const selected = id === selectedId;
             return (
-              <tr key={id}>
-                <td>{id}</td>
-                <td>
-                  <select
-                    className="posfield__select"
-                    aria-label={`Hazard group of ${id}`}
-                    value={current === NOT_ATTRIBUTED ? "" : current}
-                    disabled={!editable}
-                    onChange={(e) => {
-                      if (!editable) return;
-                      const group = groups.find((g) => g === e.target.value);
-                      mutateRi((d) => withHazardAssignment(d, id, group));
-                    }}
-                  >
-                    <option value="">Not attributed</option>
-                    {groups.map((g) => <option key={g} value={g}>{g}</option>)}
-                  </select>
-                </td>
+              <tr
+                key={id}
+                className={selected ? "ri-families__selected" : undefined}
+                aria-current={selected ? "true" : undefined}
+                tabIndex={0}
+                onClick={() => onSelect(id)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  onSelect(id);
+                }}
+              >
+                <td>{familyName(row.view.family)}</td>
+                <td>{familyCategoryText(row.view)}</td>
+                <td>{targetShareText(row)}</td>
+                <td className={row.withinTarget === false ? "ri-families__no" : undefined}>{verdictText(row.withinTarget)}</td>
+                <td>{significanceShareText(row)}</td>
+                <td className={row.significant === true ? "ri-families__yes" : undefined}>{verdictText(row.significant)}</td>
               </tr>
             );
           })}
@@ -3183,1503 +2076,1338 @@ function HazardAssignmentTable(): JSX.Element {
   );
 }
 
-function contributionNote(dimension: RiContributionDimension, hazardGroups: string[], rows: { key: string }[]): string {
-  switch (dimension) {
-    case "family": return "Each family's share of each total. Families with no release add nothing.";
-    case "category": return "Each family counts under the release category that bounds it.";
-    case "state": return "A family's share is split across operating states in proportion to its member sequences' frequencies.";
-    case "hazard": {
-      const only = hazardGroups[0];
-      if (hazardGroups.length === 1 && only !== undefined) return `Every initiating event belongs to ${only}, the only hazard group in scope.`;
-      return "A family's share is split across hazard groups in proportion to its member sequences' frequencies. Assign each initiating event group to its hazard group below.";
-    }
-    case "source": {
-      const base = "A family's share is split across the reactors and sources its sequences affect (RI-B4).";
-      return rows.some((r) => r.key === NOT_RECORDED) ? `${base} ES records no reactor or source for these sequences, so their share is listed as not recorded.` : base;
-    }
-    case "initiating": return "A family's share is split across initiating events in proportion to its member sequences' frequencies.";
-    case "sequence": return "A family's share is split across its member sequences in proportion to their frequencies.";
-  }
+function FamilyPointLabel({ point, bounds, name, rows }: {
+  point: FamilyPlotPoint;
+  bounds: PlotBounds;
+  name: string;
+  rows: FamilyLabelRow[];
+}): JSX.Element {
+  const box = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number>();
+  useLayoutEffect(() => {
+    const next = box.current?.offsetHeight;
+    setHeight((current) => (current === next ? current : next));
+  });
+  const toRight = point.x <= (bounds.x0 + bounds.x1) / 2;
+  const above = point.y > (bounds.yTop + bounds.yBot) / 2;
+  const top = height === undefined ? undefined : pointLabelTop(point, above, height, bounds);
+  return (
+    <div
+      ref={box}
+      className="ri-families__label"
+      style={{
+        left: toRight ? point.x + POINT_LABEL_OFFSET : undefined,
+        right: toRight ? undefined : bounds.width - point.x + POINT_LABEL_OFFSET,
+        top: top ?? (above ? undefined : point.y + POINT_LABEL_OFFSET),
+        bottom: top === undefined && above ? bounds.height - point.y + POINT_LABEL_OFFSET : undefined,
+        maxWidth: toRight ? bounds.x1 - point.x - POINT_LABEL_OFFSET : point.x - POINT_LABEL_OFFSET - bounds.x0,
+      }}
+    >
+      <div className="ri-families__label-name">{name}</div>
+      {rows.map((item) => (
+        <div key={item.id} className="ri-families__label-row">
+          <span className="ri-families__label-term">{item.name}</span>
+          <span className="ri-families__label-value">
+            <span>{item.value}</span>
+            {item.range !== undefined && <span className="ri-families__label-range">{item.range}</span>}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
-function ContributionsView(): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const [dimension, setDimension] = useState<RiContributionDimension>("family");
-  const tabId = useId();
-  const metrics = contributionMetrics(ri);
-  const rows = contributionsBy(ri, metrics, dimension);
-  const hazardGroups = ri.scopeDefinition.hazardGroups;
+function FamiliesPlot({ size, rows, criteria, axis, selectedId, labelId, onSelect, onClear }: {
+  size: PlotSize;
+  rows: RiFcFamily[];
+  criteria: RiResolvedAbsoluteCriteria;
+  axis: FamilyDoseAxis;
+  selectedId: string | undefined;
+  labelId: string | undefined;
+  onSelect: (id: string) => void;
+  onClear: () => void;
+}): JSX.Element | null {
+  const baseId = useId().split(":").join("");
+  const clipId = `ri-families-clip-${baseId}`;
+  const hatchId = `ri-families-hatch-${baseId}`;
+  const inUnit = (rem: number): number => Number((rem / axis.remPerUnit).toPrecision(12));
+  const anchors: FcPoint[] = targetAnchors(criteria).map((p) => ({ dose: inUnit(p.doseRem), freq: p.frequencyPerPlantYear }));
+  const share = criteria.lbeTargetPercent.value / 100;
+  const floor = inUnit(criteria.lbeDoseFloorMrem.value / 1000);
+  const bands = [
+    { label: "AOO", lower: criteria.aooLowerPerPlantYear.value },
+    { label: "DBE", lower: criteria.dbeLowerPerPlantYear.value },
+    { label: "BDBE", lower: criteria.bdbeLowerPerPlantYear.value },
+  ].filter((b) => b.lower > 0);
+  const plotted = rows.filter((r) => r.release && r.freqMean !== undefined && r.freqMean > 0 && r.doseMean !== undefined && r.doseMean > 0);
+  const positive = (v: number | undefined): v is number => v !== undefined && v > 0;
+  const doses = plotted.flatMap((r) => [r.doseLow, r.doseMean, r.doseHigh]).filter(positive).map(inUnit);
+  const freqs = plotted.flatMap((r) => [r.freqLow, r.freqMean, r.freqHigh]).filter(positive);
+  const first = anchors[0];
+  const last = anchors[anchors.length - 1];
+  const xLoExp = Math.min(...[...(first === undefined ? [] : [first.dose]), ...(floor > 0 ? [floor] : []), ...doses].map(decadeBelow));
+  const xHiExp = Math.max(xLoExp + 1, ...(last === undefined ? [] : [decadeAbove(last.dose) + 1]), ...doses.map(decadeAbove));
+  const yLoExp = Math.min(...[...(last === undefined ? [] : [last.freq]), ...bands.map((b) => b.lower), ...freqs].map(decadeBelow));
+  const yHiExp = Math.max(yLoExp + 1, ...(first === undefined ? [] : [decadeAbove(first.freq) + 1]), ...freqs.map(decadeAbove));
+  if (!Number.isFinite(xLoExp) || !Number.isFinite(yLoExp)) return null;
+
+  const W = size.width;
+  const H = size.height;
+  const x0 = 62;
+  const x1 = W - 14;
+  const yTop = 12;
+  const yBot = H - 48;
+  const xMin = Math.pow(10, xLoExp);
+  const xMax = Math.pow(10, xHiExp);
+  const yMin = Math.pow(10, yLoExp);
+  const yMax = Math.pow(10, yHiExp);
+  const mx = (d: number): number => scaleLog(d, xMin, xMax, x0, x1);
+  const my = (f: number): number => scaleLog(f, yMin, yMax, yBot, yTop);
+  const points = (list: FcPoint[]): string => list.map((p) => `${mx(p.dose).toFixed(1)},${my(p.freq).toFixed(1)}`).join(" ");
+
+  let target: FcPoint[] = [];
+  let lowered: FcPoint[] = [];
+  let zone: FcPoint[] = [];
+  if (first !== undefined && last !== undefined) {
+    const isoRisk = first.freq * first.dose;
+    const headDose = isoRisk / yMax;
+    const anchorLine: FcPoint[] = [...anchors, { dose: xMax, freq: last.freq }];
+    const head: FcPoint = headDose >= xMin ? { dose: headDose, freq: yMax } : { dose: xMin, freq: isoRisk / xMin };
+    target = [head, ...anchorLine];
+    lowered = target.map((p) => ({ dose: p.dose, freq: p.freq * share }));
+    const zoneStart = floor > 0 ? floor : xMin;
+    const zoneUpper = zoneStart < first.dose ? [{ dose: zoneStart, freq: isoRisk / zoneStart }, ...anchorLine] : polylineFrom(anchorLine, zoneStart);
+    zone = [...zoneUpper, ...zoneUpper.map((p) => ({ dose: p.dose, freq: p.freq * share })).reverse()];
+  }
+
+  const xDecades = decadesBetween(xLoExp, xHiExp);
+  const yDecades = decadesBetween(yLoExp, yHiExp);
+  const xStep = tickStep(xHiExp - xLoExp, TICK_LABEL_WIDTH, x1 - x0);
+  const yStep = tickStep(yHiExp - yLoExp, TICK_LABEL_HEIGHT, yBot - yTop);
+  const boundLines = bands.map((b) => ({
+    label: b.label,
+    y: my(b.lower),
+    xEnd: target.length === 0 ? x1 : mx(Math.min(xMax, Math.max(xMin, doseOnTarget(target, b.lower, xMax)))),
+  }));
+  const extraTicks = yStep > 1 ? [] : bands.map((b) => b.lower).filter((v) => {
+    const e = log10(v);
+    if (Math.abs(e - Math.round(e)) < DECADE_TOLERANCE) return false;
+    return Math.abs(my(v) - my(Math.pow(10, Math.floor(e)))) >= TICK_LABEL_HEIGHT - 2 && Math.abs(my(v) - my(Math.pow(10, Math.ceil(e)))) >= TICK_LABEL_HEIGHT - 2;
+  });
+
+  const plotPoints: FamilyPlotPoint[] = [];
+  for (const row of plotted) {
+    if (row.freqMean === undefined || row.doseMean === undefined) continue;
+    plotPoints.push({ row, x: mx(inUnit(row.doseMean)), y: my(row.freqMean), dose: inUnit(row.doseMean), frequency: row.freqMean });
+  }
+  const isSelected = (p: FamilyPlotPoint): boolean => p.row.view.family.id === selectedId;
+  const ordered = [
+    ...plotPoints.filter((p) => p.row.significant !== true && !isSelected(p)),
+    ...plotPoints.filter((p) => p.row.significant === true && !isSelected(p)),
+    ...plotPoints.filter(isSelected),
+  ];
+  const labelled = labelId === undefined ? undefined : plotPoints.find((p) => p.row.view.family.id === labelId);
+  const inUnitIfSet = (rem: number | undefined): number | undefined => (rem === undefined ? undefined : inUnit(rem));
+  const labelRows: FamilyLabelRow[] = labelled === undefined ? [] : [
+    { id: "dose", name: axis.label, value: sciText(labelled.dose), range: plotRangeText(labelled.dose, inUnitIfSet(labelled.row.doseLow), inUnitIfSet(labelled.row.doseHigh)) },
+    { id: "frequency", name: FREQUENCY_AXIS, value: sciText(labelled.frequency), range: plotRangeText(labelled.frequency, labelled.row.freqLow, labelled.row.freqHigh) },
+    { id: "target", name: `Share of target, ${statisticText(criteria.fcStatistic.value)}`, value: targetShareText(labelled.row), range: undefined },
+    { id: "significance", name: `Share of target, ${significanceStatisticText(criteria)}`, value: significanceShareText(labelled.row), range: undefined },
+  ];
+
   return (
     <>
-      <RiTabs label="Contribution views" tabs={CONTRIBUTION_TABS} active={dimension} onChange={setDimension} idBase={tabId} className="ri-subtabs" />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${dimension}`} tabIndex={0}>
-        <p className="ri-step__note">{contributionNote(dimension, hazardGroups, rows)}</p>
-        {rows.length === 0 ? (
-          <p className="posmuted">{metrics.length > 0 && metrics.every((m) => metricCoverage(m) === "none") ? "None of these totals is computed, so no share can be shown. The Cumulative targets tab says why." : "No family adds to these totals yet."}</p>
-        ) : (
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="Contributions">
-              <thead>
-                <tr>
-                  <th>{CONTRIBUTION_HEADS[dimension]}</th>
-                  {metrics.map((m) => (
-                    <Fragment key={m.key}>
-                      <th title={m.label}>{shortMetricLabel(m)}</th>
-                      <th>Share</th>
-                    </Fragment>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.key} className={row.key === NOT_RECORDED || row.key === NOT_ATTRIBUTED ? "ri-rowtable__muted" : undefined}>
-                    <td className="ri-rowtable__wrap">{row.key}</td>
-                    {metrics.map((m, index) => {
-                      const value = row.values[index] ?? 0;
-                      return (
-                        <Fragment key={m.key}>
-                          <td>{totalText(value)}</td>
-                          <td>{m.total > 0 ? shareText(value / m.total) : "—"}</td>
-                        </Fragment>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {dimension === "hazard" && hazardGroups.length > 1 && <HazardAssignmentTable />}
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Frequency-consequence chart" onClick={onClear}>
+        <defs>
+          <clipPath id={clipId}><rect x={x0} y={yTop} width={x1 - x0} height={yBot - yTop} /></clipPath>
+          <pattern id={hatchId} width={7} height={7} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line className="rifc__hatch" x1={0} y1={0} x2={0} y2={7} />
+          </pattern>
+        </defs>
+        {xDecades.map((p) => (<line key={`gx${p}`} className="rifc__grid" x1={mx(Math.pow(10, p))} y1={yTop} x2={mx(Math.pow(10, p))} y2={yBot} />))}
+        {yDecades.map((p) => (<line key={`gy${p}`} className="rifc__grid" x1={x0} y1={my(Math.pow(10, p))} x2={x1} y2={my(Math.pow(10, p))} />))}
+        {boundLines.map((b) => (<line key={`band${b.label}`} className="rifc__fc-band" x1={x0} y1={b.y} x2={b.xEnd} y2={b.y} />))}
+        {boundLines.map((b) => (<text key={`bandlab${b.label}`} className="ri-families__band" x={x0 + 8} y={b.y - 6}>{b.label}</text>))}
+        <g clipPath={`url(#${clipId})`}>
+          {zone.length > 0 && <polygon className="rifc__zone" points={points(zone)} fill={`url(#${hatchId})`} />}
+          {lowered.length > 0 && <polyline className="rifc__fc-share" points={points(lowered)} />}
+          {target.length > 0 && <polyline className="rifc__fc-target" points={points(target)} />}
+          {floor > 0 && <line className="rifc__fc-floor" x1={mx(floor)} y1={yTop} x2={mx(floor)} y2={yBot} />}
+        </g>
+        <line className="rifc__axis" x1={x0} y1={yTop} x2={x0} y2={yBot} />
+        <line className="rifc__axis" x1={x0} y1={yBot} x2={x1} y2={yBot} />
+        {xDecades.filter((p) => (p - xLoExp) % xStep === 0).map((p) => (<text key={`tx${p}`} className="ri-families__tick" x={mx(Math.pow(10, p))} y={yBot + 17} textAnchor="middle">{expTick(p)}</text>))}
+        {yDecades.filter((p) => (p - yLoExp) % yStep === 0).map((p) => (<text key={`ty${p}`} className="ri-families__tick" x={x0 - 7} y={my(Math.pow(10, p)) + 4} textAnchor="end">{expTick(p)}</text>))}
+        {extraTicks.map((v) => (<text key={`tyx${v}`} className="ri-families__tick" x={x0 - 7} y={my(v) + 4} textAnchor="end">{sciText(v)}</text>))}
+        <text className="ri-families__axis" x={(x0 + x1) / 2} y={H - 8} textAnchor="middle">{axis.label}</text>
+        <text className="ri-families__axis" x={-((yTop + yBot) / 2)} y={13} textAnchor="middle" transform="rotate(-90 0 0)">{FREQUENCY_AXIS}</text>
+        {ordered.map((p) => {
+          const r = p.row;
+          const id = r.view.family.id;
+          const tone = r.significant === true ? " rifc__bar--significant" : "";
+          const freqBar = positive(r.freqLow) && positive(r.freqHigh) ? { low: my(r.freqLow), high: my(r.freqHigh) } : undefined;
+          const doseBar = positive(r.doseLow) && positive(r.doseHigh) ? { low: mx(inUnit(r.doseLow)), high: mx(inUnit(r.doseHigh)) } : undefined;
+          return (
+            <g
+              key={id}
+              className="ri-families__point"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(id);
+              }}
+            >
+              <title>{familyName(r.view.family)}</title>
+              {isSelected(p) && <circle className="ri-families__ring-mark" cx={p.x} cy={p.y} r={10} />}
+              {freqBar !== undefined && (
+                <>
+                  <line className={`rifc__bar${tone}`} x1={p.x} y1={freqBar.low} x2={p.x} y2={freqBar.high} />
+                  <line className={`rifc__bar${tone}`} x1={p.x - 4} y1={freqBar.low} x2={p.x + 4} y2={freqBar.low} />
+                  <line className={`rifc__bar${tone}`} x1={p.x - 4} y1={freqBar.high} x2={p.x + 4} y2={freqBar.high} />
+                </>
+              )}
+              {doseBar !== undefined && (
+                <>
+                  <line className={`rifc__bar${tone}`} x1={doseBar.low} y1={p.y} x2={doseBar.high} y2={p.y} />
+                  <line className={`rifc__bar${tone}`} x1={doseBar.low} y1={p.y - 4} x2={doseBar.low} y2={p.y + 4} />
+                  <line className={`rifc__bar${tone}`} x1={doseBar.high} y1={p.y - 4} x2={doseBar.high} y2={p.y + 4} />
+                </>
+              )}
+              <circle className="ri-families__hit" cx={p.x} cy={p.y} r={9} />
+              <circle className={`rifc__family${r.significant === true ? " rifc__family--significant" : ""}`} cx={p.x} cy={p.y} r={4.5} />
+            </g>
+          );
+        })}
+      </svg>
+      {labelled !== undefined && (
+        <FamilyPointLabel point={labelled} bounds={{ x0, x1, yTop, yBot, width: W, height: H }} name={familyName(labelled.row.view.family)} rows={labelRows} />
+      )}
+    </>
+  );
+}
+
+function FamiliesChart({ rows, criteria, axis, selectedId, labelId, onSelect, onClear }: {
+  rows: RiFcFamily[];
+  criteria: RiResolvedAbsoluteCriteria;
+  axis: FamilyDoseAxis;
+  selectedId: string | undefined;
+  labelId: string | undefined;
+  onSelect: (id: string) => void;
+  onClear: () => void;
+}): JSX.Element {
+  const [holder, size] = usePlotSize();
+  return (
+    <>
+      <div className="ri-families__legend">
+        <div className="rifc__legend-item"><span className="rifc__legend-line" />F-C target</div>
+        <div className="rifc__legend-item"><span className="rifc__legend-line rifc__legend-line--share" />{criteria.lbeTargetPercent.value}% of the target</div>
+        <div className="rifc__legend-item"><span className="rifc__legend-line rifc__legend-line--floor" />Dose floor</div>
+        <div className="rifc__legend-item"><span className="rifc__legend-zone" />Risk-significant zone</div>
+        <div className="rifc__legend-item"><span className="rifc__legend-dot rifc__legend-dot--family" />Family: mean, 5th to 95th</div>
+        <div className="rifc__legend-item"><span className="rifc__legend-dot rifc__legend-dot--significant" />Risk-significant family</div>
+        <div className="rifc__legend-item"><span className="ri-families__ring" />Selected family</div>
+      </div>
+      <div className="ri-families__chart" ref={holder}>
+        {size !== undefined && size.width > 0 && size.height > 0 && <FamiliesPlot size={size} rows={rows} criteria={criteria} axis={axis} selectedId={selectedId} labelId={labelId} onSelect={onSelect} onClear={onClear} />}
       </div>
     </>
   );
 }
 
-function ExceedanceChart({ curve, target }: { curve: RiExceedanceCurve; target: { value: number; frequency: number } | undefined }): JSX.Element {
-  const W = 720;
-  const H = 420;
-  const x0 = 64;
-  const x1 = 704;
-  const yTop = 14;
-  const yBot = 366;
-  const values = curve.points.map((p) => p.value);
-  const freqs = curve.points.map((p) => p.frequency);
-  const maxFreq = Math.max(...freqs, target?.frequency ?? 0);
-  const floorFreq = maxFreq * 1e-9;
-  const shown = curve.points.filter((p) => p.frequency >= floorFreq);
-  const xLoExp = Math.floor(log10(Math.min(...values, target?.value ?? Number.POSITIVE_INFINITY)));
-  const xHiExp = Math.ceil(log10(Math.max(...values, target?.value ?? 0)));
-  const yHiExp = Math.ceil(log10(maxFreq));
-  const yLoExp = Math.floor(log10(Math.min(...shown.map((p) => p.frequency), target?.frequency ?? Number.POSITIVE_INFINITY)));
-  const xMin = Math.pow(10, xLoExp);
-  const xMax = Math.pow(10, Math.max(xHiExp, xLoExp + 1));
-  const yMin = Math.pow(10, yLoExp);
-  const yMax = Math.pow(10, Math.max(yHiExp, yLoExp + 1));
-  const mx = (v: number): number => scaleLog(v, xMin, xMax, x0, x1);
-  const my = (f: number): number => scaleLog(f, yMin, yMax, yBot, yTop);
-  const xTicks: number[] = [];
-  for (let e = xLoExp; e <= log10(xMax); e += 1) xTicks.push(e);
-  const yTicks: number[] = [];
-  for (let e = yLoExp; e <= log10(yMax); e += 1) yTicks.push(e);
-  const yStep = yTicks.length > 12 ? 2 : 1;
+function FamiliesScreen(): JSX.Element {
+  const { ri, upstream } = useRiWorkbook();
+  const [savedFamily, setFamily] = useWorkbookView("families.family", "", TEXT_VIEW);
+  const [savedPage, setPage] = useWorkbookView("families.page", 0, COUNT_VIEW);
+  const [savedLabel, setLabel] = useWorkbookView("families.label", "", TEXT_VIEW);
+  const criteria = criteriaSetOf(ri).absolute;
+  const rows = useMemo(() => familiesInOrder(fcFamilies(ri)), [ri]);
+  const total = rows.length;
+  const page = Math.min(savedPage, pageCount(total) - 1);
+  const selectedId = (rows.find((row) => row.view.family.id === savedFamily) ?? rows[0])?.view.family.id;
+  const labelId = savedLabel.length > 0 && savedLabel === selectedId ? savedLabel : undefined;
+  const axis = familyDoseAxis(ri, upstream.rc);
+
+  function selectPoint(id: string): void {
+    setFamily(id);
+    setLabel(id);
+    setPage(Math.floor(Math.max(0, rows.findIndex((row) => row.view.family.id === id)) / INPUT_PAGE));
+  }
+
+  function selectRow(id: string): void {
+    setFamily(id);
+    setLabel("");
+  }
+
   return (
-    <div className="rifc__center">
-      <div className="rifc__plot rifc__plot--wide">
-        <svg className="rifc__svg rifc__svg--curve" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Exceedance-frequency curve">
-          {xTicks.map((p) => (<line key={`gx${p}`} className="rifc__grid" x1={mx(Math.pow(10, p))} y1={yTop} x2={mx(Math.pow(10, p))} y2={yBot} />))}
-          {yTicks.map((p) => (<line key={`gy${p}`} className="rifc__grid" x1={x0} y1={my(Math.pow(10, p))} x2={x1} y2={my(Math.pow(10, p))} />))}
-          <polyline className="rifc__curve" points={shown.map((p) => `${mx(p.value)},${my(p.frequency)}`).join(" ")} />
-          <line className="rifc__axis" x1={x0} y1={yTop} x2={x0} y2={yBot} />
-          <line className="rifc__axis" x1={x0} y1={yBot} x2={x1} y2={yBot} />
-          {xTicks.map((p) => (<text key={`tx${p}`} className="rifc__lab" x={mx(Math.pow(10, p))} y={yBot + 14} textAnchor="middle">{expTick(p)}</text>))}
-          {yTicks.filter((_, i) => i % yStep === 0).map((p) => (<text key={`ty${p}`} className="rifc__lab" x={x0 - 6} y={my(Math.pow(10, p)) + 3} textAnchor="end">{expTick(p)}</text>))}
-          <text className="rifc__axlab" x={(x0 + x1) / 2} y={H - 8} textAnchor="middle">{`${curve.measureName} (${curve.unit})`}</text>
-          <text className="rifc__axlab" x={-((yTop + yBot) / 2)} y={14} textAnchor="middle" transform="rotate(-90 0 0)">Frequency of exceeding (per plant-year)</text>
-          {target !== undefined && (
+    <div className="ri-step ri-families">
+      <div className="ri-families__grid">
+        <div className="poscard">
+          <div className="poscard__head"><WorkbookSectionHeading title="Category and F-C target" level={3} /></div>
+          <FamiliesTable rows={rows} criteria={criteria} page={page} selectedId={selectedId} onSelect={selectRow} />
+          {total > INPUT_PAGE && <InputPager total={total} page={page} noun="families" onPage={setPage} />}
+        </div>
+        <div className="poscard">
+          <div className="poscard__head"><WorkbookSectionHeading title="Frequency-consequence chart" level={3} /></div>
+          <FamiliesChart rows={rows} criteria={criteria} axis={axis} selectedId={selectedId} labelId={labelId} onSelect={selectPoint} onClear={() => setLabel("")} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const EXCEEDANCE_AXIS = "Frequency of exceeding per plant-year";
+
+const CURVE_DECADES = 9;
+
+const LIMIT_MARK = 11;
+
+interface CurveScale {
+  shown: RiCurvePoint[];
+  xLoExp: number;
+  xHiExp: number;
+  yLoExp: number;
+  yHiExp: number;
+}
+
+function totalText(value: number): string {
+  return value === 0 ? "0" : sciText(value);
+}
+
+function totalName(total: RiPlantTotal): string {
+  const level = total.metric.targetId === "DOSE_100_MREM_EXCEEDANCE" ? targetLevelText(total.unit) : "";
+  return level.length > 0 ? `Frequency of exceeding ${level}` : measureLabel(total.metric.label);
+}
+
+function totalAxisLabel(total: RiPlantTotal | undefined): string {
+  if (total === undefined || total.measure === undefined) return "";
+  const name = measureLabel(total.measure.name);
+  return total.unit.length > 0 ? `${name} (${total.unit})` : name;
+}
+
+function curveLimit(total: RiPlantTotal): RiCurvePoint | undefined {
+  const factor = remPerUnit(total.unit);
+  const limit = total.metric.limit;
+  if (total.metric.targetId !== "DOSE_100_MREM_EXCEEDANCE" || factor === undefined || limit === undefined || !(limit > 0)) return undefined;
+  return { value: targetLevelIn(factor), frequency: limit };
+}
+
+function curveScale(points: RiCurvePoint[], limit: RiCurvePoint | undefined): CurveScale | undefined {
+  const top = Math.max(...points.map((p) => p.frequency), limit?.frequency ?? 0);
+  const shown = points.filter((p) => p.frequency >= top * Math.pow(10, -CURVE_DECADES));
+  if (shown.length === 0) return undefined;
+  const marks = limit === undefined ? shown : [...shown, limit];
+  const xLoExp = Math.min(...marks.map((p) => decadeBelow(p.value)));
+  const xHiExp = Math.max(xLoExp + 1, ...marks.map((p) => decadeAbove(p.value)));
+  const yLoExp = Math.min(...marks.map((p) => decadeBelow(p.frequency)));
+  const yHiExp = Math.max(yLoExp + 1, ...shown.map((p) => decadeAbove(p.frequency)), ...(limit === undefined ? [] : [decadeAbove(limit.frequency) + 1]));
+  return { shown, xLoExp, xHiExp, yLoExp, yHiExp };
+}
+
+function TotalsTable({ totals, ranking, statistic, page, selectedId, onSelect }: {
+  totals: RiPlantTotal[];
+  ranking: boolean;
+  statistic: RiStatistic;
+  page: number;
+  selectedId: string | undefined;
+  onSelect: (id: string) => void;
+}): JSX.Element {
+  return (
+    <div className="ri-inputs__wrap">
+      <table className="postable ri-rowtable ri-inputs__table ri-families__table" aria-label="Plant totals">
+        <colgroup>
+          <col />
+          {FREQUENCY_COLUMNS.map((column) => <col key={column.key} className="ri-totals__col--number" />)}
+          {ranking ? <col className="ri-totals__col--unit" /> : (
             <>
-              <rect className="rifc__target-pt" x={mx(target.value) - 5} y={my(target.frequency) - 5} width={10} height={10} transform={`rotate(45 ${mx(target.value)} ${my(target.frequency)})`}>
-                <title>{`100 mrem target: ${sciText(target.frequency)} per plant-year`}</title>
-              </rect>
-              <text className="rifc__famlab" x={mx(target.value) + 10} y={my(target.frequency) + 4}>100 mrem target</text>
+              <col className="ri-totals__col--share" />
+              <col className="ri-totals__col--within" />
             </>
           )}
-        </svg>
-      </div>
+        </colgroup>
+        <thead>
+          {ranking ? (
+            <tr>
+              <th>Total</th>
+              {FREQUENCY_COLUMNS.map((column) => <th key={column.key}>{column.label}</th>)}
+              <th>Unit</th>
+            </tr>
+          ) : (
+            <>
+              <tr>
+                <th rowSpan={2}>Total</th>
+                <th colSpan={FREQUENCY_COLUMNS.length} className="ri-inputs__group">Value per plant-year</th>
+                <th colSpan={2} className="ri-inputs__group">{`Limit, ${statisticText(statistic)}`}</th>
+              </tr>
+              <tr className="ri-inputs__sub">
+                {FREQUENCY_COLUMNS.map((column) => <th key={column.key}>{column.label}</th>)}
+                <th>Share of limit</th>
+                <th>Within limit</th>
+              </tr>
+            </>
+          )}
+        </thead>
+        <tbody>
+          {pageRows(totals, page).map((total) => {
+            const id = total.id;
+            const selected = id === selectedId;
+            return (
+              <tr
+                key={id}
+                className={selected ? "ri-families__selected" : undefined}
+                aria-current={selected ? "true" : undefined}
+                tabIndex={0}
+                onClick={() => onSelect(id)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  onSelect(id);
+                }}
+              >
+                <td>{totalName(total)}</td>
+                {FREQUENCY_COLUMNS.map((column) => <td key={column.key}>{total.values === undefined ? "—" : totalText(total.values[column.key])}</td>)}
+                {ranking ? <td>{total.totalUnit}</td> : (
+                  <>
+                    <td>{total.limitShare === undefined ? "—" : shareText(total.limitShare)}</td>
+                    <td className={total.withinLimit === false ? "ri-families__no" : undefined}>{verdictText(total.withinLimit)}</td>
+                  </>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
 
-function ExceedanceView(): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const options = curveMeasures(ri);
-  const eab = ri.scopeDefinition.consequenceMeasures.find((m) => m.role === "EAB_DOSE")?.name;
-  const [choice, setChoice] = useState<string>(eab ?? "");
-  const selectId = useId();
-  const measureName = options.includes(choice) ? choice : options[0];
-  if (measureName === undefined) return <p className="posmuted">No measure has the percentiles the curve needs.</p>;
-  const curve = exceedanceCurve(ri, measureName);
-  const limit = criteriaSetOf(ri).absolute.cumulativeTargets.find((t) => t.id === "DOSE_100_MREM_EXCEEDANCE")?.limitPerPlantYear;
-  const target = measureName === eab && curve.unit === "rem" && limit !== undefined && appTypeFromMef(ri) !== "baseline_risk" ? { value: 0.1, frequency: limit } : undefined;
+function TotalsPlot({ size, scale, limit, label }: {
+  size: PlotSize;
+  scale: CurveScale | undefined;
+  limit: RiCurvePoint | undefined;
+  label: string;
+}): JSX.Element {
+  const W = size.width;
+  const H = size.height;
+  const x0 = 62;
+  const x1 = W - 14;
+  const yTop = 12;
+  const yBot = H - 48;
+  const xDecades = scale === undefined ? [] : decadesBetween(scale.xLoExp, scale.xHiExp);
+  const yDecades = scale === undefined ? [] : decadesBetween(scale.yLoExp, scale.yHiExp);
+  const xLoExp = xDecades[0] ?? 0;
+  const yLoExp = yDecades[0] ?? 0;
+  const xSpan = Math.max(1, xDecades.length - 1);
+  const ySpan = Math.max(1, yDecades.length - 1);
+  const xStep = tickStep(xSpan, TICK_LABEL_WIDTH, x1 - x0);
+  const yStep = tickStep(ySpan, TICK_LABEL_HEIGHT, yBot - yTop);
+  const mx = (value: number): number => x0 + ((log10(value) - xLoExp) / xSpan) * (x1 - x0);
+  const my = (frequency: number): number => yBot + ((log10(frequency) - yLoExp) / ySpan) * (yTop - yBot);
+  const mark = scale === undefined || limit === undefined ? undefined : { x: mx(limit.value), y: my(limit.frequency) };
   return (
-    <>
-      <div className="ri-inputs__bar">
-        <label className="posfield__label" htmlFor={selectId}>Measure</label>
-        <select id={selectId} className="posfield__select" value={measureName} onChange={(e) => setChoice(e.target.value)}>
-          {options.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>
-      </div>
-      <p className="ri-step__note">
-        Each release category's value is treated as lognormal, fitted to its reported 5th and 95th percentiles, or as a fixed value when its percentiles are all equal. The curve adds up each family's mean frequency times its chance of exceeding each value.
-        {curve.missing.length > 0 ? ` Left out for lack of percentiles: ${curve.missing.join(", ")}.` : ""}
-      </p>
-      {curve.points.length === 0 ? <p className="posmuted">No family has the data the curve needs.</p> : <ExceedanceChart curve={curve} target={target} />}
-    </>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Exceedance curve">
+      {xDecades.map((p) => (<line key={`gx${p}`} className="rifc__grid" x1={mx(Math.pow(10, p))} y1={yTop} x2={mx(Math.pow(10, p))} y2={yBot} />))}
+      {yDecades.map((p) => (<line key={`gy${p}`} className="rifc__grid" x1={x0} y1={my(Math.pow(10, p))} x2={x1} y2={my(Math.pow(10, p))} />))}
+      {scale !== undefined && <polyline className="rifc__curve" points={scale.shown.map((p) => `${mx(p.value).toFixed(1)},${my(p.frequency).toFixed(1)}`).join(" ")} />}
+      <line className="rifc__axis" x1={x0} y1={yTop} x2={x0} y2={yBot} />
+      <line className="rifc__axis" x1={x0} y1={yBot} x2={x1} y2={yBot} />
+      {xDecades.filter((p) => (p - xLoExp) % xStep === 0).map((p) => (<text key={`tx${p}`} className="ri-families__tick" x={mx(Math.pow(10, p))} y={yBot + 17} textAnchor="middle">{expTick(p)}</text>))}
+      {yDecades.filter((p) => (p - yLoExp) % yStep === 0).map((p) => (<text key={`ty${p}`} className="ri-families__tick" x={x0 - 7} y={my(Math.pow(10, p)) + 4} textAnchor="end">{expTick(p)}</text>))}
+      {mark !== undefined && <rect className="rifc__target-pt" x={mark.x - LIMIT_MARK / 2} y={mark.y - LIMIT_MARK / 2} width={LIMIT_MARK} height={LIMIT_MARK} transform={`rotate(45 ${mark.x} ${mark.y})`} />}
+      <text className="ri-families__axis" x={(x0 + x1) / 2} y={H - 8} textAnchor="middle">{label}</text>
+      <text className="ri-families__axis" x={-((yTop + yBot) / 2)} y={13} textAnchor="middle" transform="rotate(-90 0 0)">{EXCEEDANCE_AXIS}</text>
+    </svg>
   );
 }
 
-function AggregationForm(): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const results = ri.integratedRiskResults;
-  const a = results.aggregationApproach;
-  const dis = !editable;
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  function patch(fn: (d: RiskIntegration) => RiskIntegration): void {
-    if (!editable) return;
-    mutateRi(fn);
-  }
-  const yesNo = (value: boolean): string => (value ? "yes" : "no");
-  return (
-    <div className="ri-form ri-form--card">
-      <FormRow label="Aggregation approach" htmlFor={fid("approach")} top>
-        <WorkbookTextarea id={fid("approach")} className="posfield__textarea" rows={2} fitContent value={a.description} disabled={dis}
-          onChange={(e) => { const v = e.target.value; patch((d) => withAggregation(d, (x) => ({ ...x, description: v }))); }} />
-      </FormRow>
-      <FormRow label="Contributions identified per source and hazard group" htmlFor={fid("identified")}>
-        <select id={fid("identified")} className="posfield__select" value={yesNo(a.perSourceHazardContributionsIdentified)} disabled={dis}
-          onChange={(e) => { const v = e.target.value === "yes"; patch((d) => withAggregation(d, (x) => ({ ...x, perSourceHazardContributionsIdentified: v }))); }}>
-          <option value="yes">Yes</option>
-          <option value="no">No</option>
-        </select>
-      </FormRow>
-      <FormRow label="Separate review done" htmlFor={fid("review")}>
-        <select id={fid("review")} className="posfield__select" value={a.separateReviewPerformed === undefined ? "" : yesNo(a.separateReviewPerformed)} disabled={dis}
-          onChange={(e) => {
-            const raw = e.target.value;
-            patch((d) => withAggregation(d, (x) => {
-              const next = { ...x };
-              if (raw === "") delete next.separateReviewPerformed;
-              else next.separateReviewPerformed = raw === "yes";
-              return next;
-            }));
-          }}>
-          <option value="">Not set</option>
-          <option value="yes">Yes</option>
-          <option value="no">No</option>
-        </select>
-      </FormRow>
-      {a.separateReviewPerformed === true && (
-        <FormRow label="Review findings" htmlFor={fid("findings")} top>
-          <WorkbookTextarea id={fid("findings")} className="posfield__textarea" rows={2} fitContent value={a.separateReviewFindings ?? ""} disabled={dis}
-            onChange={(e) => { const v = e.target.value; patch((d) => withAggregation(d, (x) => ({ ...x, separateReviewFindings: v }))); }} />
-        </FormRow>
-      )}
-      <FormRow label="Multi-reactor contributions included" htmlFor={fid("reactors")}>
-        <select id={fid("reactors")} className="posfield__select" value={yesNo(results.multiReactorContributionsIncluded)} disabled={dis}
-          onChange={(e) => { const v = e.target.value === "yes"; patch((d) => ({ ...d, integratedRiskResults: { ...d.integratedRiskResults, multiReactorContributionsIncluded: v } })); }}>
-          <option value="yes">Yes</option>
-          <option value="no">No</option>
-        </select>
-      </FormRow>
-      <FormRow label="Multi-source contributions included" htmlFor={fid("sources")}>
-        <select id={fid("sources")} className="posfield__select" value={yesNo(results.multiSourceContributionsIncluded)} disabled={dis}
-          onChange={(e) => { const v = e.target.value === "yes"; patch((d) => ({ ...d, integratedRiskResults: { ...d.integratedRiskResults, multiSourceContributionsIncluded: v } })); }}>
-          <option value="yes">Yes</option>
-          <option value="no">No</option>
-        </select>
-      </FormRow>
-      <FormRow label="Justification" htmlFor={fid("justification")} top>
-        <WorkbookTextarea id={fid("justification")} className="posfield__textarea" rows={2} fitContent value={a.justification} disabled={dis}
-          onChange={(e) => { const v = e.target.value; patch((d) => withAggregation(d, (x) => ({ ...x, justification: v }))); }} />
-      </FormRow>
-    </div>
-  );
-}
-
-function AggregationReview({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const items = reviewScopeItems(ri);
-  const issues = aggregationIssues(ri);
+function TotalsChart({ total }: { total: RiPlantTotal | undefined }): JSX.Element {
+  const { ri, upstream } = useRiWorkbook();
+  const [holder, size] = usePlotSize();
+  const measure = total?.measure;
+  const points = useMemo(() => (measure === undefined ? [] : exceedanceCurve(ri, measure, upstream.rc)), [ri, measure, upstream.rc]);
+  const limit = total === undefined ? undefined : curveLimit(total);
+  const scale = curveScale(points, limit);
   return (
     <>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Detail and conservatism" level={3} />
-          <RiProvenanceChip>RI-B3</RiProvenanceChip>
-        </div>
-        <p className="ri-step__note">Record how detailed and how conservative the model is for each hazard group and source in scope, so a conservative model is never added to a realistic one unnoticed.</p>
-        {items.length === 0 ? (
-          <p className="posmuted">No hazard group or source is in scope yet. Set the scope in Step 01.</p>
-        ) : (
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="Detail and conservatism">
-              <thead><tr><th>Scope</th><th>Kind</th><th>Level of detail and conservatism</th></tr></thead>
-              <tbody>
-                {items.map((item) => {
-                  const note = detailNoteOf(ri, item.scope);
-                  return (
-                    <tr key={`${item.kind}:${item.scope}`}>
-                      <td><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "aggregationNote", id: item.scope })}>{item.scope}</button></td>
-                      <td>{item.kind}</td>
-                      <td className="ri-rowtable__wrap">{note === undefined || note.trim().length === 0 ? "No note yet" : note}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+      <div className="ri-families__legend">
+        <div className="rifc__legend-item"><span className="rifc__legend-line rifc__legend-line--curve" />Exceedance frequency, mean</div>
+        {scale !== undefined && limit !== undefined && <div className="rifc__legend-item"><span className="rifc__legend-limit" />Limit</div>}
       </div>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Review and inclusion" level={3} />
-          <RiProvenanceChip>RI-B3 · B4</RiProvenanceChip>
-        </div>
-        <AggregationForm />
-        {issues.length > 0 && <p className="ri-inputs__meta">To complete this step: {issues.join(" ")}</p>}
+      <div className="ri-families__chart" ref={holder}>
+        {size !== undefined && size.width > 0 && size.height > 0 && <TotalsPlot size={size} scale={scale} limit={limit} label={totalAxisLabel(total)} />}
       </div>
     </>
   );
 }
 
-function AggregationNoteDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const kind = reviewScopeItems(ri).find((item) => item.scope === id)?.kind ?? "Scope";
+function TotalsScreen(): JSX.Element {
+  const { ri, upstream } = useRiWorkbook();
+  const [savedTotal, setTotal] = useWorkbookView("totals.total", "", TEXT_VIEW);
+  const [savedPage, setPage] = useWorkbookView("totals.page", 0, COUNT_VIEW);
+  const totals = useMemo(() => plantTotals(ri, upstream.rc), [ri, upstream.rc]);
+  const count = totals.length;
+  const page = Math.min(savedPage, pageCount(count) - 1);
+  const selected = totals.find((total) => total.id === savedTotal) ?? totals[0];
   return (
-    <>
-      <DrawerHead cap={`${kind} · RI-B3`} title={id} onClose={onClose} />
-      <div className="modal__body ri-form">
-        <FormRow label="Level of detail and conservatism" htmlFor={`${fieldId}-note`} top>
-          <WorkbookTextarea
-            id={`${fieldId}-note`}
-            className="posfield__textarea"
-            rows={3}
-            fitContent
-            value={detailNoteOf(ri, id) ?? ""}
-            disabled={!editable}
-            onChange={(e) => {
-              if (!editable) return;
-              const note = e.target.value;
-              mutateRi((d) => withDetailNote(d, id, note));
-            }}
+    <div className="ri-step ri-families">
+      <div className="ri-families__grid">
+        <div className="poscard">
+          <div className="poscard__head"><WorkbookSectionHeading title="Plant totals" level={3} /></div>
+          <TotalsTable
+            totals={totals}
+            ranking={appTypeFromMef(ri) === "baseline_risk"}
+            statistic={criteriaSetOf(ri).absolute.cumulativeStatistic.value}
+            page={page}
+            selectedId={selected?.id}
+            onSelect={setTotal}
           />
-        </FormRow>
+          {count > INPUT_PAGE && <InputPager total={count} page={page} noun="totals" onPage={setPage} />}
+        </div>
+        <div className="poscard">
+          <div className="poscard__head"><WorkbookSectionHeading title="Exceedance curve" level={3} /></div>
+          <TotalsChart total={selected} />
+        </div>
       </div>
-      <FormFoot onClose={onClose} />
-    </>
+    </div>
   );
 }
 
-function IntegratedRiskScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
+interface CauseSpec {
+  id: RiBreakdownId;
+  label: string;
+  part: string;
+}
+
+interface CauseGroup {
+  title: string;
+  causes: CauseSpec[];
+}
+
+const STATE_CAUSE: CauseSpec = { id: "state", label: "Operating states", part: "Operating state" };
+
+const HAZARD_CAUSE = "Hazard groups";
+
+const CAUSE_GROUPS: CauseGroup[] = [
+  {
+    title: "Parts that add to the total",
+    causes: [
+      STATE_CAUSE,
+      { id: "initiating", label: "Initiating events", part: "Initiating event" },
+      { id: "sequence", label: "Sequences", part: "Sequence" },
+      { id: "family", label: "Families", part: "Family" },
+      { id: "category", label: "Release categories", part: "Release category" },
+      { id: "source", label: "Reactors and sources", part: "Reactor and source" },
+    ],
+  },
+  {
+    title: "Parts that overlap",
+    causes: [
+      { id: "function", label: "Failed functions", part: "Failed function" },
+      { id: "basicEvent", label: "Basic events", part: "Basic event" },
+      { id: "eventCategory", label: "Basic event categories", part: "Basic event category" },
+      { id: "equipment", label: "Component failures", part: "Component failure" },
+      { id: "ccf", label: "Common-cause failures", part: "Common-cause failure" },
+      { id: "human", label: "Human errors", part: "Human error" },
+      { id: "maintenance", label: "Maintenance unavailability", part: "Maintenance unavailability" },
+    ],
+  },
+];
+
+const CAUSE_SPECS: CauseSpec[] = CAUSE_GROUPS.flatMap((group) => group.causes);
+
+const PER_PLANT_YEAR = "per plant-year";
+
+function unbrokenRate(text: string): string {
+  return text.split(PER_PLANT_YEAR).join("per\u00a0plant-year");
+}
+
+function causeValueHead(total: RiPlantTotal | undefined, ranking: boolean, noun = "Value"): string {
+  if (!ranking || total === undefined || total.totalUnit === PER_PLANT_YEAR) return unbrokenRate(`${noun} ${PER_PLANT_YEAR}`);
+  return unbrokenRate(`${noun}, ${total.totalUnit}`);
+}
+
+function CausesTable({ causes, selectedId, onSelect }: {
+  causes: RiCause[];
+  selectedId: RiBreakdownId;
+  onSelect: (id: RiBreakdownId) => void;
+}): JSX.Element {
+  return (
+    <div className="ri-inputs__wrap">
+      <table className="postable ri-rowtable ri-inputs__table ri-families__table ri-causes__table" aria-label="Causes">
+        <colgroup>
+          <col />
+          <col className="ri-causes__col--parts" />
+          <col className="ri-causes__col--significant" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Cause</th>
+            <th>Parts</th>
+            <th>Risk-significant</th>
+          </tr>
+        </thead>
+        <tbody>
+          {CAUSE_GROUPS.map((group) => (
+            <Fragment key={group.title}>
+              <tr className="ri-causes__group"><th colSpan={3} scope="colgroup">{group.title}</th></tr>
+              {group.causes.map((spec) => {
+                const id = spec.id;
+                const cause = causes.find((c) => c.id === id);
+                const selected = id === selectedId;
+                return (
+                  <Fragment key={id}>
+                    <tr
+                      className={selected ? "ri-families__selected" : undefined}
+                      aria-current={selected ? "true" : undefined}
+                      tabIndex={0}
+                      onClick={() => onSelect(id)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Enter" && e.key !== " ") return;
+                        e.preventDefault();
+                        onSelect(id);
+                      }}
+                    >
+                      <td>{spec.label}</td>
+                      <td>{cause === undefined ? "—" : cause.parts.length}</td>
+                      <td>{cause === undefined || !cause.tested ? "—" : cause.parts.filter((part) => part.significant === true).length}</td>
+                    </tr>
+                    {spec === STATE_CAUSE && (
+                      <tr className="ri-causes__soon">
+                        <td><span className="ri-causes__dim">{HAZARD_CAUSE}</span></td>
+                        <td colSpan={2}><span className="ri-causes__tag">{COMING_SOON}</span></td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PartsTable({ spec, parts, page, ranking, valueHead, statistic, nameOf }: {
+  spec: CauseSpec;
+  parts: RiCausePart[];
+  page: number;
+  ranking: boolean;
+  valueHead: string;
+  statistic: RiStatistic;
+  nameOf: (key: string) => string;
+}): JSX.Element {
+  return (
+    <div className="ri-inputs__wrap">
+      <table className={`postable ri-rowtable ri-inputs__table ri-causes__parts${ranking ? " ri-causes__parts--ranking" : ""}`} aria-label="Parts">
+        <colgroup>
+          <col />
+          <col className="ri-causes__col--value" />
+          <col className="ri-causes__col--share" />
+          {!ranking && <col className="ri-causes__col--share" />}
+          <col className="ri-causes__col--flag" />
+        </colgroup>
+        <thead>
+          {ranking ? (
+            <tr>
+              <th>{spec.part}</th>
+              <th>{valueHead}</th>
+              <th>Share of total</th>
+              <th>Risk-significant</th>
+            </tr>
+          ) : (
+            <>
+              <tr>
+                <th rowSpan={2}>{spec.part}</th>
+                <th rowSpan={2}>{valueHead}</th>
+                <th rowSpan={2}>Share of total</th>
+                <th colSpan={2} className="ri-inputs__group">{`Risk significance, ${statisticText(statistic)}`}</th>
+              </tr>
+              <tr className="ri-inputs__sub">
+                <th>Share of limit</th>
+                <th>Risk-significant</th>
+              </tr>
+            </>
+          )}
+        </thead>
+        <tbody>
+          {pageRows(parts, page).map((part) => {
+            const name = nameOf(part.key);
+            return (
+              <tr key={part.key}>
+                <td className={spec.id === "sequence" ? "ri-inputs__code" : undefined}>{name.length > 0 ? name : "—"}</td>
+                <td>{totalText(part.value)}</td>
+                <td>{shareText(part.share)}</td>
+                {!ranking && <td>{shareText(part.limitShare)}</td>}
+                <td className={part.significant === true ? "ri-causes__yes" : undefined}>{verdictText(part.significant)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function useCauseNames(): (cause: RiBreakdownId, key: string) => string {
   const { ri } = useRiWorkbook();
-  const [tab, setTab] = useState<RiskTab>("targets");
-  const tabId = useId();
-  const imported = ri.inputs !== undefined;
-  const baseline = appTypeFromMef(ri) === "baseline_risk";
-  const tabs: { id: RiskTab; label: string }[] = [
-    { id: "targets", label: baseline ? "Integrated totals" : "Cumulative targets" },
-    { id: "contributions", label: "Contributions" },
-    { id: "curve", label: "Exceedance curve" },
-    { id: "review", label: "Aggregation review" },
-  ];
-  const head = RISK_TAB_HEADS[tab];
+  const names = useInputNames();
+  const releases = useReleaseNames();
+  const families = useMemo(() => new Map((ri.inputs?.families ?? []).map((family): [string, string] => [family.id, familyName(family)])), [ri.inputs]);
+  return useCallback((cause: RiBreakdownId, key: string): string => {
+    switch (cause) {
+      case "state": return names.states.get(key) ?? key;
+      case "initiating": return names.initiators.get(key) ?? key;
+      case "family": return families.get(key) ?? key;
+      case "category": return releases.get(key) ?? key;
+      case "function": return names.functions.get(key) ?? key;
+      default: return key;
+    }
+  }, [names, releases, families]);
+}
+
+function CausesScreen(): JSX.Element {
+  const { ri, upstream } = useRiWorkbook();
+  const causeName = useCauseNames();
+  const [savedTotal, setTotal] = useWorkbookView("totals.total", "", TEXT_VIEW);
+  const [savedCause, setCause] = useWorkbookView("causes.cause", "", TEXT_VIEW);
+  const [savedPage, setPage] = useWorkbookView("causes.page", 0, COUNT_VIEW);
+  const totals = useMemo(() => plantTotals(ri, upstream.rc), [ri, upstream.rc]);
+  const total = totals.find((entry) => entry.id === savedTotal) ?? totals[0];
+  const causes = useMemo(() => (total === undefined ? [] : causesOf(ri, total)), [ri, total]);
+  const spec = CAUSE_SPECS.find((entry) => entry.id === savedCause) ?? STATE_CAUSE;
+  const ranking = appTypeFromMef(ri) === "baseline_risk";
+  const id = spec.id;
+  const parts = causes.find((cause) => cause.id === id)?.parts ?? [];
+  const count = parts.length;
+  const page = Math.min(savedPage, pageCount(count) - 1);
 
   return (
-    <div className="ri-step">
-      <RiTabs label="Integrated risk sections" tabs={tabs} active={tab} onChange={setTab} idBase={tabId} className="ri-step__tabs" />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
-        {tab === "review" ? (
-          <AggregationReview openDrawer={openDrawer} />
-        ) : (
-          <div className="poscard">
-            <div className="poscard__head">
-              <WorkbookSectionHeading title={head.title} level={3} />
-              <RiProvenanceChip>{head.sr}</RiProvenanceChip>
+    <div className="ri-step ri-causes">
+      <div className="ri-causes__grid">
+        <div className="poscard">
+          <div className="poscard__head"><WorkbookSectionHeading title="Causes" level={3} /></div>
+          {total !== undefined && (
+            <div className="ri-inputs__fields">
+              <label className="ri-inputs__field">
+                <span>Total</span>
+                <select className="posfield__select" value={total.id} onChange={(e) => { setTotal(e.target.value); setPage(0); }}>
+                  {totals.map((entry) => <option key={entry.id} value={entry.id}>{totalName(entry)}</option>)}
+                </select>
+              </label>
             </div>
-            {!imported ? (
-              <p className="posmuted">Step 02 has no inputs yet.</p>
-            ) : tab === "targets" ? (
-              <RiskTotalsTable metrics={integratedRiskMetrics(ri)} measures={ri.scopeDefinition.consequenceMeasures} />
-            ) : tab === "contributions" ? (
-              <ContributionsView />
-            ) : (
-              <ExceedanceView />
-            )}
-          </div>
-        )}
+          )}
+          <CausesTable causes={causes} selectedId={id} onSelect={(next) => { setCause(next); setPage(0); }} />
+        </div>
+        <div className="poscard">
+          <div className="poscard__head"><WorkbookSectionHeading title="Parts" level={3} /></div>
+          <PartsTable
+            spec={spec}
+            parts={parts}
+            page={page}
+            ranking={ranking}
+            valueHead={causeValueHead(total, ranking)}
+            statistic={criteriaSetOf(ri).absolute.sscCumulativeStatistic.value}
+            nameOf={(key) => causeName(id, key)}
+          />
+          {count > INPUT_PAGE && <InputPager total={count} page={page} noun="parts" onPage={setPage} />}
+        </div>
       </div>
     </div>
   );
 }
 
-type ContributorsTab = "breakdown" | "groups" | "importance";
+const HAZARD_OPTION = `${HAZARD_CAUSE}, ${COMING_SOON.toLowerCase()}`;
 
-const CONTRIBUTOR_TAB_HEADS: Record<ContributorsTab, { title: string; sr: string }> = {
-  breakdown: { title: "Contribution breakdown", sr: "RI-B6" },
-  groups: { title: "Contributors grouped by SSC", sr: "RI-B6" },
-  importance: { title: "Importance measures", sr: "RI-B6" },
-};
+const UNCERTAINTY_START: RiUncertaintyCauseId = "family";
 
-function breakdownCodes(items: { id: RiBreakdownId; group: string }[]): Map<RiBreakdownId, string> {
-  const counts = new Map<string, number>();
-  const codes = new Map<RiBreakdownId, string>();
-  for (const item of items) {
-    const n = (counts.get(item.group) ?? 0) + 1;
-    counts.set(item.group, n);
-    codes.set(item.id, `${item.group}.${n}`);
+const FACTOR_START = 2;
+
+const FACTOR_VIEW = jsonView<number>(z.number().finite().positive());
+
+const CHANGE_FLOOR_PERCENT = 0.005;
+
+const RANGE_STEPS = [1, 2, 5];
+
+const LINEAR_INTERVALS = 4;
+
+const TICK_GAP = 8;
+
+interface RangeTick {
+  id: number;
+  position: number;
+  text: string;
+  decade: boolean;
+}
+
+interface RangeAxis {
+  log: boolean;
+  ticks: RangeTick[];
+  positionOf: (value: number) => number;
+}
+
+function rangeStepAt(index: number): number {
+  const count = RANGE_STEPS.length;
+  return ((index % count) + count) % count;
+}
+
+function rangeMark(index: number): number {
+  return (RANGE_STEPS.find((_, at) => at === rangeStepAt(index)) ?? 1) * Math.pow(10, Math.floor(index / RANGE_STEPS.length));
+}
+
+function logAxis(values: number[]): RangeAxis | undefined {
+  const positive = values.filter((value) => Number.isFinite(value) && value > 0);
+  if (positive.length === 0) return undefined;
+  const lowest = Math.min(...positive);
+  const highest = Math.max(...positive);
+  let first = Math.floor(Math.log10(lowest)) * RANGE_STEPS.length;
+  while (rangeMark(first) > lowest) first -= 1;
+  while (rangeMark(first + 1) <= lowest) first += 1;
+  let last = first + 1;
+  while (rangeMark(last) < highest) last += 1;
+  const from = Math.log10(rangeMark(first));
+  const span = Math.log10(rangeMark(last)) - from;
+  const positionOf = (value: number): number => ((Math.log10(value) - from) / span) * 100;
+  const ticks: RangeTick[] = [];
+  for (let index = first; index <= last; index += 1) {
+    const mark = rangeMark(index);
+    ticks.push({ id: index, position: positionOf(mark), text: sciText(mark), decade: rangeStepAt(index) === 0 });
   }
-  return codes;
+  return { log: true, ticks, positionOf };
 }
 
-const IMPORTANCE_TYPE_LABELS: Record<string, string> = {
-  BASIC_EVENT: "Basic event",
-  CCF_GROUP: "Common-cause group",
-  HUMAN_FAILURE_EVENT: "Human failure event",
-  SYSTEM: "System",
-  COMPONENT: "Component",
-  INITIATING_EVENT: "Initiating event",
-};
-
-const CONTRIBUTOR_TYPE_SINGULAR: Record<string, string> = {
-  CCF: "Common-cause failure",
-  EQUIPMENT_FAILURE: "Equipment failure",
-  BASIC_EVENT: "Basic event",
-  MAINTENANCE_UNAVAILABILITY: "Maintenance unavailability",
-  HUMAN_FAILURE_EVENT: "Human failure event",
-  INITIATING_EVENT: "Initiating event",
-  OTHER: "Other contributor",
-  BARRIER_FAILURE_MODE: "Barrier failure mode",
-};
-
-const RANKING_LIMIT = 25;
-
-function importanceNumber(value: number | undefined): string {
-  return value === undefined ? "—" : String(Number(value.toPrecision(3)));
+function linearAxis(highest: number): RangeAxis | undefined {
+  if (!Number.isFinite(highest) || !(highest > 0)) return undefined;
+  const least = highest / LINEAR_INTERVALS;
+  const power = Math.pow(10, Math.floor(Math.log10(least)));
+  const step = [...RANGE_STEPS, 10].map((multiple) => multiple * power).find((candidate) => candidate >= least) ?? 10 * power;
+  const intervals = Math.ceil(highest / step);
+  const top = intervals * step;
+  const ticks: RangeTick[] = [];
+  for (let index = 0; index <= intervals; index += 1) {
+    ticks.push({ id: index, position: (index / intervals) * 100, text: index === 0 ? "0" : sciText(index * step), decade: true });
+  }
+  return { log: false, ticks, positionOf: (value) => (value / top) * 100 };
 }
 
-function MetricPicker({ metrics, value, onChange }: { metrics: RiIntegratedMetric[]; value: string; onChange: (key: string) => void }): JSX.Element {
-  const selectId = useId();
+function rangePosition(axis: RangeAxis, value: number): number {
+  const position = axis.positionOf(value);
+  return position > 0 ? Math.min(100, position) : 0;
+}
+
+interface TickBox {
+  tick: RangeTick;
+  left: number;
+  right: number;
+}
+
+function tickGap(boxes: TickBox[]): number {
+  let least = Number.POSITIVE_INFINITY;
+  let last: TickBox | undefined;
+  for (const box of boxes) {
+    if (last !== undefined) least = Math.min(least, box.left - last.right);
+    last = box;
+  }
+  return least;
+}
+
+function shownTickIds(holder: HTMLElement, axis: RangeAxis): Set<number> {
+  const boxes = axis.ticks.flatMap((tick, index): TickBox[] => {
+    const label = holder.children.item(index);
+    if (label === null) return [];
+    const rect = label.getBoundingClientRect();
+    return [{ tick, left: rect.left, right: rect.right }];
+  });
+  let kept = boxes;
+  if (axis.log && tickGap(kept) < TICK_GAP) {
+    const decades = kept.filter((box) => box.tick.decade);
+    kept = decades.length > 1 ? decades : boxes.filter((_, at) => at === 0 || at === boxes.length - 1);
+  }
+  for (let every = 2; kept.length > 2 && tickGap(kept) < TICK_GAP; every += 1) {
+    const step = every;
+    kept = kept.filter((_, at) => at % step === 0);
+  }
+  return new Set(kept.map((box) => box.tick.id));
+}
+
+function sameTickIds(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
+
+function useShownTicks(axis: RangeAxis | undefined): [RefObject<HTMLDivElement>, ReadonlySet<number> | undefined] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [held, setHeld] = useState<{ axis: RangeAxis; ids: ReadonlySet<number> }>();
+  useLayoutEffect(() => {
+    const holder = ref.current;
+    if (holder === null || axis === undefined) return undefined;
+    let live = true;
+    function measure(box: HTMLDivElement, drawn: RangeAxis): void {
+      const ids = shownTickIds(box, drawn);
+      setHeld((current) => (current !== undefined && current.axis === drawn && sameTickIds(current.ids, ids) ? current : { axis: drawn, ids }));
+    }
+    measure(holder, axis);
+    void document.fonts.ready.then(() => {
+      if (live) measure(holder, axis);
+    });
+    if (typeof ResizeObserver === "undefined") return () => { live = false; };
+    const observer = new ResizeObserver(() => measure(holder, axis));
+    observer.observe(holder);
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [axis]);
+  return [ref, held !== undefined && held.axis === axis ? held.ids : undefined];
+}
+
+function RangeAxisHead({ axis, shown, holder }: {
+  axis: RangeAxis | undefined;
+  shown: ReadonlySet<number> | undefined;
+  holder: RefObject<HTMLDivElement>;
+}): JSX.Element {
   return (
-    <div className="ri-inputs__bar">
-      <label className="posfield__label" htmlFor={selectId}>Total</label>
-      <select id={selectId} className="posfield__select" value={value} onChange={(e) => onChange(e.target.value)}>
-        {metrics.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-      </select>
+    <th className="ri-range__axis">
+      <div className="ri-range__ticks" ref={holder}>
+        {axis?.ticks.map((tick) => (
+          <span key={tick.id} className={shown === undefined || shown.has(tick.id) ? undefined : "ri-range__tick--off"} style={{ left: `${tick.position}%` }}>{tick.text}</span>
+        ))}
+      </div>
+    </th>
+  );
+}
+
+function RangeBar({ axis, shown, from, to, base }: {
+  axis: RangeAxis | undefined;
+  shown: ReadonlySet<number> | undefined;
+  from: number;
+  to: number;
+  base: number;
+}): JSX.Element {
+  if (axis === undefined) return <td className="ri-range__cell" />;
+  const low = rangePosition(axis, Math.min(from, to));
+  const high = rangePosition(axis, Math.max(from, to));
+  return (
+    <td className="ri-range__cell">
+      <div className="ri-range__track">
+        {axis.ticks.map((tick) => (shown === undefined || shown.has(tick.id)) && <span key={tick.id} className="ri-range__grid" style={{ left: `${tick.position}%` }} />)}
+        <span className="ri-range__bar" style={{ left: `${low}%`, width: `${high - low}%` }} />
+        <span className="ri-range__base" style={{ left: `${rangePosition(axis, base)}%` }} />
+      </div>
+    </td>
+  );
+}
+
+function RangeLegend({ bar }: { bar: string }): JSX.Element {
+  return (
+    <div className="ri-families__legend">
+      <div className="rifc__legend-item"><span className="ri-range__swatch" />{bar}</div>
+      <div className="rifc__legend-item"><span className="ri-range__basemark" />Base total</div>
     </div>
   );
 }
 
-function pickMetric(metrics: RiIntegratedMetric[], choice: string): RiIntegratedMetric | undefined {
-  return metrics.find((m) => m.key === choice) ?? metrics.find((m) => m.total > 0) ?? metrics[0];
+function TotalPicker({ totals, total, onTotal }: {
+  totals: RiPlantTotal[];
+  total: RiPlantTotal;
+  onTotal: (id: string) => void;
+}): JSX.Element {
+  return (
+    <label className="ri-inputs__field">
+      <span>Total</span>
+      <select className="posfield__select" value={total.id} onChange={(e) => onTotal(e.target.value)}>
+        {totals.map((entry) => <option key={entry.id} value={entry.id}>{totalName(entry)}</option>)}
+      </select>
+    </label>
+  );
 }
 
-function BreakdownView({ metric }: { metric: RiIntegratedMetric }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const [selected, setSelected] = useState<RiBreakdownId>("family");
-  const items = breakdownItems(ri, metric);
-  const codes = breakdownCodes(items);
-  const current = items.find((i) => i.id === selected) ?? items[0];
-  const share = (value: number): string => (metric.total > 0 ? shareText(value / metric.total) : "—");
-  if (current === undefined) return <p className="posmuted">Nothing to break down yet.</p>;
-  const flags = breakdownSignificance(ri, metric, current);
-  const bar = absoluteBar(ri, metric);
-  const shown = current.ranked.slice(0, RANKING_LIMIT);
-  const hasDetail = shown.some((r) => r.detail !== undefined);
+function FactorBox({ value, onCommit }: { value: number; onCommit: (value: number) => void }): JSX.Element {
+  const [rejected, setRejected] = useState(0);
   return (
-    <>
-      <p className="ri-step__note">The RI-N-7 breakdown of this total. Each row names the largest contributor. Select a row to see its full ranking below.</p>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="RI-N-7 breakdown">
-          <thead><tr><th>RI-N-7</th><th>Breakdown by</th><th>Largest contributor</th><th>Share</th><th>Contributors</th></tr></thead>
+    <WorkbookInput
+      key={rejected}
+      className="posfield__input ri-range__factor"
+      type="number"
+      step="any"
+      value={String(value)}
+      onChange={(e) => {
+        const next = typedNumber(e.target.value);
+        if (next === undefined || !(next > 0) || next === value) {
+          setRejected((count) => count + 1);
+          return;
+        }
+        onCommit(next);
+      }}
+    />
+  );
+}
+
+function ratioText(ratio: number): string {
+  return String(Number(ratio.toPrecision(3)));
+}
+
+function changeText(change: number): string {
+  const percent = Number((Math.abs(change) * 100).toPrecision(3));
+  if (percent < CHANGE_FLOOR_PERCENT) return "0%";
+  return `${change > 0 ? "+" : "−"}${percent}%`;
+}
+
+function partNameClass(cause: RiBreakdownId): string | undefined {
+  return cause === "sequence" ? "ri-inputs__code" : undefined;
+}
+
+function UncertaintyCard({ picker, listed, cause, onCause, page, onPage, base, valueHead, nameOf }: {
+  picker: ReactNode;
+  listed: RiUncertaintyCause[];
+  cause: RiUncertaintyCause;
+  onCause: (id: string) => void;
+  page: number;
+  onPage: (page: number) => void;
+  base: number;
+  valueHead: string;
+  nameOf: (cause: RiBreakdownId, key: string) => string;
+}): JSX.Element {
+  const rows = cause.rows;
+  const axis = useMemo(() => logAxis([base, ...rows.flatMap((row) => [row.low, row.high])]), [base, rows]);
+  const [holder, shown] = useShownTicks(axis);
+  const count = rows.length;
+  const shownPage = Math.min(page, pageCount(count) - 1);
+  return (
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Uncertainty by cause" level={3} /></div>
+      <div className="ri-range__top">
+        <div className="ri-inputs__fields">
+          {picker}
+          <label className="ri-inputs__field">
+            <span>Cause</span>
+            <select className="posfield__select" value={cause.id} onChange={(e) => onCause(e.target.value)}>
+              <option disabled>{HAZARD_OPTION}</option>
+              {listed.map((entry) => <option key={entry.id} value={entry.id}>{CAUSE_SPECS.find((spec) => spec.id === entry.id)?.label ?? entry.id}</option>)}
+            </select>
+          </label>
+        </div>
+        <RangeLegend bar="Part from 5th to 95th" />
+      </div>
+      <div className="ri-inputs__wrap">
+        <table className="postable ri-rowtable ri-inputs__table ri-range ri-range--uncertainty" aria-label="Uncertainty by cause">
+          <colgroup>
+            <col />
+            <col className="ri-range__col--input" />
+            <col className="ri-range__col--value" />
+            <col className="ri-range__col--value" />
+            <col className="ri-range__col--ratio" />
+            <col className="ri-range__col--axis" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th rowSpan={2}>{CAUSE_SPECS.find((spec) => spec.id === cause.id)?.part ?? cause.id}</th>
+              <th rowSpan={2}>Input</th>
+              <th colSpan={4} className="ri-inputs__group">{valueHead}</th>
+            </tr>
+            <tr className="ri-inputs__sub">
+              <th>Part at 5th</th>
+              <th>Part at 95th</th>
+              <th>Ratio</th>
+              <RangeAxisHead axis={axis} shown={shown} holder={holder} />
+            </tr>
+          </thead>
           <tbody>
-            {items.map((item) => {
-              const top = item.ranked[0];
+            {pageRows(rows, shownPage).map((row) => {
+              const name = nameOf(cause.id, row.key);
               return (
-                <tr key={item.id} className={item.id === current.id ? "ri-rowtable__selected" : undefined}>
-                  <td>{codes.get(item.id)}</td>
-                  <td><button type="button" className="ri-rowtable__name" aria-pressed={item.id === current.id} onClick={() => setSelected(item.id)}>{item.label}</button></td>
-                  <td className="ri-rowtable__wrap">{top === undefined ? (item.note ?? "None") : top.key}</td>
-                  <td>{top === undefined ? "—" : share(top.value)}</td>
-                  <td>{item.ranked.length}</td>
+                <tr key={`${row.key}:${row.input}`}>
+                  <td className={partNameClass(cause.id)}>{name.length > 0 ? name : "—"}</td>
+                  <td>{row.input}</td>
+                  <td>{totalText(row.low)}</td>
+                  <td>{totalText(row.high)}</td>
+                  <td>{ratioText(row.ratio)}</td>
+                  <RangeBar axis={axis} shown={shown} from={row.low} to={row.high} base={base} />
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-      <h4 className="ri-step__subhead">{codes.get(current.id)} Ranking by {current.label.toLowerCase()}</h4>
-      {current.ranked.length === 0 ? (
-        <p className="posmuted">{current.note ?? "No contributor adds to this total."}</p>
-      ) : (
-        <>
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label={`Ranking by ${current.label.toLowerCase()}`}>
-              <thead>
-                <tr>
-                  <th>Rank</th><th>Contributor</th>{hasDetail && <th>Type</th>}<th>Contribution</th><th>Share</th><th>Risk-significant</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((r, index) => {
-                  const flag = flags[index];
-                  return (
-                    <tr key={r.key}>
-                      <td>{index + 1}</td>
-                      <td className="ri-rowtable__wrap">{r.key}</td>
-                      {hasDetail && <td>{r.detail ?? "—"}</td>}
-                      <td>{totalText(r.value)}</td>
-                      <td>{share(r.value)}</td>
-                      <td>{flag === undefined ? "—" : flag ? "Yes" : "No"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <p className="ri-inputs__meta">
-            {current.ranked.length > RANKING_LIMIT ? `Top ${RANKING_LIMIT} of ${current.ranked.length}. ` : ""}
-            {current.id === "function" ? "One sequence can fail several functions, so these shares overlap and do not add to 100%. " : ""}
-            {["equipment", "ccf", "human", "maintenance", "basicEvent", "eventCategory"].includes(current.id) ? "Each value weights ESQ's fractional contribution by its family's share of this total. " : ""}
-            {bar === undefined
-              ? "Risk-significant follows RA-S-1.4 Table 1.9-1 where it defines a rule for this kind of item."
-              : `Risk-significant means above ${criteriaSetOf(ri).absolute.sscCumulativePercent.value}% of this total's target, ${sciText(bar)} ${metric.unit}, the absolute bar of RI-A3 and NEI 18-04. Step 04 tests the families as LBEs.`}
-          </p>
-        </>
-      )}
-    </>
+      {count > INPUT_PAGE && <InputPager total={count} page={shownPage} noun="parts" onPage={onPage} />}
+    </div>
   );
 }
 
-interface ContributorRow {
-  name: string;
-  type: string;
-  typedId?: string;
-}
-
-function contributorRows(ri: RiskIntegration): ContributorRow[] {
-  const rows = new Map<string, ContributorRow>();
-  for (const c of sscContributors(ri)) rows.set(c.name, { name: c.name, type: c.type });
-  for (const record of ri.inputs?.contributors ?? []) {
-    if (record.manual === undefined) continue;
-    const row = rows.get(record.name);
-    if (row === undefined) rows.set(record.name, { name: record.name, type: record.type, typedId: record.quantificationId });
-    else if (row.typedId === undefined) rows.set(record.name, { ...row, typedId: record.quantificationId });
-  }
-  return [...rows.values()];
-}
-
-function ComponentGroupsView({ metric, openDrawer }: { metric: RiIntegratedMetric; openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const contributors = contributorRows(ri);
-  if (contributors.length === 0) {
-    return <p className="posmuted">{applicationContextOf(ri).linkedWorkbooks.ESQ === undefined ? "No contributor yet." : "ESQ reports no equipment or common-cause contributor to group."}</p>;
-  }
-  const groups = sscGroups(ri, metric);
-  const values = contributorValues(ri, metric);
-  const share = (value: number): string => (metric.total > 0 ? shareText(value / metric.total) : "—");
+function SensitivityCard({ picker, specs, spec, onCause, factor, onFactor, rows, page, onPage, base, valueHead, nameOf }: {
+  picker: ReactNode;
+  specs: CauseSpec[];
+  spec: CauseSpec;
+  onCause: (id: string) => void;
+  factor: number;
+  onFactor: (factor: number) => void;
+  rows: RiSensitivityRow[];
+  page: number;
+  onPage: (page: number) => void;
+  base: number | undefined;
+  valueHead: string;
+  nameOf: (cause: RiBreakdownId, key: string) => string;
+}): JSX.Element {
+  const scales = causeScales(spec.id);
+  const axis = useMemo(() => (base === undefined ? undefined : linearAxis(Math.max(base, ...rows.map((row) => row.scaled ?? 0)))), [base, rows]);
+  const [holder, shown] = useShownTicks(axis);
+  const count = rows.length;
+  const shownPage = Math.min(page, pageCount(count) - 1);
   return (
-    <>
-      <p className="ri-step__note">Assign each equipment and common-cause contributor to its SSC. Human failure events and initiating events are not SSCs, so they are left out. An SSC adds up its members, which counts shared cut sets more than once, so its share is an upper bound.</p>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="SSC groups">
-          <thead><tr><th>SSC</th><th>Members</th><th>Contribution</th><th>Share</th></tr></thead>
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Sensitivity by cause" level={3} /></div>
+      <div className="ri-range__top">
+        <div className="ri-inputs__fields">
+          {picker}
+          <label className="ri-inputs__field">
+            <span>Cause</span>
+            <select className="posfield__select" value={spec.id} onChange={(e) => onCause(e.target.value)}>
+              {CAUSE_GROUPS.map((group) => {
+                const hazard = group.causes.includes(STATE_CAUSE);
+                const options = group.causes.filter((entry) => specs.includes(entry));
+                if (options.length === 0 && !hazard) return null;
+                return (
+                  <optgroup key={group.title} label={group.title}>
+                    {options.filter((entry) => entry === STATE_CAUSE).map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+                    {hazard && <option disabled>{HAZARD_OPTION}</option>}
+                    {options.filter((entry) => entry !== STATE_CAUSE).map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+                  </optgroup>
+                );
+              })}
+            </select>
+          </label>
+          {scales && (
+            <label className="ri-inputs__field">
+              <span>Factor</span>
+              <FactorBox value={factor} onCommit={onFactor} />
+            </label>
+          )}
+        </div>
+        <RangeLegend bar={scales ? `Part from zero to ${factor} times` : "Part from zero to its value"} />
+      </div>
+      <div className="ri-inputs__wrap">
+        <table className={`postable ri-rowtable ri-inputs__table ri-range ${scales ? "ri-range--scaled" : "ri-range--zero"}`} aria-label="Sensitivity by cause">
+          <colgroup>
+            <col />
+            <col className="ri-range__col--value" />
+            {scales && <col className="ri-range__col--value" />}
+            <col className="ri-range__col--axis" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th rowSpan={2}>{spec.part}</th>
+              <th colSpan={scales ? 3 : 2} className="ri-inputs__group">{valueHead}</th>
+            </tr>
+            <tr className="ri-inputs__sub">
+              <th>Part at zero</th>
+              {scales && <th>{`Part times ${factor}`}</th>}
+              <RangeAxisHead axis={axis} shown={shown} holder={holder} />
+            </tr>
+          </thead>
           <tbody>
-            {groups.map((g) => (
-              <tr key={g.ssc} className={g.ssc === NOT_ASSIGNED ? "ri-rowtable__muted" : undefined}>
-                <td className="ri-rowtable__wrap">{g.ssc}</td>
-                <td>{g.members.length}</td>
-                <td>{totalText(g.value)}</td>
-                <td>{share(g.value)}</td>
+            {pageRows(base === undefined ? [] : rows, shownPage).map((row) => {
+              const name = nameOf(spec.id, row.key);
+              const origin = base ?? row.zero;
+              const end = row.scaled ?? origin;
+              return (
+                <tr key={row.key}>
+                  <td className={partNameClass(spec.id)}>{name.length > 0 ? name : "—"}</td>
+                  <td>{totalText(row.zero)}</td>
+                  {scales && <td>{totalText(end)}</td>}
+                  <RangeBar axis={axis} shown={shown} from={row.zero} to={end} base={origin} />
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {count > INPUT_PAGE && <InputPager total={count} page={shownPage} noun="parts" onPage={onPage} />}
+    </div>
+  );
+}
+
+function CasesCard({ rows, page, onPage, base, ranking, valueHead }: {
+  rows: RiCaseRow[];
+  page: number;
+  onPage: (page: number) => void;
+  base: number;
+  ranking: boolean;
+  valueHead: string;
+}): JSX.Element {
+  const axis = useMemo(() => logAxis([base, ...rows.map((row) => row.value)]), [base, rows]);
+  const [holder, shown] = useShownTicks(axis);
+  const count = rows.length;
+  const shownPage = Math.min(page, pageCount(count) - 1);
+  return (
+    <div className="poscard">
+      <div className="poscard__head"><WorkbookSectionHeading title="Cases from ESQ" level={3} /></div>
+      <div className="ri-range__top ri-range__top--plain">
+        <RangeLegend bar="Base total to case total" />
+      </div>
+      <div className="ri-inputs__wrap">
+        <table className={`postable ri-rowtable ri-inputs__table ri-range ${ranking ? "ri-range--cases-ranking" : "ri-range--cases"}`} aria-label="Cases from ESQ">
+          <colgroup>
+            <col />
+            <col className="ri-range__col--value" />
+            <col className="ri-range__col--change" />
+            <col className="ri-range__col--axis" />
+            {!ranking && <col className="ri-range__col--share" />}
+            {!ranking && <col className="ri-range__col--verdict" />}
+          </colgroup>
+          <thead>
+            <tr>
+              <th rowSpan={2}>Case</th>
+              <th colSpan={3} className="ri-inputs__group">{valueHead}</th>
+              {!ranking && <th colSpan={2} className="ri-inputs__group">{`Limit, ${statisticText("MEAN")}`}</th>}
+            </tr>
+            <tr className="ri-inputs__sub">
+              <th>Value</th>
+              <th>Change</th>
+              <RangeAxisHead axis={axis} shown={shown} holder={holder} />
+              {!ranking && <th>Share of limit</th>}
+              {!ranking && <th>Within limit</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {pageRows(rows, shownPage).map((row) => (
+              <tr key={row.id}>
+                <td>{row.name}</td>
+                <td>{totalText(row.value)}</td>
+                <td>{changeText(row.change)}</td>
+                <RangeBar axis={axis} shown={shown} from={base} to={row.value} base={base} />
+                {!ranking && <td>{shareText(row.limitShare)}</td>}
+                {!ranking && <td className={row.withinLimit === false ? "ri-range__no" : undefined}>{verdictText(row.withinLimit)}</td>}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <h4 className="ri-step__subhead">Contributors</h4>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Contributors and their SSC">
-          <thead><tr><th>Contributor</th><th>Type</th><th>SSC</th><th>Contribution</th><th>Share</th></tr></thead>
-          <tbody>
-            {contributors.map((c) => {
-              const typedId = c.typedId;
-              const value = values.get(c.name)?.value ?? 0;
-              return (
-                <tr key={c.name}>
-                  <td className="ri-rowtable__wrap">
-                    <button
-                      type="button"
-                      className="ri-rowtable__name"
-                      onClick={() => openDrawer(typedId === undefined ? { kind: "sscAssignment", id: c.name } : { kind: "inputContributor", id: typedId })}
-                    >
-                      {c.name.trim().length > 0 ? c.name : "Unnamed contributor"}
-                    </button>
-                  </td>
-                  <td>{contributorTypeLabel(c.type)}</td>
-                  <td>{isSscType(c.type) ? sscOf(ri, c.name) ?? NOT_ASSIGNED : "—"}</td>
-                  <td>{totalText(value)}</td>
-                  <td>{share(value)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
-function ImportanceView({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const rows = importanceRows(ri);
-  if (rows.length === 0) {
-    return <p className="posmuted">{applicationContextOf(ri).linkedWorkbooks.ESQ === undefined ? "No importance measure yet." : "ESQ reports no importance measures."}</p>;
-  }
-  const relative = criteriaSetOf(ri).relative;
-  const fixed = appTypeFromMef(ri) === "fixed_risk_target";
-  return (
-    <>
-      <p className="ri-step__note">The importance measures as ESQ reports them or as entered by hand. RA-S-1.4 Table 1.9-1 counts a basic event as risk-significant when its Fussell-Vesely is above {relative.fussellVesely.value} or its RAW is above {relative.riskAchievementWorth.value}.{fixed ? " This application classifies by the absolute bar shown in the Breakdown, so these flags are for insight only." : ""}</p>
-      <div className="ricriteria__table-wrap">
-        <table className="postable ri-rowtable" aria-label="Importance measures">
-          <thead><tr><th>Entity</th><th>Type</th><th>Scope</th><th>Fussell-Vesely</th><th>RAW</th><th>{fixed ? "Above Table 1.9-1" : "Risk-significant"}</th></tr></thead>
-          <tbody>
-            {rows.map((row, index) => {
-              const e = row.entry;
-              const scope = e.scope === "OVERALL" ? "Overall" : e.scope === "PER_FAMILY" ? `Family ${e.familyRef ?? ""}` : `Sequence ${e.sequenceRef ?? ""}`;
-              return (
-                <tr key={`${e.analysisId}:${e.entity}:${index}`}>
-                  <td className="ri-rowtable__wrap">
-                    {e.manual === undefined ? e.entity : (
-                      <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "inputImportance", id: e.analysisId })}>{e.entity.trim().length > 0 ? e.entity : "Unnamed entity"}</button>
-                    )}
-                  </td>
-                  <td>{IMPORTANCE_TYPE_LABELS[e.entityType] ?? e.entityType}</td>
-                  <td>{scope}</td>
-                  <td>{importanceNumber(e.fussellVesely)}</td>
-                  <td>{importanceNumber(e.riskAchievementWorth)}</td>
-                  <td>{row.significant === undefined ? "—" : row.significant ? "Yes" : "No"}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
-function SscAssignmentDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const known = [...new Set((ri.sscAssignments ?? []).map((a) => a.ssc).filter((s) => s.trim().length > 0))].sort();
-  const type = sscContributors(ri).find((c) => c.name === id)?.type;
-  return (
-    <>
-      <DrawerHead cap={`${type === undefined ? "Contributor" : CONTRIBUTOR_TYPE_SINGULAR[type] ?? "Contributor"} · RI-B6`} title={id} onClose={onClose} />
-      <div className="modal__body ri-form">
-        <FormRow label="SSC" htmlFor={`${fieldId}-ssc`}>
-          <WorkbookInput
-            id={`${fieldId}-ssc`}
-            className="posfield__input"
-            list={`${fieldId}-known`}
-            value={sscOf(ri, id) ?? ""}
-            disabled={!editable}
-            onChange={(e) => {
-              if (!editable) return;
-              const ssc = e.target.value;
-              mutateRi((d) => withSscAssignment(d, id, ssc));
-            }}
-          />
-          <datalist id={`${fieldId}-known`}>
-            {known.map((name) => <option key={name} value={name} />)}
-          </datalist>
-        </FormRow>
-      </div>
-      <FormFoot onClose={onClose} />
-    </>
-  );
-}
-
-function ContributorsScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const [tab, setTab] = useState<ContributorsTab>("breakdown");
-  const [choice, setChoice] = useState("");
-  const tabId = useId();
-  const imported = ri.inputs !== undefined;
-  const metrics = contributionMetrics(ri);
-  const metric = pickMetric(metrics, choice);
-  const tabs: { id: ContributorsTab; label: string }[] = [
-    { id: "breakdown", label: "Breakdown" },
-    { id: "groups", label: "Component groups" },
-    { id: "importance", label: "Importance" },
-  ];
-  const head = CONTRIBUTOR_TAB_HEADS[tab];
-  const typing = editable && imported && applicationContextOf(ri).linkedWorkbooks.ESQ === undefined;
-  const grouping = metric !== undefined && metricCoverage(metric) !== "none";
-
-  function addContributor(): void {
-    const current = ri.inputs;
-    if (!typing || current === undefined) return;
-    const key = nextId("C", (current.contributors ?? []).filter((c) => c.manual !== undefined).map((c) => c.quantificationId));
-    const contributor: RiInputContributor = { familyId: current.families[0]?.id ?? "", quantificationId: key, quantificationMean: 0, name: "", type: "BASIC_EVENT", fraction: 0, manual: { source: "" } };
-    mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, contributors: [...(i.contributors ?? []), contributor] })));
-    openDrawer({ kind: "inputContributor", id: key });
-  }
-
-  function addMeasure(): void {
-    const current = ri.inputs;
-    if (!typing || current === undefined) return;
-    const key = nextId("I", (current.importance ?? []).filter((m) => m.manual !== undefined).map((m) => m.analysisId));
-    const measure: RiInputImportance = { analysisId: key, scope: "OVERALL", entityType: "BASIC_EVENT", entity: "", manual: { source: "" } };
-    mutateRi((d) => withInputsCreated(d, (i) => ({ ...i, importance: [...(i.importance ?? []), measure] })));
-    openDrawer({ kind: "inputImportance", id: key });
-  }
-
-  const add = !typing
-    ? undefined
-    : tab === "groups" && grouping
-      ? <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addContributor}>Add contributor</button>
-      : tab === "importance"
-        ? <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addMeasure}>Add measure</button>
-        : undefined;
-
-  return (
-    <div className="ri-step">
-      <RiTabs label="Contributor sections" tabs={tabs} active={tab} onChange={setTab} idBase={tabId} className="ri-step__tabs" />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
-        <div className="poscard">
-          <div className="poscard__head">
-            <WorkbookSectionHeading title={head.title} level={3} />
-            <div className="posrow">
-              <RiProvenanceChip>{head.sr}</RiProvenanceChip>
-              {add}
-            </div>
-          </div>
-          {!imported ? (
-            <p className="posmuted">Step 02 has no inputs yet.</p>
-          ) : tab === "importance" ? (
-            <ImportanceView openDrawer={openDrawer} />
-          ) : metric === undefined ? (
-            <p className="posmuted">No total to break down yet.</p>
-          ) : (
-            <>
-              <MetricPicker metrics={metrics} value={metric.key} onChange={setChoice} />
-              {metricCoverage(metric) === "none" ? (
-                <p className="posmuted">{missingText(ri, metric)} Nothing can be broken down until it is.</p>
-              ) : tab === "breakdown" ? <BreakdownView metric={metric} /> : <ComponentGroupsView metric={metric} openDrawer={openDrawer} />}
-            </>
-          )}
-        </div>
-      </div>
+      {count > INPUT_PAGE && <InputPager total={count} page={shownPage} noun="cases" onPage={onPage} />}
     </div>
   );
 }
 
-type UncertaintyTab = "register" | "grouping" | "propagation" | "sensitivity";
-
-const SCREENED_TYPES: ScreenedItemLedgerEntry["itemType"][] = ["HAZARD_GROUP", "HAZARD_EVENT", "PLANT_OPERATING_STATE", "INITIATING_EVENT", "EVENT_SEQUENCE", "BASIC_EVENT"];
-const SCREENING_CODES: ScreenedItemLedgerEntry["screeningElementCode"][] = ["POS", "IE", "ES", "SC", "SY", "HR", "DA", "ESQ", "MS", "RC"];
-
-function quantityLabel(value: string): string {
-  const quantity = MEASURE_QUANTITIES.find((q) => q === value);
-  return quantity === undefined ? value : MEASURE_QUANTITY_LABELS[quantity];
+interface SampledReading {
+  sampled: RiSampledFrequencies | undefined;
+  pending: boolean;
 }
 
-function RegisterView({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const sources = ri.modelUncertaintySources;
-  const ledger = ri.screenedItemsLedger ?? [];
-  const lostSources = ri.linkedUncertaintyDetails ?? [];
-  const lostItems = ri.linkedScreenedItemDetails ?? [];
-  const issues = registerIssues(ri);
+const SAMPLED_READS = new WeakMap<EventSequenceQuantification, Promise<RiSampledFrequencies | undefined>>();
 
-  function addSource(): void {
-    if (!editable) return;
-    const uuid = nextId("MU", [...sources.map((u) => u.uuid), ...lostSources.map((u) => u.uuid)]);
-    mutateRi((d) => ({
-      ...d,
-      modelUncertaintySources: [...d.modelUncertaintySources, {
-        uuid,
-        name: "",
-        description: "",
-        originatingElement: TechnicalElementTypes.EVENT_SEQUENCE_QUANTIFICATION,
-        affectedMetrics: [],
-        impactAssessment: "",
-        implementsSrs: [{ sr: "RI-C1", hlr: "C" as const }, { sr: "RI-C3", hlr: "C" as const }],
-      }],
-    }));
-    openDrawer({ kind: "uncertaintySource", id: uuid });
-  }
-  function addItem(): void {
-    if (!editable) return;
-    const uuid = nextId("SL", ledger.map((s) => s.uuid));
-    mutateRi((d) => ({
-      ...d,
-      screenedItemsLedger: [...(d.screenedItemsLedger ?? []), {
-        uuid,
-        itemType: "EVENT_SEQUENCE" as const,
-        itemRef: "",
-        screeningElementCode: "ES" as const,
-        screeningBasis: "",
-        implementsSrs: [{ sr: "RI-C1", hlr: "C" as const }],
-      }],
-    }));
-    openDrawer({ kind: "screenedItem", id: uuid });
-  }
+function readSampledFrequencies(esqId: string, runId: string, esq: EventSequenceQuantification): Promise<RiSampledFrequencies | undefined> {
+  const started = SAMPLED_READS.get(esq);
+  if (started !== undefined) return started;
+  const reading = loadLinkedEsqUncertainty(esqId, runId)
+    .then((result) => (result === undefined ? undefined : sampledFrequencies(result)))
+    .catch(() => {
+      SAMPLED_READS.delete(esq);
+      return undefined;
+    });
+  SAMPLED_READS.set(esq, reading);
+  return reading;
+}
 
-  return (
-    <>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Model uncertainties" level={3} />
-          <div className="posrow" style={{ gap: 10 }}>
-            <RiProvenanceChip>RI-C1 · C3</RiProvenanceChip>
-            {editable && <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addSource}><RIIcon.Plus /> Add source</button>}
-          </div>
-        </div>
-        <p className="ri-step__note">The key model uncertainties of every element. The frequency side arrives through ESQ's assessments (ESQ-E1), the consequence side through MS and RC. Each one needs the totals it affects and an assessment of its effect (RI-C3).</p>
-        {sources.length === 0 && lostSources.length === 0 ? (
-          <p className="posmuted">No model uncertainty is compiled yet.</p>
-        ) : (
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="Model uncertainties">
-              <thead><tr><th>Element</th><th>Uncertainty source</th><th>Side</th><th>Affected totals</th><th>Effect on the results</th></tr></thead>
-              <tbody>
-                {sources.map((u) => {
-                  const code = ELEMENT_CODE_BY_TYPE[u.originatingElement] ?? "RI";
-                  return (
-                    <tr key={u.uuid}>
-                      <td>{code}</td>
-                      <td className="ri-rowtable__wrap">
-                        <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "uncertaintySource", id: u.uuid })}>{u.name.trim().length > 0 ? u.name : "Untitled source"}</button>
-                        {u.overridesLink === true && <span className="ri-rowtable__tag">Typed</span>}
-                      </td>
-                      <td>{REGISTER_SIDE[code] ?? "Frequency side"}</td>
-                      <td className="ri-rowtable__wrap">{u.affectedMetrics.length === 0 ? "Not set" : u.affectedMetrics.map(quantityLabel).join(", ")}</td>
-                      <td className="ri-rowtable__wrap">{u.impactAssessment.trim().length === 0 ? "Not assessed yet" : u.impactAssessment}</td>
-                    </tr>
-                  );
-                })}
-                {lostSources.map((u) => {
-                  const code = ELEMENT_CODE_BY_TYPE[u.originatingElement] ?? "RI";
-                  const totals = u.affectedMetrics ?? [];
-                  return (
-                    <tr key={`lost:${u.uuid}`}>
-                      <td>{code}</td>
-                      <td className="ri-rowtable__wrap">
-                        {u.name}
-                        <span className="ri-rowtable__tag">Linked row not found</span>
-                        {editable && (
-                          <button
-                            type="button"
-                            className="posnav__btn posnav__btn--sm ri-leftover__remove"
-                            onClick={() => mutateRi((d) => ({ ...d, linkedUncertaintyDetails: (d.linkedUncertaintyDetails ?? []).filter((x) => x.uuid !== u.uuid) }))}
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </td>
-                      <td>{REGISTER_SIDE[code] ?? "Frequency side"}</td>
-                      <td className="ri-rowtable__wrap">{totals.length === 0 ? "Not set" : totals.map(quantityLabel).join(", ")}</td>
-                      <td className="ri-rowtable__wrap">{u.impactAssessment ?? "Not assessed yet"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Screened items" level={3} />
-          <div className="posrow" style={{ gap: 10 }}>
-            <RiProvenanceChip>RI-C1</RiProvenanceChip>
-            {editable && <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addItem}><RIIcon.Plus /> Add item</button>}
-          </div>
-        </div>
-        <p className="ri-step__note">Everything screened out of the PRA, with the reason and its effect on the results. The screened operating states come from POS, the screened sequences from ES and the screened initiating events from ESQ.</p>
-        {ledger.length === 0 && lostItems.length === 0 ? (
-          <p className="posmuted">No screened item is recorded yet.</p>
-        ) : (
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="Screened items">
-              <thead><tr><th>Screened by</th><th>Item</th><th>Type</th><th>Basis</th><th>Effect on the results</th></tr></thead>
-              <tbody>
-                {ledger.map((s) => (
-                  <tr key={s.uuid}>
-                    <td>{s.screeningElementCode}</td>
-                    <td className="ri-rowtable__wrap">
-                      <button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "screenedItem", id: s.uuid })}>{s.itemRef.trim().length > 0 ? s.itemRef : "Untitled item"}</button>
-                      {s.overridesLink === true && <span className="ri-rowtable__tag">Typed</span>}
-                    </td>
-                    <td>{labelOf(SCREENED_ITEM_TYPE_OPTIONS, s.itemType)}</td>
-                    <td className="ri-rowtable__wrap">{s.screeningBasis.trim().length === 0 ? "No basis yet" : s.screeningBasis}</td>
-                    <td className="ri-rowtable__wrap">{s.impactOnRiskMetrics ?? "—"}</td>
-                  </tr>
-                ))}
-                {lostItems.map((s) => (
-                  <tr key={`lost:${s.itemType}:${s.itemRef}`}>
-                    <td>—</td>
-                    <td className="ri-rowtable__wrap">
-                      {s.itemRef}
-                      <span className="ri-rowtable__tag">Linked row not found</span>
-                      {editable && (
-                        <button
-                          type="button"
-                          className="posnav__btn posnav__btn--sm ri-leftover__remove"
-                          onClick={() => mutateRi((d) => ({ ...d, linkedScreenedItemDetails: (d.linkedScreenedItemDetails ?? []).filter((x) => !(x.itemType === s.itemType && x.itemRef === s.itemRef)) }))}
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </td>
-                    <td>{labelOf(SCREENED_ITEM_TYPE_OPTIONS, s.itemType)}</td>
-                    <td className="ri-rowtable__wrap">—</td>
-                    <td className="ri-rowtable__wrap">{s.impactOnRiskMetrics}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {issues.length > 0 && <p className="ri-inputs__meta">To complete the register: {issues.slice(0, 6).join(" ")}{issues.length > 6 ? ` And ${issues.length - 6} more.` : ""}</p>}
-      </div>
-    </>
+function useSampledFrequencies(): SampledReading {
+  const { ri, upstream } = useRiWorkbook();
+  const esqId = applicationContextOf(ri).linkedWorkbooks.ESQ;
+  const esq = upstream.esq;
+  const runId = esq?.uncertaintyWork?.run?.runId;
+  const [held, setHeld] = useState<{ esq: EventSequenceQuantification; sampled: RiSampledFrequencies | undefined }>();
+  useEffect(() => {
+    if (esqId === undefined || esq === undefined || runId === undefined) return undefined;
+    let live = true;
+    void readSampledFrequencies(esqId, runId, esq).then((sampled) => {
+      if (live) setHeld({ esq, sampled });
+    });
+    return () => {
+      live = false;
+    };
+  }, [esqId, esq, runId]);
+  const wanted = esqId !== undefined && esq !== undefined && runId !== undefined;
+  const read = held !== undefined && held.esq === esq;
+  return { sampled: read ? held.sampled : undefined, pending: wanted && !read };
+}
+
+function UncertaintyStepScreen(): JSX.Element {
+  const { ri, upstream } = useRiWorkbook();
+  const nameOf = useCauseNames();
+  const reading = useSampledFrequencies();
+  const [savedTotal, setTotal] = useWorkbookView("totals.total", "", TEXT_VIEW);
+  const [savedUncertainty, setUncertainty] = useWorkbookView<string>("uncertainty.cause", UNCERTAINTY_START, TEXT_VIEW);
+  const [uncertaintyPage, setUncertaintyPage] = useWorkbookView("uncertainty.page", 0, COUNT_VIEW);
+  const [savedSensitivity, setSensitivity] = useWorkbookView("uncertainty.sensitivity.cause", "", TEXT_VIEW);
+  const [sensitivityPage, setSensitivityPage] = useWorkbookView("uncertainty.sensitivity.page", 0, COUNT_VIEW);
+  const [factor, setFactor] = useWorkbookView("uncertainty.sensitivity.factor", FACTOR_START, FACTOR_VIEW);
+  const [casesPage, setCasesPage] = useWorkbookView("uncertainty.cases.page", 0, COUNT_VIEW);
+  const totals = useMemo(() => plantTotals(ri, upstream.rc), [ri, upstream.rc]);
+  const total = totals.find((entry) => entry.id === savedTotal) ?? totals[0];
+  const sampled = reading.sampled;
+  const uncertainty = useMemo(() => (total === undefined ? [] : uncertaintyCauses(ri, total, sampled)), [ri, total, sampled]);
+  const sensitivity = useMemo(() => (total === undefined ? [] : sensitivityCauses(ri, total)), [ri, total]);
+  const cases = useMemo(() => (total === undefined ? [] : caseRows(total, upstream.esq)), [total, upstream.esq]);
+  const ranking = appTypeFromMef(ri) === "baseline_risk";
+  const base = total?.values?.mean;
+  const valueHead = causeValueHead(total, ranking, "Total");
+  const listed = uncertainty.filter((cause) => cause.rows.length > 0 || (reading.pending && cause.id === savedUncertainty));
+  const uncertaintyCause = listed.find((cause) => cause.id === savedUncertainty) ?? listed.find((cause) => cause.id === UNCERTAINTY_START) ?? listed[0];
+  const specs = CAUSE_SPECS.filter((entry) => entry.id !== "eventCategory" && (sensitivity.length === 0 || sensitivity.some((cause) => cause.id === entry.id)));
+  const spec = specs.find((entry) => entry.id === savedSensitivity) ?? specs[0] ?? STATE_CAUSE;
+  const sensitivityCause = sensitivity.find((cause) => cause.id === spec.id);
+  const sensitivityList = useMemo(
+    () => (total === undefined || sensitivityCause === undefined ? [] : sensitivityRows(total, sensitivityCause, factor)),
+    [total, sensitivityCause, factor],
   );
-}
 
-function GroupingView(): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const g = ri.groupingAdequacyReview;
-  const shared = sharedReleaseCategories(ri);
-  const issues = groupingIssues(ri);
-  const dis = !editable;
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  function patch(next: Partial<RiskIntegration["groupingAdequacyReview"]>): void {
-    if (!editable) return;
-    mutateRi((d) => ({ ...d, groupingAdequacyReview: { ...d.groupingAdequacyReview, ...next } }));
+  function chooseTotal(id: string): void {
+    setTotal(id);
+    setUncertaintyPage(0);
+    setSensitivityPage(0);
+    setCasesPage(0);
   }
-  function patchReview(next: Partial<RiskIntegration["groupingAdequacyReview"]["groupingUncertaintyReview"]>): void {
-    if (!editable) return;
-    mutateRi((d) => ({ ...d, groupingAdequacyReview: { ...d.groupingAdequacyReview, groupingUncertaintyReview: { ...d.groupingAdequacyReview.groupingUncertaintyReview, ...next } } }));
-  }
-  return (
-    <>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Release categories shared by several families" level={3} />
-          <RiProvenanceChip>RI-C2</RiProvenanceChip>
-        </div>
-        <p className="ri-step__note">One bounding consequence stands for every family in a shared release category, so a difference between those families can hide there.</p>
-        {shared.length === 0 ? (
-          <p className="posmuted">Every release category carries one family.</p>
-        ) : (
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="Shared release categories">
-              <thead><tr><th>Release category</th><th>Families</th></tr></thead>
-              <tbody>
-                {shared.map((s) => (
-                  <tr key={s.category}><td>{s.category}</td><td className="ri-rowtable__wrap">{s.families.join(", ")}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Grouping review" level={3} />
-          <RiProvenanceChip>RI-B5 · C2</RiProvenanceChip>
-        </div>
-        <div className="ri-form ri-form--card">
-          <FormRow label="Variations within families" htmlFor={fid("variation")} top>
-            <WorkbookTextarea id={fid("variation")} className="posfield__textarea" rows={2} fitContent value={g.variationNotSignificantJustification} disabled={dis} onChange={(e) => patch({ variationNotSignificantJustification: e.target.value })} />
-          </FormRow>
-          <FormRow label="Release category selection" htmlFor={fid("categories")} top>
-            <WorkbookTextarea id={fid("categories")} className="posfield__textarea" rows={2} fitContent value={g.releaseCategorySelectionSufficiency} disabled={dis} onChange={(e) => patch({ releaseCategorySelectionSufficiency: e.target.value })} />
-          </FormRow>
-          <FormRow label="Family assignment" htmlFor={fid("assignment")} top>
-            <WorkbookTextarea id={fid("assignment")} className="posfield__textarea" rows={2} fitContent value={g.familyAssignmentSufficiency} disabled={dis} onChange={(e) => patch({ familyAssignmentSufficiency: e.target.value })} />
-          </FormRow>
-          <FormRow label="Grouping uncertainty reviewed" htmlFor={fid("performed")}>
-            <select id={fid("performed")} className="posfield__select" value={g.groupingUncertaintyReview.performed ? "yes" : "no"} disabled={dis} onChange={(e) => patchReview({ performed: e.target.value === "yes" })}>
-              <option value="yes">Yes</option>
-              <option value="no">No</option>
-            </select>
-          </FormRow>
-          <FormRow label="Artificial significance found" htmlFor={fid("artifact")}>
-            <select id={fid("artifact")} className="posfield__select" value={g.groupingUncertaintyReview.artificialSignificanceFound ? "yes" : "no"} disabled={dis} onChange={(e) => patchReview({ artificialSignificanceFound: e.target.value === "yes" })}>
-              <option value="no">No</option>
-              <option value="yes">Yes</option>
-            </select>
-          </FormRow>
-          <FormRow label="Findings" htmlFor={fid("findings")} top>
-            <WorkbookTextarea id={fid("findings")} className="posfield__textarea" rows={2} fitContent value={g.groupingUncertaintyReview.findings ?? ""} disabled={dis} onChange={(e) => patchReview({ findings: e.target.value })} />
-          </FormRow>
-        </div>
-        {issues.length > 0 && <p className="ri-inputs__meta">To complete the review: {issues.join(" ")}</p>}
-      </div>
-    </>
-  );
-}
 
-function PropagationView({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const results = useMemo(() => propagateTotals(ri), [ri]);
-  const incomplete = results.filter((r) => r.metric.missing.length > 0);
-  const offset = results.filter((r) => r.metric.missing.length === 0 && r.metric.total > 0 && Math.abs(r.mean - r.metric.total) > 3 * r.standardError);
-  const analyses = ri.uncertaintyAnalyses;
-  function addAnalysis(): void {
-    if (!editable) return;
-    const uuid = nextId("RIU", analyses.map((u) => u.uuid));
-    mutateRi((d) => ({
-      ...d,
-      uncertaintyAnalyses: [...d.uncertaintyAnalyses, {
-        uuid,
-        name: "",
-        metric: integratedRiskMetrics(d)[0]?.label ?? "",
-        characterizationLevel: "PROPAGATED_RISK_SIGNIFICANT" as const,
-        propagationMethod: "Monte Carlo sampling in the RI workbook",
-        sokcAndPhenomenaTreatment: { eventFrequencySokcConsidered: false, phenomenaDependenciesConsidered: false },
-        evaluationScope: "COMBINATION" as const,
-        evaluationType: "QUANTITATIVE" as const,
-        implementsSrs: [{ sr: "RI-C3", hlr: "C" as const }, { sr: "RI-C4", hlr: "C" as const }],
-      }],
-    }));
-    openDrawer({ kind: "uncertaintyAnalysis", id: uuid });
-  }
+  const picker = total === undefined ? null : <TotalPicker totals={totals} total={total} onTotal={chooseTotal} />;
   return (
-    <>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Propagated totals" level={3} />
-          <RiProvenanceChip>RI-C4</RiProvenanceChip>
-        </div>
-        <p className="ri-step__note">{PROPAGATION_SAMPLES.toLocaleString()} samples with a fixed seed. Each family frequency and each release category value is lognormal, fitted to its 5th and 95th percentiles, or fixed when it has no spread. Families that share a release category share its sampled value. Families are otherwise sampled independently, so correlation between them is not captured. The chance above 100 mrem is each result's single reported value.</p>
-        {results.length === 0 ? (
-          <p className="posmuted">{ri.inputs === undefined ? "Step 02 has no inputs yet." : "No total to propagate yet."}</p>
-        ) : (
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="Propagated totals">
-              <thead><tr><th>Total</th><th>Point estimate</th><th>Mean</th><th>5th</th><th>Median</th><th>95th</th><th>Unit</th><th>Limit</th><th>Margin at the 95th</th></tr></thead>
-              <tbody>
-                {results.map((r) => {
-                  const none = metricCoverage(r.metric) === "none";
-                  const value = (v: number): string => (none ? "—" : totalText(v));
-                  return (
-                    <tr key={r.metric.key}>
-                      <td className="ri-rowtable__wrap">{r.metric.label}</td>
-                      <td>{value(r.metric.total)}</td>
-                      <td>{value(r.mean)}</td>
-                      <td>{value(r.p05)}</td>
-                      <td>{value(r.p50)}</td>
-                      <td>{value(r.p95)}</td>
-                      <td>{r.metric.unit}</td>
-                      <td>{r.metric.limit === undefined ? "—" : sciText(r.metric.limit)}</td>
-                      <td>{none ? "Not computed" : r.metric.missing.length > 0 ? "Incomplete" : r.metric.limit === undefined || !(r.p95 > 0) ? "—" : marginText(r.metric.limit / r.p95)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {incomplete.length > 0 && (
-          <p className="ri-inputs__meta">{incomplete.map((r) => missingText(ri, r.metric)).join(" ")}</p>
-        )}
-        {offset.length > 0 && (
-          <p className="ri-inputs__meta">Sampled mean against the point estimate: {offset.map((r) => `${r.metric.label} ${Math.round(Math.abs(r.mean / r.metric.total - 1) * 100)} percent ${r.mean > r.metric.total ? "above" : "below"}`).join(", ")}. That is more than three standard errors of the sampling, so some recorded means do not match their percentiles. Check those means against their sources.</p>
-        )}
-      </div>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Uncertainty characterization" level={3} />
-          <div className="posrow" style={{ gap: 10 }}>
-            <RiProvenanceChip>RI-C3 · C4</RiProvenanceChip>
-            {editable && <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addAnalysis}><RIIcon.Plus /> Add analysis</button>}
-          </div>
-        </div>
-        <p className="ri-step__note">How each total's uncertainty is characterized, how correlation and phenomena are treated, and what the range means (RI-C4).</p>
-        {analyses.length === 0 ? (
-          <p className="posmuted">No characterization is recorded yet.</p>
-        ) : (
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="Uncertainty characterization">
-              <thead><tr><th>Analysis</th><th>Total</th><th>Level</th><th>Method</th><th>Range</th></tr></thead>
-              <tbody>
-                {analyses.map((u) => (
-                  <tr key={u.uuid}>
-                    <td className="ri-rowtable__wrap"><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "uncertaintyAnalysis", id: u.uuid })}>{u.name !== undefined && u.name.trim().length > 0 ? u.name : "Untitled analysis"}</button></td>
-                    <td className="ri-rowtable__wrap">{analysisTotalOf(ri, String(u.metric)) ?? (String(u.metric).trim().length > 0 ? String(u.metric) : "Not set")}</td>
-                    <td>{labelOf(CHAR_LEVEL_OPTIONS, u.characterizationLevel)}</td>
-                    <td className="ri-rowtable__wrap">{u.propagationMethod}</td>
-                    <td className="ri-rowtable__wrap">{u.uncertaintyRangeDiscussion ?? "Not discussed yet"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </>
-  );
-}
-
-function SensitivityView({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
-  const studies = ri.sensitivityStudies ?? [];
-  const linked = [
-    ...(upstream.es?.sensitivityStudies ?? []).map((s) => ({ code: "ES", study: s })),
-    ...(upstream.esq?.sensitivityStudies ?? []).map((s) => ({ code: "ESQ", study: s })),
-    ...(upstream.ms?.sensitivityStudies ?? []).map((s) => ({ code: "MS", study: s })),
-  ];
-  function addStudy(): void {
-    if (!editable) return;
-    const uuid = nextId("RIS", studies.map((s) => s.uuid));
-    mutateRi((d) => ({
-      ...d,
-      sensitivityStudies: [...(d.sensitivityStudies ?? []), { uuid, name: "", description: "", variedParameters: [], parameterRanges: {}, implementsSrs: [{ sr: "RI-C3", hlr: "C" as const }] }],
-    }));
-    openDrawer({ kind: "sensitivityStudy", id: uuid });
-  }
-  return (
-    <>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="RI sensitivity studies" level={3} />
-          <div className="posrow" style={{ gap: 10 }}>
-            <RiProvenanceChip>RI-C3</RiProvenanceChip>
-            {editable && <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={addStudy}><RIIcon.Plus /> Add study</button>}
-          </div>
-        </div>
-        <p className="ri-step__note">The quantitative checks of the register's key uncertainties on the totals (RI-C3).</p>
-        {studies.length === 0 ? (
-          <p className="posmuted">No sensitivity study is recorded yet.</p>
-        ) : (
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="RI sensitivity studies">
-              <thead><tr><th>Study</th><th>Varies</th><th>Uncertainty source</th><th>Result</th></tr></thead>
-              <tbody>
-                {studies.map((s) => {
-                  const source = ri.modelUncertaintySources.find((u) => u.uuid === s.modelUncertaintyId);
-                  return (
-                    <tr key={s.uuid}>
-                      <td className="ri-rowtable__wrap"><button type="button" className="ri-rowtable__name" onClick={() => openDrawer({ kind: "sensitivityStudy", id: s.uuid })}>{s.name !== undefined && s.name.trim().length > 0 ? s.name : "Untitled study"}</button></td>
-                      <td className="ri-rowtable__wrap">{s.variedParameters.length === 0 ? "—" : s.variedParameters.join(", ")}</td>
-                      <td className="ri-rowtable__wrap">{source?.name ?? "—"}</td>
-                      <td className="ri-rowtable__wrap">{s.results ?? "No result yet"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-      <div className="poscard">
-        <div className="poscard__head">
-          <WorkbookSectionHeading title="Studies in the linked workbooks" level={3} />
-          <RiProvenanceChip>RI-C3</RiProvenanceChip>
-        </div>
-        {linked.length === 0 ? (
-          <p className="posmuted">{upstream.es === undefined && upstream.esq === undefined && upstream.ms === undefined ? "No ES, ESQ or MS workbook is linked." : "The linked ES, ESQ and MS workbooks record no sensitivity study."}</p>
-        ) : (
-          <div className="ricriteria__table-wrap">
-            <table className="postable ri-rowtable" aria-label="Studies in the linked workbooks">
-              <thead><tr><th>Element</th><th>Study</th><th>Result</th></tr></thead>
-              <tbody>
-                {linked.map(({ code, study }) => (
-                  <tr key={`${code}:${study.uuid}`}>
-                    <td>{code}</td>
-                    <td className="ri-rowtable__wrap">{study.name ?? study.description}</td>
-                    <td className="ri-rowtable__wrap">{study.results ?? study.impact ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </>
-  );
-}
-
-function UncertaintySourceDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
-  const fieldId = useId();
-  const u = ri.modelUncertaintySources.find((x) => x.uuid === id);
-  if (u === undefined) return null;
-  const dis = !editable;
-  const link = riUncertaintyLink(u, upstream);
-  const typed = u.overridesLink === true;
-  const linkedRow = link !== undefined && !typed;
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  function setValuesFrom(next: boolean): void {
-    if (!editable || link === undefined) return;
-    mutateRi((d) => ({ ...d, modelUncertaintySources: d.modelUncertaintySources.map((x) => (x.uuid !== id ? x : next ? { ...x, overridesLink: true } : withUncertaintyLinked(x, link))) }));
-  }
-  const quantities = [...new Set([
-    ...ri.scopeDefinition.consequenceMeasures.map((m) => m.quantity).filter((q): q is RcMetricQuantity => q !== undefined),
-    ...u.affectedMetrics,
-  ])];
-  function patch(next: Partial<ModelUncertaintySource>): void {
-    if (!editable) return;
-    mutateRi((d) => ({ ...d, modelUncertaintySources: d.modelUncertaintySources.map((x) => (x.uuid === id ? { ...x, ...next } : x)) }));
-  }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => ({ ...d, modelUncertaintySources: d.modelUncertaintySources.filter((x) => x.uuid !== id) }));
-  }
-  function toggle(quantity: string, on: boolean): void {
-    if (!editable) return;
-    mutateRi((d) => ({
-      ...d,
-      modelUncertaintySources: d.modelUncertaintySources.map((x) => {
-        if (x.uuid !== id) return x;
-        const rest = x.affectedMetrics.filter((m) => m !== quantity);
-        const next = on ? [...rest, quantity] : rest;
-        const order = [...new Set([...quantities, ...x.affectedMetrics, quantity])];
-        return { ...x, affectedMetrics: order.filter((q) => next.includes(q)) };
-      }),
-    }));
-  }
-  return (
-    <>
-      <DrawerHead cap="Model uncertainty · RI-C1 · C3" title={u.name.trim().length > 0 ? u.name : "Untitled source"} onClose={onClose} />
-      <div className="modal__body ri-form">
-        {link !== undefined && <ValuesFromRow label="Values from" source={link.from} typed={typed} disabled={dis} onChange={setValuesFrom} />}
-        {link !== undefined && typed && (
-          <FormRow label="Reason" htmlFor={fid("reason")} top>
-            <WorkbookTextarea id={fid("reason")} className="posfield__textarea" rows={2} fitContent value={u.overrideReason ?? ""} disabled={dis} onChange={(e) => patch({ overrideReason: e.target.value })} />
-          </FormRow>
-        )}
-        <FormRow label="Name" htmlFor={fid("name")}>
-          <WorkbookInput id={fid("name")} className="posfield__input" value={u.name} disabled={dis || link !== undefined} onChange={(e) => patch({ name: e.target.value })} />
-        </FormRow>
-        <FormRow label="Element" htmlFor={fid("element")}>
-          <select id={fid("element")} className="posfield__select" value={u.originatingElement} disabled={dis || link !== undefined}
-            onChange={(e) => { const type = Object.values(TechnicalElementTypes).find((t) => t === e.target.value); if (type !== undefined) patch({ originatingElement: type }); }}>
-            {ELEMENT_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Description" htmlFor={fid("description")} top>
-          <WorkbookTextarea id={fid("description")} className="posfield__textarea" rows={2} fitContent value={u.description} disabled={dis || linkedRow} onChange={(e) => patch({ description: e.target.value })} />
-        </FormRow>
-        <div className="ri-form__row ri-form__row--top">
-          <span className="posfield__label ri-form__label">Affected totals</span>
-          <div className="ri-form__checks" role="group" aria-label="Affected totals">
-            {quantities.map((q) => (
-              <label key={q} className="ri-form__check">
-                <input type="checkbox" checked={u.affectedMetrics.includes(q)} disabled={dis} onChange={(e) => toggle(q, e.target.checked)} />
-                {quantityLabel(q)}
-              </label>
-            ))}
-          </div>
-        </div>
-        <FormRow label="Effect on the results" htmlFor={fid("impact")} top>
-          <WorkbookTextarea id={fid("impact")} className="posfield__textarea" rows={2} fitContent value={u.impactAssessment} disabled={dis} onChange={(e) => patch({ impactAssessment: e.target.value })} />
-        </FormRow>
-        <FormRow label="Related assumptions" htmlFor={fid("assumptions")} top>
-          <WorkbookTextarea id={fid("assumptions")} className="posfield__textarea" rows={2} fitContent value={(u.relatedAssumptions ?? []).join("\n")} disabled={dis || linkedRow}
-            onChange={(e) => patch({ relatedAssumptions: e.target.value.split("\n").map((a) => a.trim()).filter((a) => a.length > 0) })} />
-        </FormRow>
-        <FormRow label="How it is assessed" htmlFor={fid("method")}>
-          <WorkbookInput id={fid("method")} className="posfield__input" value={u.characterizationMethod ?? ""} disabled={dis} onChange={(e) => patch({ characterizationMethod: e.target.value })} />
-        </FormRow>
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && link === undefined && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove source</button>}
-      </FormFoot>
-    </>
-  );
-}
-
-function ScreenedItemDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
-  const fieldId = useId();
-  const s = (ri.screenedItemsLedger ?? []).find((x) => x.uuid === id);
-  if (s === undefined) return null;
-  const dis = !editable;
-  const link = riScreenedItemLink(s, upstream);
-  const typed = s.overridesLink === true;
-  const linkedRow = link !== undefined && !typed;
-  const effectLinked = link !== undefined && !typed && link.impact !== undefined;
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  function setValuesFrom(next: boolean): void {
-    if (!editable || link === undefined) return;
-    mutateRi((d) => ({ ...d, screenedItemsLedger: (d.screenedItemsLedger ?? []).map((x) => (x.uuid !== id ? x : next ? { ...x, overridesLink: true } : withScreenedItemLinked(x, link))) }));
-  }
-  function patch(next: Partial<ScreenedItemLedgerEntry>): void {
-    if (!editable) return;
-    mutateRi((d) => ({ ...d, screenedItemsLedger: (d.screenedItemsLedger ?? []).map((x) => (x.uuid === id ? { ...x, ...next } : x)) }));
-  }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => ({ ...d, screenedItemsLedger: (d.screenedItemsLedger ?? []).filter((x) => x.uuid !== id) }));
-  }
-  return (
-    <>
-      <DrawerHead cap="Screened item · RI-C1" title={s.itemRef.trim().length > 0 ? s.itemRef : "Untitled item"} onClose={onClose} />
-      <div className="modal__body ri-form">
-        {link !== undefined && <ValuesFromRow label="Values from" source={link.from} typed={typed} disabled={dis} onChange={setValuesFrom} />}
-        {link !== undefined && typed && (
-          <FormRow label="Reason" htmlFor={fid("reason")} top>
-            <WorkbookTextarea id={fid("reason")} className="posfield__textarea" rows={2} fitContent value={s.overrideReason ?? ""} disabled={dis} onChange={(e) => patch({ overrideReason: e.target.value })} />
-          </FormRow>
-        )}
-        <FormRow label="Item" htmlFor={fid("item")}>
-          <WorkbookInput id={fid("item")} className="posfield__input" value={s.itemRef} disabled={dis || link !== undefined} onChange={(e) => patch({ itemRef: e.target.value })} />
-        </FormRow>
-        <FormRow label="Type" htmlFor={fid("type")}>
-          <select id={fid("type")} className="posfield__select" value={s.itemType} disabled={dis || link !== undefined}
-            onChange={(e) => { const type = SCREENED_TYPES.find((t) => t === e.target.value); if (type !== undefined) patch({ itemType: type }); }}>
-            {SCREENED_ITEM_TYPE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Screened by" htmlFor={fid("code")}>
-          <select id={fid("code")} className="posfield__select" value={s.screeningElementCode} disabled={dis || linkedRow}
-            onChange={(e) => { const code = SCREENING_CODES.find((c) => c === e.target.value); if (code !== undefined) patch({ screeningElementCode: code }); }}>
-            {ELEMENT_CODE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Basis" htmlFor={fid("basis")} top>
-          <WorkbookTextarea id={fid("basis")} className="posfield__textarea" rows={2} fitContent value={s.screeningBasis} disabled={dis || linkedRow} onChange={(e) => patch({ screeningBasis: e.target.value })} />
-        </FormRow>
-        <FormRow label="Effect on the results" htmlFor={fid("impact")} top>
-          <WorkbookTextarea id={fid("impact")} className="posfield__textarea" rows={2} fitContent value={s.impactOnRiskMetrics ?? ""} disabled={dis || effectLinked} onChange={(e) => patch({ impactOnRiskMetrics: e.target.value })} />
-        </FormRow>
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && link === undefined && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove item</button>}
-      </FormFoot>
-    </>
-  );
-}
-
-function UncertaintyAnalysisDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const u = ri.uncertaintyAnalyses.find((x) => x.uuid === id);
-  if (u === undefined) return null;
-  const dis = !editable;
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  const totals = integratedRiskMetrics(ri).map((m) => m.label);
-  const metric = String(u.metric);
-  const current = analysisTotalOf(ri, metric);
-  function patch(next: Partial<RiskUncertaintyAnalysis>): void {
-    if (!editable) return;
-    mutateRi((d) => ({ ...d, uncertaintyAnalyses: d.uncertaintyAnalyses.map((x) => (x.uuid === id ? { ...x, ...next } : x)) }));
-  }
-  function patchTreatment(next: Partial<RiskUncertaintyAnalysis["sokcAndPhenomenaTreatment"]>): void {
-    if (!editable) return;
-    mutateRi((d) => ({ ...d, uncertaintyAnalyses: d.uncertaintyAnalyses.map((x) => (x.uuid === id ? { ...x, sokcAndPhenomenaTreatment: { ...x.sokcAndPhenomenaTreatment, ...next } } : x)) }));
-  }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => ({ ...d, uncertaintyAnalyses: d.uncertaintyAnalyses.filter((x) => x.uuid !== id) }));
-  }
-  return (
-    <>
-      <DrawerHead cap="Uncertainty characterization · RI-C3 · C4" title={u.name !== undefined && u.name.trim().length > 0 ? u.name : "Untitled analysis"} onClose={onClose} />
-      <div className="modal__body ri-form">
-        <FormRow label="Name" htmlFor={fid("name")}>
-          <WorkbookInput id={fid("name")} className="posfield__input" value={u.name ?? ""} disabled={dis} onChange={(e) => patch({ name: e.target.value })} />
-        </FormRow>
-        <FormRow label="Total" htmlFor={fid("metric")}>
-          <select id={fid("metric")} className="posfield__select" value={current ?? metric} disabled={dis} onChange={(e) => patch({ metric: e.target.value })}>
-            {current === undefined && <option value={metric}>{metric.trim().length > 0 ? metric : "No total chosen"}</option>}
-            {totals.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Level" htmlFor={fid("level")}>
-          <select id={fid("level")} className="posfield__select" value={u.characterizationLevel} disabled={dis}
-            onChange={(e) => patch({ characterizationLevel: e.target.value === "CHARACTERIZED" ? "CHARACTERIZED" : "PROPAGATED_RISK_SIGNIFICANT" })}>
-            {CHAR_LEVEL_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Method" htmlFor={fid("method")}>
-          <WorkbookInput id={fid("method")} className="posfield__input" value={u.propagationMethod} disabled={dis} onChange={(e) => patch({ propagationMethod: e.target.value })} />
-        </FormRow>
-        <FormRow label="Evaluation" htmlFor={fid("type")}>
-          <select id={fid("type")} className="posfield__select" value={u.evaluationType} disabled={dis}
-            onChange={(e) => patch({ evaluationType: e.target.value === "QUALITATIVE" ? "QUALITATIVE" : "QUANTITATIVE" })}>
-            {EVAL_TYPE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Scope" htmlFor={fid("scope")}>
-          <select id={fid("scope")} className="posfield__select" value={u.evaluationScope} disabled={dis}
-            onChange={(e) => patch({ evaluationScope: e.target.value === "INDIVIDUAL" ? "INDIVIDUAL" : "COMBINATION" })}>
-            {EVAL_SCOPE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="State-of-knowledge correlation" htmlFor={fid("sokc")}>
-          <select id={fid("sokc")} className="posfield__select" value={u.sokcAndPhenomenaTreatment.eventFrequencySokcConsidered ? "yes" : "no"} disabled={dis}
-            onChange={(e) => patchTreatment({ eventFrequencySokcConsidered: e.target.value === "yes" })}>
-            {CONSIDERED_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Phenomena dependencies" htmlFor={fid("phenomena")}>
-          <select id={fid("phenomena")} className="posfield__select" value={u.sokcAndPhenomenaTreatment.phenomenaDependenciesConsidered ? "yes" : "no"} disabled={dis}
-            onChange={(e) => patchTreatment({ phenomenaDependenciesConsidered: e.target.value === "yes" })}>
-            {CONSIDERED_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Treatment" htmlFor={fid("treatment")} top>
-          <WorkbookTextarea id={fid("treatment")} className="posfield__textarea" rows={2} fitContent value={u.sokcAndPhenomenaTreatment.treatmentDescription ?? ""} disabled={dis} onChange={(e) => patchTreatment({ treatmentDescription: e.target.value })} />
-        </FormRow>
-        <FormRow label="Range discussion" htmlFor={fid("range")} top>
-          <WorkbookTextarea id={fid("range")} className="posfield__textarea" rows={2} fitContent value={u.uncertaintyRangeDiscussion ?? ""} disabled={dis} onChange={(e) => patch({ uncertaintyRangeDiscussion: e.target.value })} />
-        </FormRow>
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove analysis</button>}
-      </FormFoot>
-    </>
-  );
-}
-
-function SensitivityStudyDrawer({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
-  const { ri, editable, mutateRi } = useRiWorkbook();
-  const fieldId = useId();
-  const s = (ri.sensitivityStudies ?? []).find((x) => x.uuid === id);
-  if (s === undefined) return null;
-  const dis = !editable;
-  const fid = (name: string): string => `${fieldId}-${name}`;
-  function patch(next: Partial<SensitivityStudy>): void {
-    if (!editable) return;
-    mutateRi((d) => ({ ...d, sensitivityStudies: (d.sensitivityStudies ?? []).map((x) => (x.uuid === id ? { ...x, ...next } : x)) }));
-  }
-  function setParameters(text: string): void {
-    if (!editable) return;
-    const params = text.split("\n").map((p) => p.trim()).filter((p) => p.length > 0);
-    mutateRi((d) => ({
-      ...d,
-      sensitivityStudies: (d.sensitivityStudies ?? []).map((x) => {
-        if (x.uuid !== id) return x;
-        const ranges: Record<string, [number, number]> = {};
-        for (const p of params) {
-          const range = x.parameterRanges[p];
-          if (range !== undefined) ranges[p] = range;
-        }
-        return { ...x, variedParameters: params, parameterRanges: ranges };
-      }),
-    }));
-  }
-  function remove(): void {
-    if (!editable) return;
-    onClose();
-    mutateRi((d) => ({ ...d, sensitivityStudies: (d.sensitivityStudies ?? []).filter((x) => x.uuid !== id) }));
-  }
-  return (
-    <>
-      <DrawerHead cap="Sensitivity study · RI-C3" title={s.name !== undefined && s.name.trim().length > 0 ? s.name : "Untitled study"} onClose={onClose} />
-      <div className="modal__body ri-form">
-        <FormRow label="Name" htmlFor={fid("name")}>
-          <WorkbookInput id={fid("name")} className="posfield__input" value={s.name ?? ""} disabled={dis} onChange={(e) => patch({ name: e.target.value })} />
-        </FormRow>
-        <FormRow label="Description" htmlFor={fid("description")} top>
-          <WorkbookTextarea id={fid("description")} className="posfield__textarea" rows={2} fitContent value={s.description} disabled={dis} onChange={(e) => patch({ description: e.target.value })} />
-        </FormRow>
-        <FormRow label="Uncertainty source" htmlFor={fid("source")}>
-          <select id={fid("source")} className="posfield__select" value={s.modelUncertaintyId ?? ""} disabled={dis}
-            onChange={(e) => { const value = e.target.value; patch({ modelUncertaintyId: value.length === 0 ? undefined : value }); }}>
-            <option value="">None</option>
-            {ri.modelUncertaintySources.map((u) => <option key={u.uuid} value={u.uuid}>{u.name.trim().length > 0 ? u.name : u.uuid}</option>)}
-          </select>
-        </FormRow>
-        <FormRow label="Varied parameters" htmlFor={fid("params")} top>
-          <WorkbookTextarea id={fid("params")} className="posfield__textarea" rows={2} fitContent value={s.variedParameters.join("\n")} disabled={dis} onChange={(e) => setParameters(e.target.value)} />
-        </FormRow>
-        <FormRow label="Result" htmlFor={fid("results")} top>
-          <WorkbookTextarea id={fid("results")} className="posfield__textarea" rows={2} fitContent value={s.results ?? ""} disabled={dis} onChange={(e) => patch({ results: e.target.value })} />
-        </FormRow>
-        <FormRow label="Insights" htmlFor={fid("insights")} top>
-          <WorkbookTextarea id={fid("insights")} className="posfield__textarea" rows={2} fitContent value={s.insights ?? ""} disabled={dis} onChange={(e) => patch({ insights: e.target.value })} />
-        </FormRow>
-      </div>
-      <FormFoot onClose={onClose}>
-        {editable && <button type="button" className="posnav__btn posnav__btn--sm" onClick={remove}>Remove study</button>}
-      </FormFoot>
-    </>
-  );
-}
-
-function UncertaintyStepScreen({ openDrawer }: { openDrawer: (ctx: RiDrawerContext) => void }): JSX.Element {
-  const { ri } = useRiWorkbook();
-  const [tab, setTab] = useState<UncertaintyTab>("register");
-  const tabId = useId();
-  const tabs: { id: UncertaintyTab; label: string }[] = [
-    { id: "register", label: `Register (${ri.modelUncertaintySources.length})` },
-    { id: "grouping", label: "Grouping" },
-    { id: "propagation", label: "Propagation" },
-    { id: "sensitivity", label: `Sensitivity (${(ri.sensitivityStudies ?? []).length})` },
-  ];
-  return (
-    <div className="ri-step">
-      <RiTabs label="Uncertainty sections" tabs={tabs} active={tab} onChange={setTab} idBase={tabId} className="ri-step__tabs" />
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
-        {tab === "register" ? (
-          <RegisterView openDrawer={openDrawer} />
-        ) : tab === "grouping" ? (
-          <GroupingView />
-        ) : tab === "propagation" ? (
-          <PropagationView openDrawer={openDrawer} />
-        ) : (
-          <SensitivityView openDrawer={openDrawer} />
-        )}
-      </div>
+    <div className="ri-step ri-step--page">
+      {uncertaintyCause !== undefined && base !== undefined && (
+        <UncertaintyCard
+          picker={picker}
+          listed={listed}
+          cause={uncertaintyCause}
+          onCause={(id) => { setUncertainty(id); setUncertaintyPage(0); }}
+          page={uncertaintyPage}
+          onPage={setUncertaintyPage}
+          base={base}
+          valueHead={valueHead}
+          nameOf={nameOf}
+        />
+      )}
+      <SensitivityCard
+        picker={uncertaintyCause !== undefined && base !== undefined ? null : picker}
+        specs={specs}
+        spec={spec}
+        onCause={(id) => { setSensitivity(id); setSensitivityPage(0); }}
+        factor={factor}
+        onFactor={setFactor}
+        rows={sensitivityList}
+        page={sensitivityPage}
+        onPage={setSensitivityPage}
+        base={base}
+        valueHead={valueHead}
+        nameOf={nameOf}
+      />
+      {cases.length > 0 && base !== undefined && (
+        <CasesCard rows={cases} page={casesPage} onPage={setCasesPage} base={base} ranking={ranking} valueHead={valueHead} />
+      )}
     </div>
   );
-}
-
-function contributorKindText(type: string): string {
-  return CONTRIBUTOR_TYPE_SINGULAR[type] ?? IMPORTANCE_TYPE_LABELS[type] ?? type;
 }
 
 export {
-  AggregationNoteDrawer,
   ApplicationScreen,
-  CategoriesScreen,
-  CliffEdgeDrawer,
-  ContributorsScreen,
-  FormFoot,
-  FormRow,
-  SscAssignmentDrawer,
+  CausesScreen,
   UncertaintyStepScreen,
-  UncertaintySourceDrawer,
-  ScreenedItemDrawer,
-  UncertaintyAnalysisDrawer,
-  SensitivityStudyDrawer,
-  FcScreen,
-  IntegratedRiskScreen,
+  FamiliesScreen,
+  TotalsScreen,
   InputsScreen,
-  InputFamilyDrawer,
-  InputSequenceDrawer,
-  InputConsequenceDrawer,
-  InputContributorDrawer,
-  InputImportanceDrawer,
-  InputGapDrawer,
-  MeasureDrawer,
-  contributorKindText,
   CriteriaDrawer,
-  ScopeDrawer,
-  measureReceptorText,
-  measureWindowText,
   type RiDrawerContext,
 };

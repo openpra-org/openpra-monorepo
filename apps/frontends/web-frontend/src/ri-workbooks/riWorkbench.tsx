@@ -1,6 +1,7 @@
 import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { JSX, useEffect, useMemo, useRef, useState } from "react";
 import { WorkbookShareButton, useWorkbookSharingContext } from "../workbooks/workbookSharing";
+import { TEXT_VIEW, useWorkbookView } from "../workbooks/workbookViewMemory";
 import { useNavigate } from "react-router-dom";
 import { RIIcon } from "./riIcons";
 import {
@@ -11,8 +12,7 @@ import {
   type RiStep,
 } from "./riViewData";
 import { ccScore, commentsView, filterConformance, groupBySection, appTypeFromMef, stepsFromMef, type CommentView } from "./riSelectors";
-import { ApplicationScreen, CategoriesScreen, ContributorsScreen, FcScreen, InputsScreen, IntegratedRiskScreen, UncertaintyStepScreen, type RiDrawerContext } from "./riScreens";
-import { RiHandoffScreen } from "./riHandoff";
+import { ApplicationScreen, CausesScreen, FamiliesScreen, InputsScreen, TotalsScreen, UncertaintyStepScreen, type RiDrawerContext } from "./riScreens";
 import { DraftScreen, DrawerContent, PlaceholderScreen } from "./riScreens2";
 import { InternalReviewScreen, ReviewerCommentDock } from "./riReview";
 import { useRiWorkbook, type RiWorkbookData } from "./riWorkbookContext";
@@ -32,12 +32,10 @@ function headersFor(stepId: string): StepHeader {
   switch (stepId) {
     case "application": return { area: "", title: "Application" };
     case "inputs": return { area: "", title: "Inputs" };
-    case "categories": return { area: "HLR-RI-B", title: "Event Categories" };
-    case "fc": return { area: "HLR-RI-B", title: "Frequency-Consequence" };
-    case "integrate": return { area: "HLR-RI-B", title: "Integrated Risk" };
-    case "aggregate": return { area: "HLR-RI-B", title: "Contributors and SSCs" };
-    case "uncertainty": return { area: "HLR-RI-C", title: "Uncertainty" };
-    case "handoff": return { area: "HLR-RI-D", title: "Technical Element Handoff" };
+    case "families": return { area: "", title: "Families" };
+    case "integrate": return { area: "", title: "Totals" };
+    case "aggregate": return { area: "", title: "Causes" };
+    case "uncertainty": return { area: "", title: "Uncertainty" };
     case "draft": return { area: "Draft", title: "Produce the draft" };
     case "review": return { area: "Review", title: "Internal technical review" };
     case "approval": return { area: "Approval", title: "Approval & sign-off" };
@@ -121,7 +119,6 @@ function WorkspaceHeader({
           <button type="button" className="posnav__btn posnav__btn--sm" onClick={onUnloadExample} title="Restore the contents that existed before the example was loaded"><RIIcon.Close /> Unload example</button>
         )}
         <span className="poshd__save-pill"><span className="poshd__save-pill-dot" />Autosaved · v{headerMeta.workbookVersion}</span>
-        <button type="button" className="posnav__btn" aria-label="History"><RIIcon.History /></button>
         {onToggleDock !== undefined && (
           <button type="button" className="posw__mobile-toggle" onClick={onToggleDock} aria-label="Open conformance"><RIIcon.Eye /> Conformance</button>
         )}
@@ -174,34 +171,15 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
           );
         })}
       </ul>
-      <div className="posrail__footer">
-        <button type="button" className="posrail__footer-btn"><RIIcon.Layers /> Show all inputs</button>
-        <button type="button" className="posrail__footer-btn"><RIIcon.Settings /> Workbook settings</button>
-      </div>
     </aside>
   );
 }
 
 const DRAWER_LABELS: Record<RiDrawerContext["kind"], string> = {
   criteria: "Criteria",
-  scope: "Scope",
-  measure: "Consequence measure",
-  inputFamily: "Event sequence family",
-  inputSequence: "Event sequence",
-  inputConsequence: "Consequence result",
-  inputContributor: "Contributor",
-  inputImportance: "Importance measure",
-  inputGap: "Measure without results",
-  cliffEdge: "Cliff-edge check",
-  aggregationNote: "Detail and conservatism",
-  sscAssignment: "Contributor SSC",
-  uncertaintySource: "Model uncertainty",
-  screenedItem: "Screened item",
-  uncertaintyAnalysis: "Uncertainty characterization",
-  sensitivityStudy: "Sensitivity study",
 };
 
-function RiDrawer({ context, onClose, onRetarget }: { context: RiDrawerContext; onClose: () => void; onRetarget: (ctx: RiDrawerContext) => void }): JSX.Element {
+function RiDrawer({ context, onClose }: { context: RiDrawerContext; onClose: () => void }): JSX.Element {
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -239,7 +217,7 @@ function RiDrawer({ context, onClose, onRetarget }: { context: RiDrawerContext; 
           else if (!e.shiftKey && (document.activeElement === last || document.activeElement === dialog.current)) { e.preventDefault(); first.focus(); }
         }}
       >
-        <DrawerContent context={context} onClose={onClose} onRetarget={onRetarget} />
+        <DrawerContent onClose={onClose} />
       </div>
     </div>
   );
@@ -354,7 +332,8 @@ function RiWorkbench({
   useEffect(() => { setAppType(mefAppType); }, [mefAppType]);
 
   const [drawer, setDrawer] = useState<RiDrawerContext | null>(null);
-  const [stepId, setStepIdState] = useState<string>(visibleSteps[0]?.id ?? "application");
+  const [savedStepId, setStepIdState] = useWorkbookView<string>("ri.step", visibleSteps[0]?.id ?? "application", TEXT_VIEW);
+  const stepId = visibleSteps.some((s) => s.id === savedStepId) ? savedStepId : visibleSteps[0]?.id ?? "application";
   const [dockOpen, setDockOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(true);
   const [railMobileOpen, setRailMobileOpen] = useState(false);
@@ -363,10 +342,8 @@ function RiWorkbench({
   const toastTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    if (visibleSteps.find((s) => s.id === stepId) === undefined) {
-      setStepIdState(visibleSteps[0]?.id ?? "application");
-    }
-  }, [persona, stepId, visibleSteps]);
+    if (savedStepId !== stepId) setStepIdState(stepId);
+  }, [savedStepId, stepId, setStepIdState]);
 
   function setStepId(id: string): void {
     setStepIdState(id);
@@ -427,13 +404,11 @@ function RiWorkbench({
   function renderScreen(): JSX.Element {
     switch (stepId) {
       case "application": return <ApplicationScreen appType={appType} setAppType={setAppType} openDrawer={setDrawer} />;
-      case "inputs": return <InputsScreen openDrawer={setDrawer} />;
-      case "categories": return <CategoriesScreen openDrawer={setDrawer} />;
-      case "fc": return <FcScreen openDrawer={setDrawer} />;
-      case "integrate": return <IntegratedRiskScreen openDrawer={setDrawer} />;
-      case "aggregate": return <ContributorsScreen openDrawer={setDrawer} />;
-      case "uncertainty": return <UncertaintyStepScreen openDrawer={setDrawer} />;
-      case "handoff": return <RiHandoffScreen />;
+      case "inputs": return <InputsScreen />;
+      case "families": return <FamiliesScreen />;
+      case "integrate": return <TotalsScreen />;
+      case "aggregate": return <CausesScreen />;
+      case "uncertainty": return <UncertaintyStepScreen />;
       case "draft": return <DraftScreen cc={cc} scores={scores} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
       case "review":
       case "approval": return (
@@ -513,7 +488,7 @@ function RiWorkbench({
         )}
       </div>
 
-      {drawer !== null && <RiDrawer context={drawer} onClose={() => setDrawer(null)} onRetarget={setDrawer} />}
+      {drawer !== null && <RiDrawer context={drawer} onClose={() => setDrawer(null)} />}
 
       {toast !== null && <div className="postoast" role="status">{toast}</div>}
 

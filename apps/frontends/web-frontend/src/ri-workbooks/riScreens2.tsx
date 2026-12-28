@@ -6,7 +6,7 @@ import { generateRiReport } from "./riDocx";
 import { useLinkedRevisionsReader } from "../workbooks/useLinkedRevisionsReader";
 import { CAPABILITY_CATEGORIES, PLANT_STAGES, RI_TOC, type CapabilityCategory } from "./riViewData";
 import { type CcScore } from "./riSelectors";
-import { AggregationNoteDrawer, CliffEdgeDrawer, CriteriaDrawer, ScopeDrawer, InputConsequenceDrawer, InputContributorDrawer, InputFamilyDrawer, InputGapDrawer, InputImportanceDrawer, InputSequenceDrawer, MeasureDrawer, ScreenedItemDrawer, SensitivityStudyDrawer, SscAssignmentDrawer, UncertaintyAnalysisDrawer, UncertaintySourceDrawer, type RiDrawerContext } from "./riScreens";
+import { CriteriaDrawer } from "./riScreens";
 
 function DraftScreen({ cc, scores, onSubmitDraft, canSubmit, documents }: {
   cc: CapabilityCategory;
@@ -15,7 +15,7 @@ function DraftScreen({ cc, scores, onSubmitDraft, canSubmit, documents }: {
   canSubmit: boolean;
   documents: JSX.Element | null;
 }): JSX.Element {
-  const { ri, editable, mutateRi } = useRiWorkbook();
+  const { ri, editable, mutateRi, upstream } = useRiWorkbook();
   const readLinked = useLinkedRevisionsReader();
   const ccFieldId = useId();
   const stageFieldId = useId();
@@ -84,7 +84,7 @@ function DraftScreen({ cc, scores, onSubmitDraft, canSubmit, documents }: {
             </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               {canSubmit && <button type="button" className="posnav__btn posnav__btn--primary" onClick={onSubmitDraft}><RIIcon.Send /> Submit draft to internal review</button>}
-              <button type="button" className="posnav__btn" onClick={() => { void readLinked().then((linked) => generateRiReport(ri, false, linked)); }}><RIIcon.Download /> Download draft (.docx)</button>
+              <button type="button" className="posnav__btn" onClick={() => { void readLinked().then((linked) => generateRiReport(ri, false, upstream, linked)); }}><RIIcon.Download /> Download draft (.docx)</button>
               <button type="button" className="posnav__btn" onClick={downloadJson}><RIIcon.Download /> Download JSON</button>
             </div>
           </div>
@@ -95,24 +95,8 @@ function DraftScreen({ cc, scores, onSubmitDraft, canSubmit, documents }: {
   );
 }
 
-function DrawerContent({ context, onClose, onRetarget }: { context: RiDrawerContext; onClose: () => void; onRetarget: (ctx: RiDrawerContext) => void }): JSX.Element | null {
-  if (context.kind === "criteria") return <CriteriaDrawer onClose={onClose} />;
-  if (context.kind === "scope") return <ScopeDrawer aspect={context.id} onClose={onClose} />;
-  if (context.kind === "measure") return <MeasureDrawer index={Number(context.id)} onClose={onClose} />;
-  if (context.kind === "inputFamily") return <InputFamilyDrawer id={context.id} onClose={onClose} onRetarget={onRetarget} />;
-  if (context.kind === "inputSequence") return <InputSequenceDrawer id={context.id} onClose={onClose} onRetarget={onRetarget} />;
-  if (context.kind === "inputContributor") return <InputContributorDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "inputImportance") return <InputImportanceDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "inputGap") return <InputGapDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "inputConsequence") return <InputConsequenceDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "cliffEdge") return <CliffEdgeDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "aggregationNote") return <AggregationNoteDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "sscAssignment") return <SscAssignmentDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "uncertaintySource") return <UncertaintySourceDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "screenedItem") return <ScreenedItemDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "uncertaintyAnalysis") return <UncertaintyAnalysisDrawer id={context.id} onClose={onClose} />;
-  if (context.kind === "sensitivityStudy") return <SensitivityStudyDrawer id={context.id} onClose={onClose} />;
-  return null;
+function DrawerContent({ onClose }: { onClose: () => void }): JSX.Element {
+  return <CriteriaDrawer onClose={onClose} />;
 }
 
 function PlaceholderScreen({ label }: { label: string }): JSX.Element {

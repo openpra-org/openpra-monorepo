@@ -2,16 +2,19 @@ import { createWorkbookPatch } from "interfaces-shared-types/workbooks";
 import { fetchJson, patchJson, postJson, postMultipart, deleteJson } from "../api/client";
 import { type RiskIntegration } from "interfaces-mef-types/ri/risk-integration";
 import { type PlantOperatingStatesAnalysis } from "interfaces-mef-types/pos/plant-operating-state-analysis";
+import { type InitiatingEventsAnalysis } from "interfaces-mef-types/ie/initiating-event-analysis";
 import { type EventSequenceAnalysis } from "interfaces-mef-types/es/event-sequence-analysis";
 import { type EventSequenceQuantification } from "interfaces-mef-types/esq/event-sequence-quantification";
 import { type RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import { type MechanisticSourceTermAnalysis } from "interfaces-mef-types/ms/mechanistic-source-term-analysis";
 import { type Workbook } from "interfaces-shared-types";
+import { type EsqUncertaintyRunResult } from "interfaces-shared-types/newly-developed-methods/event-tree";
 import { rcWithLinkedData } from "interfaces-shared-types/rc-workbooks/linked-data";
 import { listWorkbooks } from "../workbooks/workbookApi";
 import { getPosWorkbook } from "../pos-workbooks/posWorkbookApi";
+import { getIeWorkbook } from "../ie-workbooks/ieWorkbookApi";
 import { getEsWorkbook } from "../es-workbooks/esWorkbookApi";
-import { getEsqWorkbook } from "../esq-workbooks/esqWorkbookApi";
+import { getEsqUncertaintyResult, getEsqWorkbook } from "../esq-workbooks/esqWorkbookApi";
 import { getRcWorkbook } from "../rc-workbooks/rcWorkbookApi";
 import { getMsWorkbook } from "../ms-workbooks/msWorkbookApi";
 import { exampleLinkVariant, type RiLinkCode } from "./riViewData";
@@ -78,6 +81,12 @@ async function loadLinkedPos(id: string): Promise<PlantOperatingStatesAnalysis> 
   return (await getPosWorkbook(id)).mef;
 }
 
+async function loadLinkedIe(id: string): Promise<InitiatingEventsAnalysis> {
+  const variant = exampleLinkVariant(id);
+  if (variant !== undefined) return (await fetchJson<{ ie: { mef: InitiatingEventsAnalysis } }>(`/api/example-workbooks/ie-bundle?example=${variant}`)).ie.mef;
+  return (await getIeWorkbook(id)).mef;
+}
+
 async function loadLinkedEs(id: string): Promise<EventSequenceAnalysis> {
   const variant = exampleLinkVariant(id);
   if (variant !== undefined) return (await fetchJson<{ es: { mef: EventSequenceAnalysis } }>(`/api/example-workbooks/es-bundle?example=${variant}`)).es.mef;
@@ -88,6 +97,11 @@ async function loadLinkedEsq(id: string): Promise<EventSequenceQuantification> {
   const variant = exampleLinkVariant(id);
   if (variant !== undefined) return (await fetchJson<{ esq: { mef: EventSequenceQuantification } }>(`/api/example-workbooks/esq-bundle?example=${variant}`)).esq.mef;
   return (await getEsqWorkbook(id)).mef;
+}
+
+async function loadLinkedEsqUncertainty(id: string, runId: string): Promise<EsqUncertaintyRunResult | undefined> {
+  if (exampleLinkVariant(id) !== undefined) return undefined;
+  return getEsqUncertaintyResult(id, runId);
 }
 
 async function loadLinkedMs(id: string): Promise<MechanisticSourceTermAnalysis> {
@@ -159,8 +173,10 @@ export {
   unloadRiExample,
   listRiLinkOptions,
   loadLinkedPos,
+  loadLinkedIe,
   loadLinkedEs,
   loadLinkedEsq,
+  loadLinkedEsqUncertainty,
   loadLinkedMs,
   loadLinkedRc,
   type RiExampleOption,

@@ -110,8 +110,9 @@ describe("Step 01 sources", () => {
     const typeOver = jest.fn(async () => ({ releaseCategory: "RC-1", releaseCharacteristics: {} }));
     const { current } = setup(baseRc({ linkedWorkbooks: { MS: "ms-1" } }), { options, ms }, { importFile: jest.fn(), saveValues: jest.fn(), typeOver, downloadOriginal: jest.fn() });
     const table = screen.getByRole("table", { name: "Source terms" });
-    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Release category", "Source term", "Nuclides", "Segments"]);
-    expect(within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent))).toEqual([["RC-1 · Early", "ST-1", "1", "1"]]);
+    expect(within(table).getAllByRole("columnheader").map((cell) => cell.getAttribute("aria-label") ?? cell.textContent)).toEqual(["Release category", "Source term", "Nuclides", "Segments", "Remove"]);
+    expect(within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent))).toEqual([["RC-1 · Early", "ST-1", "1", "1", ""]]);
+    expect(within(table).getByRole("button", { name: "Remove category RC-1" })).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Source term from" })).not.toBeInTheDocument();
     fireEvent.click(within(table).getByRole("button", { name: "RC-1 · Early" }));
     expect(screen.queryByRole("button", { name: "Import from MS" })).not.toBeInTheDocument();

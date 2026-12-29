@@ -110,12 +110,6 @@ async function loadLinkedMs(id: string): Promise<MechanisticSourceTermAnalysis> 
   return (await getMsWorkbook(id)).mef;
 }
 
-async function loadLinkedRi(id: string): Promise<RiskIntegration> {
-  const variant = exampleLinkVariant(id);
-  if (variant !== undefined) return (await fetchJson<{ ri: { mef: RiskIntegration } }>(`/api/example-workbooks/ri-bundle?example=${variant}`)).ri.mef;
-  return (await getRiWorkbook(id)).mef;
-}
-
 async function loadLinkedPart<T>(id: string | undefined, load: (id: string) => Promise<T>): Promise<{ workbookId: string; analysis: T } | undefined> {
   if (id === undefined || id.length === 0) return undefined;
   try {
@@ -130,12 +124,11 @@ async function loadLinkedRc(id: string): Promise<RadiologicalConsequenceAnalysis
   const saved = variant !== undefined
     ? (await fetchJson<{ rc: { mef: RadiologicalConsequenceAnalysis } }>(`/api/example-workbooks/rc-bundle?example=${variant}`)).rc.mef
     : (await getRcWorkbook(id)).mef;
-  const [es, ms, ri] = await Promise.all([
+  const [es, ms] = await Promise.all([
     loadLinkedPart(saved.linkedWorkbooks?.ES, loadLinkedEs),
     loadLinkedPart(saved.linkedWorkbooks?.MS, loadLinkedMs),
-    loadLinkedPart(saved.linkedWorkbooks?.RI, loadLinkedRi),
   ]);
-  return rcWithLinkedData(saved, { ...(es === undefined ? {} : { es }), ...(ms === undefined ? {} : { ms }), ...(ri === undefined ? {} : { ri }) });
+  return rcWithLinkedData(saved, { ...(es === undefined ? {} : { es }), ...(ms === undefined ? {} : { ms }) });
 }
 
 interface RiDocumentEntry {

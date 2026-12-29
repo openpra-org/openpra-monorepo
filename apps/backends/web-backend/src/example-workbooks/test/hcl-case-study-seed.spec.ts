@@ -137,7 +137,6 @@ describe("HCL example", () => {
       RadiologicalConsequenceAnalysisSchema.parse(structuredClone(RC_ANALYSIS_HCL)),
       "real-hcl-rc-workbook",
       RiskIntegrationSchema.parse(structuredClone(RI_ANALYSIS_HCL)),
-      "real-hcl-ri-workbook",
     );
     const rc = RadiologicalConsequenceAnalysisSchema.parse(risk.radiologicalConsequence);
     const ri = RiskIntegrationSchema.parse(risk.riskIntegration);
@@ -147,6 +146,7 @@ describe("HCL example", () => {
       input.familyQuantificationReferences?.every((reference) => reference.workbookId === esqWorkbookId) === true &&
       input.consequenceResultReference?.workbookId === "real-hcl-rc-workbook")).toBe(true);
     expect(ri.integratedRiskResults.metrics[0]!.value).toBeCloseTo(2.9402e-4, 12);
-    expect(rc.riskIntegrationFeedback?.integratedRiskResultReference?.workbookId).toBe("real-hcl-ri-workbook");
+    expect(rc.consequenceQuantification.eventSequenceConsequences.every((entry) =>
+      entry.eventSequenceFamilyReference?.workbookId === "real-hcl-es-workbook")).toBe(true);
   });
 });

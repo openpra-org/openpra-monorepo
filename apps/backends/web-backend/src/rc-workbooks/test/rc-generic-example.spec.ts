@@ -1,12 +1,14 @@
 import request from "supertest";
+import type { RcCaseSnapshot, RcCategoryResult } from "interfaces-mef-types/rc/case-records";
 import type { RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import { RadiologicalConsequenceAnalysisSchema } from "interfaces-mef-types/zod/rc/radiological-consequence-analysis";
-import { caseChecks, currentRcCase } from "interfaces-shared-types/rc-workbooks/case-records";
+import { caseChecks, caseSnapshotMetrics, currentRcCase } from "interfaces-shared-types/rc-workbooks/case-records";
 import { rcListedCategoryIds, rcSavedForm, rcSourceFingerprint, rcWithLinkedData } from "interfaces-shared-types/rc-workbooks/linked-data";
 import { rcSourceTermFromMs } from "interfaces-shared-types/rc-workbooks/ms-source-term";
 import { rcQuantificationChecks, rcScopeChecks, rcSubElementChecks, type RcStepLinks } from "interfaces-shared-types/rc-workbooks/step-checks";
 import { createWorkbookPatch } from "interfaces-shared-types/workbooks";
 import { ExampleWorkbooksService } from "../../example-workbooks/example-workbooks.service";
+import { RC_ANALYSIS } from "../../example-workbooks/seeds/rc-seed";
 import { RC_ANALYSIS_HTGR, RC_LINKED_HTGR } from "../../example-workbooks/seeds/rc-seed-htgr";
 import { MS_ANALYSIS_HTGR } from "../../example-workbooks/seeds/ms-seed-htgr";
 import { ES_ANALYSIS_HTGR } from "../../example-workbooks/seeds/es-seed-htgr";
@@ -14,6 +16,23 @@ import { createSourceTermTestApp } from "./source-term-test-app";
 
 const esLinks = (): RcStepLinks => ({ es: { workbookId: "example-es-htgr", categoryIds: rcListedCategoryIds(ES_ANALYSIS_HTGR) } });
 const shown = (saved: RadiologicalConsequenceAnalysis = RC_ANALYSIS_HTGR): RadiologicalConsequenceAnalysis => structuredClone(rcWithLinkedData(saved, RC_LINKED_HTGR));
+
+const MISSING_VALUES = ["RC-1", "RC-2", "RC-3"].map((id) => `${id}: set the values of record for Individual dose at boundary.`);
+
+function recorded(): RadiologicalConsequenceAnalysis {
+  const view = shown();
+  const file = { documentId: "00000000-0000-4000-8000-000000000001", filename: "run.out", sha256: "a".repeat(64), size: 10, uploadedAt: "2026-12-01T00:00:00.000Z" };
+  const snapshots = view.releaseCategoryToConsequence.releaseCategoryInputs.map(({ releaseCategory }, index): RcCaseSnapshot => ({
+    id: `00000000-0000-4000-8000-00000000001${String(index)}`, label: `Case 0${String(index + 1)}`, categoryId: releaseCategory, file, inputHash: "b".repeat(64),
+    createdBy: "preparer", metrics: caseSnapshotMetrics(currentRcCase(view, releaseCategory)),
+  }));
+  const results = snapshots.map((snapshot, index): RcCategoryResult => ({
+    id: `00000000-0000-4000-8000-00000000002${String(index)}`, snapshotId: snapshot.id, categoryId: snapshot.categoryId, metricId: "RCM-01", unit: "Sv",
+    statistics: { mean: 1, percentiles: [], exceedances: [] }, version: "code 1.0", reference: "Run 7", confirmed: true, file, recordedBy: "preparer", valueSource: "transcribed",
+  }));
+  view.consequenceQuantification.caseRecords = { revision: 1, snapshots, results };
+  return view;
+}
 
 describe("Generic HTGR consequence example", () => {
   let t: Awaited<ReturnType<typeof createSourceTermTestApp>>;
@@ -55,35 +74,25 @@ describe("Generic HTGR consequence example", () => {
     expect(categories[0].sourceTerm!.revision).toBe(rcSourceFingerprint(converted));
     expect(categories[0].sourceTermDefinitionRef).toBe("ST-3");
     expect(categories[0].releaseCharacteristics.radionuclideGroupFractions?.find((row) => row.group === "H-3")?.fraction).toBeCloseTo(0.15, 12);
-    const geometry = RC_ANALYSIS_HTGR.protectiveActionParameters.siteAndReceptors?.geometry;
-    expect(geometry?.kind === "cells" && [geometry.radiiKm, geometry.sectors]).toEqual([[0.425, 2.034344, 6, 16.51844, 80], 16]);
-    const people = geometry?.kind === "cells" ? (geometry.populationByCell ?? []).reduce((sum, count) => sum + count, 0) : 0;
-    expect(Math.abs(people - 100 * Math.PI * (80 ** 2 - 0.425 ** 2))).toBeLessThan(40);
+    expect(RC_ANALYSIS_HTGR.protectiveActionParameters.siteAndReceptors).toEqual({ revision: 1, settings: { boundaryDistanceMetres: 425, receptorHeightMetres: 1.5 }, distancesMetres: [425, 2034.344, 6000, 16518.44, 80000] });
     const velocities = RC_ANALYSIS_HTGR.atmosphericTransportAndDispersion.transportInputs!.categories[0].settings!.groupVelocities;
-    expect(velocities.filter((group) => group.velocity === 0).map((group) => group.name)).toEqual(["Xe-133", "Kr-85", "H-3"]);
-    expect(velocities.filter((group) => group.velocity !== 0).every((group) => group.velocity === 0.003 && group.basis === "analyst")).toBe(true);
-    expect(RC_ANALYSIS_HTGR.dosimetry.doseInputs!.libraries.map((library) => library.kind)).toEqual(["inhalation", "cloudshine", "groundshine"]);
-    expect(RC_ANALYSIS_HTGR.healthEffects.earlyHealthEffects).toHaveLength(3);
-    expect(RC_ANALYSIS_HTGR.healthEffects.latentHealthEffects).toHaveLength(8);
+    expect(velocities).toHaveLength(15);
+    expect(velocities.some((group) => ["Xe-133", "Kr-85"].includes(group.name))).toBe(false);
+    expect(velocities.filter((group) => group.velocity === 0).map((group) => group.name)).toEqual(["H-3"]);
+    expect(velocities.filter((group) => group.velocity !== 0).every((group) => group.velocity === 0.003)).toBe(true);
   });
 
-  it("records one illustrative result per category and metric and copies it to every family", () => {
-    const records = RC_ANALYSIS_HTGR.consequenceQuantification.caseRecords!;
-    expect(records.snapshots.map((snapshot) => [snapshot.label, snapshot.categoryId])).toEqual([["Case 01", "RC-1"], ["Case 02", "RC-2"], ["Case 03", "RC-3"]]);
-    expect(records.results).toHaveLength(3);
-    const dose = records.results.find((result) => result.categoryId === "RC-1" && result.metricId === "RCM-01")!;
-    expect(dose.statistics).toEqual({ mean: 0.0125, percentiles: [{ percentile: 5, value: 0.003333 }, { percentile: 50, value: 0.01 }, { percentile: 95, value: 0.03 }], exceedances: [{ threshold: 0.001, probability: 0.9997 }] });
-    const families = RC_ANALYSIS_HTGR.consequenceQuantification.eventSequenceConsequences;
-    expect(families.map((row) => [row.eventSequenceFamily, row.releaseCategoryReference, row.origin, row.riskSignificance])).toEqual([
-      ["ESF-EARLY", "RC-1", "CATEGORY_RESULT", "HIGH"], ["ESF-ATWS", "RC-1", "CATEGORY_RESULT", "HIGH"], ["ESF-LATE", "RC-2", "CATEGORY_RESULT", "MEDIUM"], ["ESF-LEAK", "RC-3", "CATEGORY_RESULT", "LOW"],
-    ]);
-    expect(families[1].consequenceResults).toEqual(families[0].consequenceResults);
+  it.each([["HTGR", RC_ANALYSIS_HTGR], ["SFR", RC_ANALYSIS]])("holds no result in the %s example", (_name, example) => {
+    expect(example.consequenceQuantification.caseRecords).toBeUndefined();
+    expect(example.consequenceQuantification.eventSequenceConsequences).toEqual([]);
+    expect(example.documentation.resultsSummary).toBe("");
+  });
+
+  it("asks only for the values of record", () => {
     const checks = rcSubElementChecks(shown(), esLinks());
-    expect(checks.RCQ).toEqual([]);
-    expect(checks.RCHE).toEqual([]);
+    expect(checks.RCQ).toEqual(MISSING_VALUES);
     expect(checks.RCRE).toEqual([]);
     expect(checks.RCAD).toEqual([]);
-    expect(checks.RCDO).toEqual([]);
   });
 
   it("leaves the family map to ES", () => {
@@ -98,33 +107,35 @@ describe("Generic HTGR consequence example", () => {
     expect(items).toEqual(["The linked MS workbook is unavailable. Fix the link in Step 01."]);
   });
 
-  it("flags stale results and hand-typed family values without a reason", () => {
-    const changed = shown();
-    changed.releaseCategoryToConsequence.releaseCategoryInputs[0].sourceTerm!.revision = 2;
-    changed.consequenceQuantification.eventSequenceConsequences[1] = { ...changed.consequenceQuantification.eventSequenceConsequences[1], origin: "OVERRIDE", overrideReason: " " };
-    const items = rcQuantificationChecks(changed);
-    expect(items.filter((item) => item.includes("changed after"))).toHaveLength(1);
-    expect(items).toContain("ESF-ATWS: give the reason for the hand-typed values.");
+  it("asks for new values of record only when an input of their run changed", () => {
+    const saved = recorded();
+    saved.releaseCategoryToConsequence.releaseCategoryInputs[0].sourceTerm!.revision = 2;
+    expect(rcQuantificationChecks(saved)).toEqual([]);
+    saved.releaseCategoryToConsequence.releaseCategoryInputs[0].sourceTerm!.values.inventory[0].activityBq *= 2;
+    expect(rcQuantificationChecks(saved)).toEqual(["RC-1: the values of record for Individual dose at boundary use older inputs."]);
   });
 
-  it("loads with workbook-local libraries, snapshots and readable outputs", async () => {
-    const mef: RadiologicalConsequenceAnalysis = (await request(http()).post(`${root}/load-example`).send({ example: "htgr" }).expect(200)).body.mef;
-    const records = mef.consequenceQuantification.caseRecords!;
-    expect(records.snapshots.map((snapshot) => snapshot.label)).toEqual(["Case 01", "Case 02", "Case 03"]);
-    expect(records.results).toHaveLength(3);
-    expect(t.storage.size).toBe(11);
-    expect(records.results.every((result) => records.snapshots.some((snapshot) => snapshot.id === result.snapshotId && snapshot.categoryId === result.categoryId))).toBe(true);
-    const output = (await request(http()).get(`${root}/case-records/results/${records.results[0].id}/output`).expect(200)).body.text;
-    expect(output).toContain("No consequence code produced them.");
+  it("asks for the values of record that are missing", () => {
+    const view = recorded(), records = view.consequenceQuantification.caseRecords!;
+    records.results = records.results.filter((result) => result.categoryId !== "RC-2");
+    expect(rcQuantificationChecks(view)).toEqual(["RC-2: set the values of record for Individual dose at boundary."]);
+  });
+
+  it("loads its inputs with no result and no file, and with newer revisions on a second load", async () => {
+    const load = async (): Promise<RadiologicalConsequenceAnalysis> => (await request(http()).post(`${root}/load-example`).send({ example: "htgr" }).expect(200)).body.mef;
+    const mef = await load();
+    expect(mef.consequenceQuantification.caseRecords).toBeUndefined();
+    expect(mef.consequenceQuantification.eventSequenceConsequences).toEqual([]);
+    expect(t.storage.size).toBe(0);
     expect(mef.releaseCategoryToConsequence.releaseCategoryInputs.every((category) => category.sourceTerm === undefined)).toBe(true);
-    const view = shown(mef);
-    const sources = new Map(view.releaseCategoryToConsequence.releaseCategoryInputs.map((category) => [category.releaseCategory, category.sourceTerm!.revision]));
-    expect(mef.atmosphericTransportAndDispersion.transportInputs!.categories.every((category) => category.savedForSourceRevision === sources.get(category.categoryId))).toBe(true);
-    expect(caseChecks(currentRcCase(view, "RC-1")).find((check) => check.key === "transport")!.items.join(" ")).not.toContain("current source");
-    expect(mef.consequenceQuantification.eventSequenceConsequences).toHaveLength(4);
-    expect(rcQuantificationChecks(view)).toEqual([]);
-    const review = (await request(http()).get(`${root}/case-records/review`).query({ categoryId: "RC-1", versions: records.snapshots[0].versions }).expect(200)).body;
-    expect(review.checks.find((check: { key: string }) => check.key === "source").items).toEqual([]);
+    expect(mef.atmosphericTransportAndDispersion.transportInputs!.categories.map((category) => [category.categoryId, category.settings?.decayMode, category.settings?.groupVelocities.length])).toEqual([["RC-1", "parent", 15], ["RC-2", "parent", 5], ["RC-3", "parent", 1]]);
+    const view = shown(mef), checks = caseChecks(currentRcCase(view, "RC-1"));
+    expect(checks.find((check) => check.key === "source")!.items).toEqual([]);
+    expect(checks.find((check) => check.key === "transport")!.items).toEqual([]);
+    expect(rcQuantificationChecks(view)).toEqual(MISSING_VALUES);
+    const again = await load();
+    expect(again.protectiveActionParameters.siteAndReceptors!.revision).toBeGreaterThan(mef.protectiveActionParameters.siteAndReceptors!.revision);
+    expect(again.atmosphericTransportAndDispersion.transportInputs!.revision).toBeGreaterThan(mef.atmosphericTransportAndDispersion.transportInputs!.revision);
   });
 
   it("reads the family assignment from ES only and drops an old typed assignment at the next save", async () => {

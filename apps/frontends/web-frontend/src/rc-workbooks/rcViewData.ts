@@ -9,24 +9,19 @@ interface RcStep {
   label: string;
   sub: string;
   status: StepStatus;
-  excluded?: boolean;
   se?: RcSubElement;
   terminal?: boolean;
 }
 
 const RC_STEPS: RcStep[] = [
   { id: "scope", num: "01", se: "RCRE", label: "Scope", sub: "Receive the source term", status: "idle" },
-  { id: "protective", num: "02", se: "RCPA", label: "Protective Actions & Site", sub: "Model the people (A, B)", status: "idle" },
-  { id: "weather", num: "03", se: "RCME", label: "Meteorology", sub: "Compile the weather (A, B)", status: "idle" },
-  { id: "dispersion", num: "04", se: "RCAD", label: "Atmospheric Dispersion", sub: "Transport the plume (A to F)", status: "idle" },
-  { id: "dose", num: "05", se: "RCDO", label: "Dosimetry", sub: "Concentration to dose (A to C)", status: "idle" },
-  { id: "health", num: "06", se: "RCHE", label: "Health Effects", sub: "Dose to risk (A to C)", status: "idle" },
-  { id: "economics", num: "07", se: "RCEC", label: "Economic Factors", sub: "Regional inputs and cost parameters", status: "idle" },
-  { id: "quantify", num: "08", se: "RCQ", label: "Quantification", sub: "Integrate and own it (A to D)", status: "idle" },
-  { id: "handoff", num: "09", label: "Technical Element Handoff", sub: "Exported sections", status: "idle" },
-  { id: "draft", num: "10", label: "Draft", sub: "Produce RC report", status: "idle", terminal: true },
-  { id: "review", num: "11", label: "Review", sub: "Reviewer comments", status: "idle", terminal: true },
-  { id: "approval", num: "12", label: "Approval", sub: "Everyone signs", status: "idle", terminal: true },
+  { id: "protective", num: "02", se: "RCPA", label: "Receptors", sub: "Receptor distances and height", status: "idle" },
+  { id: "weather", num: "03", se: "RCME", label: "Meteorology", sub: "Weather trials", status: "idle" },
+  { id: "dispersion", num: "04", se: "RCAD", label: "Atmospheric Dispersion", sub: "Deposition velocities and decay", status: "idle" },
+  { id: "quantify", num: "05", se: "RCQ", label: "Quantification", sub: "Integrate and own it (A to D)", status: "idle" },
+  { id: "draft", num: "06", label: "Draft", sub: "Produce RC report", status: "idle", terminal: true },
+  { id: "review", num: "07", label: "Review", sub: "Reviewer comments", status: "idle", terminal: true },
+  { id: "approval", num: "08", label: "Approval", sub: "Everyone signs", status: "idle", terminal: true },
 ];
 
 type RcPersona = "preparer" | "reviewer" | "approver";
@@ -70,7 +65,7 @@ const PLANT_STAGES: { id: PlantStageId; name: string }[] = [
   { id: "operational", name: "Operational" },
 ];
 
-type ConformanceStatus = "ok" | "warn" | "blocked" | "na";
+type ConformanceStatus = "ok" | "warn" | "blocked";
 
 interface ConformanceItem {
   id: string;
@@ -89,9 +84,6 @@ const SUB_ELEMENT_SECTIONS: Record<RcSubElement, string> = {
   RCPA: "Protective actions and site (RCPA)",
   RCME: "Meteorological data (RCME)",
   RCAD: "Atmospheric dispersion (RCAD)",
-  RCDO: "Dosimetry (RCDO)",
-  RCHE: "Health effects (RCHE)",
-  RCEC: "Economic factors (RCEC)",
   RCQ: "Consequence quantification (RCQ)",
 };
 
@@ -100,9 +92,6 @@ const SUB_ELEMENT_TONES: Record<RcSubElement, SubElementTone> = {
   RCPA: "site",
   RCME: "atmos",
   RCAD: "atmos",
-  RCDO: "health",
-  RCHE: "health",
-  RCEC: "site",
   RCQ: "credit",
 };
 
@@ -182,45 +171,6 @@ const RC_SR_DESCRIPTIONS: Record<string, string> = {
   "RCAD-F1": "Identify the dispersion and deposition model-uncertainty sources",
   "RCAD-F2": "Characterize the dispersion and deposition parameter uncertainty",
   "RCAD-F3": "Document the dispersion process and the bounding-site assumptions",
-  "RCDO-A1": "Identify the five exposure pathways and justify excluding any",
-  "RCDO-A2": "Use the dispersion results as the concentration input",
-  "RCDO-A3": "Set the exposure period for each pathway with the basis",
-  "RCDO-A4": "Use semi-infinite immersion at CC-I or a finite-plume deep dose at CC-II",
-  "RCDO-A5": "Integrate the groundshine over the exposure period",
-  "RCDO-A6": "Exclude the skin beta pathway at CC-I or include it at CC-II",
-  "RCDO-A7": "Use one generic breathing rate at CC-I or a per-cohort rate at CC-II",
-  "RCDO-A8": "Exclude ingestion at CC-I or include a generic intake at CC-II",
-  "RCDO-A9": "Account for the shielding and the occupancy",
-  "RCDO-A10": "Aggregate the dose across the pathways and the receptors",
-  "RCDO-B1": "Use effective dose conversion factors at CC-I or organ-specific factors at CC-II",
-  "RCDO-B2": "Take the dose conversion factors from a recognized source",
-  "RCDO-C1": "Identify the dosimetry model-uncertainty sources",
-  "RCDO-C2": "Characterize the dosimetry parameter uncertainty",
-  "RCHE-A1": "Identify the early and the latent health effects to evaluate",
-  "RCHE-A2": "Use simplified-organ parameters at CC-I or organ-specific dose-response at CC-II for early effects",
-  "RCHE-A3": "Use simplified factors at CC-I or organ-specific factors with dose-rate effectiveness at CC-II",
-  "RCHE-A4": "Keep the population age and gender homogeneous in both columns",
-  "RCHE-A5": "Map the health effects to the chosen consequence metric",
-  "RCHE-A6": "Account for the dose-rate effectiveness where it applies",
-  "RCHE-A7": "Justify the health-effect set for a bounding site",
-  "RCHE-B1": "Anchor every risk factor to an internationally recognized body",
-  "RCHE-B2": "Record the version of each risk-factor source",
-  "RCHE-B3": "Confirm the consistency of the risk factors across the effects",
-  "RCHE-C1": "Identify the health-effect model-uncertainty sources",
-  "RCHE-C2": "Characterize the health-effect parameter uncertainty",
-  "RCHE-C3": "Document the health-effect process",
-  "RCEC-A1": "List the cost categories, evacuation, relocation, land, crops, decontamination, use and medical",
-  "RCEC-A2": "Define the parameters for each cost category",
-  "RCEC-B1": "Use regional cost data applicable to the site",
-  "RCEC-B2": "Take the costs from recognized economic sources",
-  "RCEC-B3": "Adjust the costs to a common year with the consumer price index",
-  "RCEC-B4": "Define the land-value and depreciation parameters",
-  "RCEC-B5": "Define the agricultural and crop-loss parameters",
-  "RCEC-B6": "Define the decontamination and recovery cost parameters",
-  "RCEC-B7": "Estimate the regional costs for a bounding site prior to site selection",
-  "RCEC-C1": "Identify the economic model-uncertainty sources",
-  "RCEC-C2": "Characterize the economic parameter uncertainty",
-  "RCEC-C3": "Document the economic process and the bounding-site assumptions",
   "RCQ-A1": "Demonstrate the codes against accepted algorithms",
   "RCQ-A2": "Identify the method-specific features and limits",
   "RCQ-A3": "Compile the event sequence families and their radiological consequences",
@@ -247,8 +197,6 @@ const RC_SR_META: Record<string, string> = {
   "RCME-A3": "Data recovery review",
   "RCAD-B2": "Dispersion comparison",
   "RCAD-C2": "Credit fence",
-  "RCDO-A1": "Exposure pathways",
-  "RCEC-A1": "Cost categories",
   "RCQ-A1": "Code demonstration",
   "RCQ-A3": "Sequence families",
   "RCQ-B2": "Judgment SR",
@@ -264,9 +212,6 @@ const RC_BOUNDING_SRS = new Set<string>([
   "RCME-A1",
   "RCME-A11",
   "RCAD-A7",
-  "RCHE-A7",
-  "RCEC-B1",
-  "RCEC-B7",
 ]);
 
 const RC_SR_LINKED_NM: Record<string, string> = {
@@ -305,9 +250,6 @@ const RC_METHODS: Record<string, MethodSpec> = {
   gaussian: { id: "gaussian", abbr: "Gaussian", name: "Straight-line Gaussian dispersion calculation", ref: "Regulatory dispersion methods" },
   segmented: { id: "segmented", abbr: "Segmented", name: "Segmented-plume dispersion calculation", ref: "Variable-trajectory plume methods" },
   montecarlo: { id: "montecarlo", abbr: "Sampling", name: "Probabilistic weather sampling", ref: "Monte Carlo or Latin Hypercube sampling" },
-  dosimetry: { id: "dosimetry", abbr: "Dosimetry", name: "Pathway dose-integration calculation", ref: "Recognized dose-conversion data sets" },
-  doseresp: { id: "doseresp", abbr: "Dose-risk", name: "Dose-response health-risk calculation", ref: "Internationally recognized risk models" },
-  economic: { id: "economic", abbr: "Economic", name: "Off-site economic-cost calculation", ref: "Regional cost data and indices" },
 };
 
 const CONSEQUENCE_METRIC_NOTES: Record<string, string> = {
@@ -437,56 +379,6 @@ const DEPOSITION_ROWS: DepositionRowSpec[] = [
 
 const DEPOSITION_NOTE = "Omitting wet deposition at CC-I lowers the local groundshine but keeps the plume concentrated downwind, so the simplification is not strictly conservative.";
 
-const EXPOSURE_PATHWAY_LABELS: Record<string, { name: string; icon: string; ccii?: boolean }> = {
-  CLOUDSHINE: { name: "Cloudshine", icon: "Cloud" },
-  GROUNDSHINE: { name: "Groundshine", icon: "Mountain" },
-  SKIN_DEPOSITION: { name: "Skin deposition", icon: "Person", ccii: true },
-  INHALATION: { name: "Inhalation", icon: "Lungs" },
-  INGESTION: { name: "Ingestion", icon: "Beaker", ccii: true },
-};
-
-const EXPOSURE_PATHWAY_NOTES: Record<string, string> = {
-  CLOUDSHINE: "External dose from the radionuclides in the passing cloud.",
-  GROUNDSHINE: "External dose from the radionuclides deposited on the ground.",
-  SKIN_DEPOSITION: "Beta dose from the material deposited on the skin, on at CC-II.",
-  INHALATION: "Internal dose from breathing the radionuclides in the plume.",
-  INGESTION: "Internal dose from contaminated food and water, generic intake at CC-II.",
-};
-
-interface DoseSplitSpec {
-  id: string;
-  title: string;
-  icon: string;
-  cci: string;
-  ccii: string;
-}
-
-const DOSE_SPLITS: DoseSplitSpec[] = [
-  { id: "cloud", title: "Cloud immersion", icon: "Cloud", cci: "Semi-infinite cloud immersion.", ccii: "Finite-plume deep dose with the cloud geometry corrected." },
-  { id: "breath", title: "Breathing rates", icon: "Lungs", cci: "One generic breathing rate.", ccii: "A justified breathing rate per cohort." },
-  { id: "ingest", title: "Ingestion treatment", icon: "Beaker", cci: "Ingestion excluded.", ccii: "Generic ingestion intake included." },
-  { id: "dcf", title: "Dose conversion factors", icon: "Sigma", cci: "Effective dose conversion factors.", ccii: "Organ-specific dose conversion factors." },
-];
-
-const COST_CATEGORY_ICONS: Record<string, string> = {
-  "Evacuation cost": "Car",
-  "Relocation and temporary unemployment": "Users",
-  "Land value and depreciation": "Map",
-  "Crop losses": "Leaf",
-  "Decontamination": "Beaker",
-  "Loss of use": "Home",
-  "Medical costs": "Heart",
-};
-
-const COST_PARAM_ICONS: Record<string, string> = {
-  "Evacuation and relocation daily cost": "Car",
-  "One-time relocation cost": "Users",
-  "Farm decontamination cost": "Leaf",
-  "Non-farm decontamination cost": "Home",
-  "Land and farm wealth value": "Map",
-  "Depreciation and discount rate": "Dollar",
-};
-
 interface UncertaintySourceSpec {
   se: RcSubElement;
   tone: SubElementTone;
@@ -499,36 +391,7 @@ const UNCERTAINTY_SOURCES: UncertaintySourceSpec[] = [
   { se: "RCPA", tone: "site", source: "Protective-action timing", srs: "RCPA-C2" },
   { se: "RCME", tone: "atmos", source: "Weather-year representativeness", srs: "RCME-B2" },
   { se: "RCAD", tone: "atmos", source: "Dispersion and deposition", srs: "RCAD-F2" },
-  { se: "RCDO", tone: "health", source: "Dose conversion", srs: "RCDO-C1" },
-  { se: "RCHE", tone: "health", source: "Dose-response factors", srs: "RCHE-C1" },
-  { se: "RCEC", tone: "site", source: "Cost parameters", srs: "RCEC-C1" },
 ];
-
-const RISK_SIGNIFICANCE_LABELS: Record<string, string> = { HIGH: "High", MEDIUM: "Medium", LOW: "Low" };
-
-const MU_SR: Record<string, string> = {
-  RCRE: "RCRE-C1",
-  RCPA: "RCPA-C2",
-  RCME: "RCME-B2",
-  RCAD: "RCAD-F2",
-  RCDO: "RCDO-C1",
-  RCHE: "RCHE-C1",
-  RCEC: "RCEC-C1",
-  RCQ: "RCQ-C1",
-};
-
-const BS_SR: Record<string, string> = {
-  "BS-1": "RCPA-B1",
-  "BS-2": "RCPA-B1",
-  "BS-3": "RCME-A1",
-  "BS-4": "RCEC-B7",
-};
-
-const SS_SR: Record<string, string> = {
-  "SS-1": "RCAD-B2",
-  "SS-2": "RCPA-A9",
-  "SS-3": "RCAD-C2",
-};
 
 const SURROGATE_METRIC_NOTE = "The consequence axis of the frequency-consequence target is computed here, and RI pairs it with the ESQ frequency.";
 
@@ -542,19 +405,14 @@ const RC_TOC: [string, string][] = [
   ["Release Category to Radiological Consequence", "8"],
   ["    Figures of Merit · Dose Categories", "8"],
   ["    Release Characterization", "8"],
-  ["Protective Action Parameters and Other Site Data", "9"],
+  ["Receptors", "9"],
   ["Meteorological Data", "10"],
   ["Atmospheric Transport and Dispersion", "11"],
-  ["    Model · Event Sequence Changes · Deposition", "11"],
-  ["Dosimetry", "12"],
-  ["Health Effects", "13"],
-  ["Economic Factors", "14"],
-  ["Consequence Quantification", "15"],
-  ["    Modeling and Simulation Codes", "15"],
-  ["Results", "16"],
-  ["Uncertainty Analysis", "17"],
-  ["Sensitivity Analyses", "18"],
-  ["References", "19"],
+  ["    Radioactive Decay · Deposition Velocities", "11"],
+  ["Consequence Quantification", "12"],
+  ["    Modeling and Simulation Codes", "12"],
+  ["Results", "13"],
+  ["References", "14"],
 ];
 
 export type {
@@ -571,7 +429,6 @@ export type {
   LadderSpec,
   CreditFenceSpec,
   DepositionRowSpec,
-  DoseSplitSpec,
   UncertaintySourceSpec,
 };
 
@@ -601,16 +458,7 @@ export {
   CREDIT_FENCE,
   DEPOSITION_ROWS,
   DEPOSITION_NOTE,
-  EXPOSURE_PATHWAY_LABELS,
-  EXPOSURE_PATHWAY_NOTES,
-  DOSE_SPLITS,
-  COST_CATEGORY_ICONS,
-  COST_PARAM_ICONS,
   UNCERTAINTY_SOURCES,
-  RISK_SIGNIFICANCE_LABELS,
-  MU_SR,
-  BS_SR,
-  SS_SR,
   SURROGATE_METRIC_NOTE,
   RC_TOC,
 };

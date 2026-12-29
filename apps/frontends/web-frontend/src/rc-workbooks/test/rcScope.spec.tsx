@@ -6,22 +6,22 @@ import { RcWorkbookProvider, type RcWorkbookData } from "../rcWorkbookContext";
 import { RcWorkbench } from "../rcWorkbench";
 import { rcMetricPresets } from "interfaces-shared-types/rc-workbooks/metrics";
 
-const noChecks = { RCRE: [], RCPA: [], RCME: [], RCAD: [], RCDO: [], RCHE: [], RCEC: [], RCQ: [] };
+const noChecks = { RCRE: [], RCPA: [], RCME: [], RCAD: [], RCQ: [] };
 
 jest.mock("../../auth/AuthContext", () => ({
   useAuth: () => ({ user: { username: "analyst", roles: [] } }),
 }));
 
-it("excludes the steps that no selected metric needs", () => {
+it("has eight steps and no step for doses, health effects, costs or the handoff", () => {
   const rc = createBlankRc("RC metric scope test", "analyst");
   rc.scope.metrics = [{ id: "RCM-01", ...rcMetricPresets[0].metric }];
   const steps = stepsFromMef(rc, "preparer", noChecks);
-  expect(steps.find((step) => step.id === "health")?.excluded).toBe(true);
-  expect(steps.find((step) => step.id === "economics")?.excluded).toBe(true);
-  expect(steps.find((step) => step.id === "dispersion")?.excluded).toBeUndefined();
+  expect(steps.map((step) => `${step.num} ${step.id}`)).toEqual([
+    "01 scope", "02 protective", "03 weather", "04 dispersion", "05 quantify", "06 draft", "07 review", "08 approval",
+  ]);
 });
 
-it("disables excluded steps and skips them in workbook navigation", () => {
+it("goes from the dispersion step to the quantification step", () => {
   const rc = createBlankRc("RC scope test", "analyst");
   rc.scope.metrics = [{ id: "RCM-01", ...rcMetricPresets[0].metric }];
   const data = { rc, cc: {}, nms: [] } as unknown as RcWorkbookData;
@@ -32,10 +32,11 @@ it("disables excluded steps and skips them in workbook navigation", () => {
   </RcWorkbookProvider></MemoryRouter>);
 
   const rail = screen.getByRole("complementary", { name: "RC analysis steps" });
-  expect(within(rail).getByRole("button", { name: (name) => name.includes("Health Effects") })).toBeDisabled();
-  expect(within(rail).getByRole("button", { name: (name) => name.includes("Economic Factors") })).toBeDisabled();
+  expect(within(rail).queryByRole("button", { name: (name) => name.includes("Health Effects") })).not.toBeInTheDocument();
+  expect(within(rail).queryByRole("button", { name: (name) => name.includes("Economic Factors") })).not.toBeInTheDocument();
+  expect(within(rail).queryByRole("button", { name: (name) => name.includes("Technical Element Handoff") })).not.toBeInTheDocument();
   expect(container.querySelector("[data-screen-label='RC — Scope']")).toBeInTheDocument();
-  fireEvent.click(within(rail).getByRole("button", { name: (name) => name.includes("Dosimetry") }));
+  fireEvent.click(within(rail).getByRole("button", { name: (name) => name.includes("Atmospheric Dispersion") }));
   expect(screen.getByRole("button", { name: (name) => name.includes("Next: Quantification") })).toBeInTheDocument();
 });
 

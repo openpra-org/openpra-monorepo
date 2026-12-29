@@ -1,10 +1,8 @@
 import { type RadiologicalConsequenceAnalysis, type ReleaseCategoryInputs, type RcSubElement } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import { type ParameterDistribution, DistributionType } from "interfaces-mef-types/core/events";
-import { isRcAspectExcluded } from "./rcScope";
-import { protectiveStepComplete } from "./rcProtective";
-import { weatherIsReviewed, weatherQualityIssues } from "interfaces-shared-types/rc-workbooks/weather";
-import { rcEconomicCostCoverage } from "interfaces-shared-types/rc-workbooks/economic-costs";
-import { rcAspectDecision, rcProtectiveActionsNeeded } from "interfaces-shared-types/rc-workbooks/metrics";
+import { rcTypedConsequences } from "interfaces-shared-types/rc-workbooks/family-consequences";
+import { siteReceptorIssues } from "interfaces-shared-types/rc-workbooks/site-receptors";
+import { weatherTrialCount } from "interfaces-shared-types/rc-workbooks/weather";
 import {
   CONFORMANCE_ITEMS,
   RC_STEPS,
@@ -32,12 +30,9 @@ interface CommentView {
 }
 
 interface CcScore {
-  applicable: number;
   met: number;
   warn: number;
   blocked: number;
-  na: number;
-  ready: number;
   total: number;
   percent: number;
 }
@@ -70,10 +65,8 @@ function relativeFrom(iso: string, now: Date): string {
 
 type RcStepChecks = Record<RcSubElement, string[]>;
 
-function filterConformance(rc: RadiologicalConsequenceAnalysis, ccId: string, checks: RcStepChecks): ConformanceItem[] {
+function filterConformance(ccId: string, checks: RcStepChecks): ConformanceItem[] {
   return CONFORMANCE_ITEMS.filter((it) => it.requiredAt.includes(ccId)).map((it) => {
-    const decision = it.subElement === "RCRE" || it.subElement === "RCQ" ? undefined : rcAspectDecision(rc.scope, it.subElement);
-    if (decision?.included === false) return { ...it, status: "na" as const, meta: decision.exclusionReason?.trim() ? `Excluded · ${decision.exclusionReason.trim()}` : "Excluded" };
     const items = checks[it.subElement];
     if (!items.length) return { ...it, status: "ok" as const };
     return { ...it, status: "warn" as const, meta: items.length > 1 ? `${items[0]} (${items.length - 1} more to review)` : items[0] };
@@ -90,17 +83,14 @@ function groupBySection(items: ConformanceItem[]): [string, ConformanceItem[]][]
   return Array.from(sections.entries());
 }
 
-function ccScore(rc: RadiologicalConsequenceAnalysis, ccId: string, checks: RcStepChecks): CcScore {
-  const items = filterConformance(rc, ccId, checks);
+function ccScore(ccId: string, checks: RcStepChecks): CcScore {
+  const items = filterConformance(ccId, checks);
   const total = items.length;
-  const na = items.filter((it) => it.status === "na").length;
   const met = items.filter((it) => it.status === "ok").length;
   const warn = items.filter((it) => it.status === "warn").length;
   const blocked = items.filter((it) => it.status === "blocked").length;
-  const applicable = total - na;
-  const ready = met + na;
-  const percent = total === 0 ? 0 : Math.round((ready / total) * 100);
-  return { applicable, met, warn, blocked, na, ready, total, percent };
+  const percent = total === 0 ? 0 : Math.round((met / total) * 100);
+  return { met, warn, blocked, total, percent };
 }
 
 function commentsView(rc: RadiologicalConsequenceAnalysis, now: Date = new Date()): CommentView[] {
@@ -135,20 +125,10 @@ function stepsForPersona(persona: RcPersona): RcStep[] {
 function stepsFromMef(rc: RadiologicalConsequenceAnalysis, persona: RcPersona, checks: RcStepChecks): RcStep[] {
   const base = stepsForPersona(persona);
   const scopeComplete = rc.releaseCategoryToConsequence.releaseCategoryInputs.length > 0 && checks.RCRE.length === 0;
-  const protectiveComplete = protectiveStepComplete(rc.protectiveActionParameters, rcProtectiveActionsNeeded(rc.scope.metrics));
-  const weatherComplete = weatherQualityIssues(rc.meteorologicalData).length === 0
-    && weatherIsReviewed(rc.meteorologicalData.weatherInputs, rc.protectiveActionParameters.siteAndReceptors?.settings ?? {}, rc.protectiveActionParameters.siteAndReceptors?.geometry);
-  const dispersionComplete = rc.atmosphericTransportAndDispersion.dispersionModel.justification.length > 0;
-  const doseComplete = rc.dosimetry.exposurePathways.length > 0;
-  const healthComplete = rc.healthEffects.earlyHealthEffects.some(effect => effect.trim())
-    && rc.healthEffects.latentHealthEffects.some(effect => effect.trim())
-    && rc.healthEffects.riskFactorSources.some(source => Boolean(source.source.trim() && source.recognizedBody.trim() && source.version?.trim()));
-  const economy = rc.economicFactors, siteEconomy = economy.siteEconomyInput;
-  const economicsComplete = !!siteEconomy && siteEconomy.regions.length === siteEconomy.expectedRegions
-    && (siteEconomy.sourceSiteRevision === undefined || siteEconomy.sourceSiteRevision === rc.protectiveActionParameters.siteAndReceptors?.revision)
-    && rcEconomicCostCoverage(economy).complete && economy.parameterConsistencyConfirmed;
-  const quantifyComplete = rc.releaseCategoryToConsequence.releaseCategoryInputs.length > 0 && (rc.scope.metrics ?? []).length > 0 && checks.RCQ.length === 0;
-  const handoffComplete = rc.consequenceQuantification.eventSequenceConsequences.length > 0;
+  const protectiveComplete = siteReceptorIssues(rc.protectiveActionParameters.siteAndReceptors).length === 0;
+  const weatherComplete = weatherTrialCount(rc.meteorologicalData.weatherInputs) > 0;
+  const dispersionComplete = rc.releaseCategoryToConsequence.releaseCategoryInputs.some((category) => (category.sourceTerm?.values.groups.length ?? 0) > 0) && checks.RCAD.length === 0;
+  const quantifyComplete = rc.releaseCategoryToConsequence.releaseCategoryInputs.length > 0 && ((rc.scope.metrics ?? []).length > 0 || rcTypedConsequences(rc).length > 0) && checks.RCQ.length === 0;
   const draftComplete = rc.workflowState !== "DRAFT" && rc.workflowState !== "REVISION_REQUIRED";
   const reviewComplete = rc.workflowState === "FINAL";
 
@@ -157,17 +137,12 @@ function stepsFromMef(rc: RadiologicalConsequenceAnalysis, persona: RcPersona, c
   }
 
   return base.map((s) => {
-    if (s.se !== undefined && isRcAspectExcluded(rc, s.se)) return { ...s, status: "idle" as const, excluded: true };
     switch (s.id) {
       case "scope": return { ...s, status: status(scopeComplete) };
       case "protective": return { ...s, status: status(protectiveComplete) };
       case "weather": return { ...s, status: status(weatherComplete) };
       case "dispersion": return { ...s, status: status(dispersionComplete) };
-      case "dose": return { ...s, status: status(doseComplete) };
-      case "health": return { ...s, status: status(healthComplete) };
-      case "economics": return { ...s, status: status(economicsComplete) };
       case "quantify": return { ...s, status: status(quantifyComplete) };
-      case "handoff": return { ...s, status: status(handoffComplete) };
       case "draft": return { ...s, status: status(draftComplete) };
       case "review": return { ...s, status: status(reviewComplete) };
       default: return { ...s, status: "idle" as const };

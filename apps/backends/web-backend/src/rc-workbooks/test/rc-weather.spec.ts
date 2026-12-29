@@ -1,77 +1,162 @@
 import request from "supertest";
+import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { createSourceTermTestApp } from "./source-term-test-app";
 
+interface Trial { id: string; day: number; period: number; mixingHeightMetres: number }
 const fixture = (name: string) => readFileSync(resolve(__dirname, "../../../../../interfaces/shared-types/rc-workbooks/test/fixtures", name));
-const met = fixture("MacMetGen-Noah-published-day.MET"), config = fixture("MacMetGen-Noah-published-config.inp");
-describe("RC weather persistence", () => {
+const day = fixture("MacMetGen-Noah-published-day.MET"), lines = day.toString("utf8").trimEnd().split("\n"), hours = lines.slice(5);
+const annual = Array.from({ length: 365 }, (_, index) => hours.map(line => ` ${String(index + 1).padStart(3)}${line.slice(4)}`)).flat();
+const year = Buffer.from([...lines.slice(0, 5), ...annual].join("\n"));
+const bare = Buffer.from([...lines.slice(0, 4), ...hours.map(line => line.slice(0, 17))].join("\n"));
+const seasonal = Buffer.from([...lines.slice(0, 4), ...annual.map(line => line.slice(0, 17)), [5.9, 5.3, 4.3, 5, 11.2, 18, 18.3, 10.1].map(value => value.toFixed(1).padStart(10)).join("")].join("\n"));
+const dayData = { recordCount: 24, dayCount: 1, first: { day: 1, period: 1 }, last: { day: 1, period: 24 }, intervalMinutes: 60, mixingHeightMode: "per_record", gaps: 0 };
+const firstRecord = { id: "1", day: 1, period: 1, windSpeedMetresPerSecond: 2.2, stabilityClass: "E", mixingHeightMetres: 140 };
+const yearOnly = "Random records of each day need one complete 365-day weather year.";
+const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+describe("Weather persistence", () => {
   let t: Awaited<ReturnType<typeof createSourceTermTestApp>>;
+  const root = "/rc-workbooks/rc-test", url = `${root}/weather`, http = () => t.app.getHttpServer();
   beforeAll(async () => { t = await createSourceTermTestApp(); }, 60000);
   afterAll(async () => { await t.close(); });
   beforeEach(async () => { await t.reset(); });
-  const upload = (revision = 0, kind = "weather", bytes = met, user = "preparer") => request(t.app.getHttpServer()).post(`/rc-workbooks/rc-test/weather/import/${kind}`).set("x-test-user", user).field("baseRevision", String(revision)).attach("file", bytes, "input.txt");
-  const save = (baseRevision: number, settings: object, model: object, confirm = false) => request(t.app.getHttpServer()).patch("/rc-workbooks/rc-test/weather").send({ baseRevision, settings, model, confirm });
-  const setup = async () => {
-    const imported = (await upload().expect(200)).body;
-    return (await upload(imported.revision, "configuration", config).expect(200)).body;
-  };
-  const site = async (latitude = 35.31028) => (await request(t.app.getHttpServer()).patch("/rc-workbooks/rc-test/site-receptors").send({ baseRevision: 0, settings: { latitude, longitude: -93.23194 } }).expect(200)).body;
-  it("imports and pages real records, protects original files, and persists the analyst review", async () => {
-    await site(); const w = await setup();
-    const analysis = (await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test").expect(200)).body.mef.meteorologicalData;
-    expect(analysis).toMatchObject({ dataSource: "input.txt", timeResolution: "60 min",
-      dataRecovery: { meetsNinetyPercent: false },
-      extractedParameters: { windSpeedAndDirection10m: true, stabilityClassMeasurement: true, precipitation: true },
-      periodSelection: { periodDescription: "2020-01-01 to 2020-12-31" },
-      stabilityClassificationMethod: { approach: "RECOGNIZED_SOURCE", description: "Solar radiation and temperature gradient · input.txt" } });
-    expect(analysis.dataRecovery.combinedRecoveryPercent).toBeCloseTo(24 / (365 * 24) * 100);
-    expect((await request(t.app.getHttpServer()).get(`/rc-workbooks/rc-test/weather/files/${w.weatherFile.documentId}`).expect(200)).body.text).toBe(met.toString("utf8"));
-    expect((await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test/documents").expect(200)).body).toEqual([]);
-    await request(t.app.getHttpServer()).delete(`/rc-workbooks/rc-test/documents/${w.weatherFile.documentId}`).expect(403);
-    const rows = (await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test/weather/records?offset=18&limit=6").expect(200)).body;
-    expect(rows).toMatchObject({ total: 24, offset: 18 }); expect(rows.records[5]).toMatchObject({ windSpeedMetresPerSecond: 3.7, stabilityClass: "D" });
-    await save(w.revision, w.settings, w.model, true).expect(400);
-    const saved = (await save(w.revision, { ...w.settings, nearbySite: { latitude: 35.31028, longitude: -93.23194 } }, w.model, true).expect(200)).body;
-    expect(saved.review).toMatchObject({ reviewedBy: "preparer", latitude: 35.31028 });
-    expect(saved.trialSet).toMatchObject({ mode: "fixed_start", trialCount: 1, probabilityTotal: 1 });
-    expect((await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test/weather/trials").expect(200)).body.trials[0]).toMatchObject({ id: "D001P01", probability: 1 });
-    expect((await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test").expect(200)).body.mef.meteorologicalData.weatherInputs).toEqual(saved);
+  const upload = (revision = 0, bytes = day, user = "preparer") => request(http()).post(`${url}/import`).set("x-test-user", user).field("baseRevision", String(revision)).attach("file", bytes, "input.txt");
+  const save = (body: object, user = "preparer") => request(http()).patch(url).set("x-test-user", user).send(body);
+  const trials = (query = "", user = "preparer") => request(http()).get(`${url}/trials${query}`).set("x-test-user", user);
+  const stored = async () => (await request(http()).get(root).expect(200)).body.mef.meteorologicalData.weatherInputs;
+  const download = (documentId: string, user = "preparer") => request(http()).get(`${root}/documents/${documentId}/download`).set("x-test-user", user);
+  const places = (rows: Trial[]) => rows.map(trial => [trial.id, trial.day, trial.period]);
+  const heights = async () => ((await trials().expect(200)).body.trials as Trial[]).map(trial => trial.mixingHeightMetres);
+  it("stores constant weather as typed and makes one trial when the three values exist", async () => {
+    expect((await trials().expect(200)).body).toEqual({ revision: 0, total: 0, offset: 0, trials: [] });
+    const empty = (await save({ baseRevision: 0, settings: {}, model: { mode: "constant" } }).expect(200)).body;
+    expect(empty).toEqual({ revision: expect.any(Number), settings: {}, model: { mode: "constant" } });
+    const partial = (await save({ baseRevision: empty.revision, settings: {}, model: { mode: "constant", constant: { windSpeedMetresPerSecond: 2.2 } } }).expect(200)).body;
+    expect(partial.model).toEqual({ mode: "constant", constant: { windSpeedMetresPerSecond: 2.2 } });
+    expect((await trials().expect(200)).body).toEqual({ revision: partial.revision, total: 0, offset: 0, trials: [] });
+    const constant = { windSpeedMetresPerSecond: 2.2, stabilityClass: "E", mixingHeightMetres: 140 };
+    const saved = (await save({ baseRevision: partial.revision, settings: {}, model: { mode: "constant", constant } }).expect(200)).body;
+    expect(saved).toEqual({ revision: expect.any(Number), settings: {}, model: { mode: "constant", constant } });
+    expect(saved.revision).toBeGreaterThan(partial.revision); expect(await stored()).toEqual(saved);
+    expect((await trials().expect(200)).body).toEqual({ revision: saved.revision, total: 1, offset: 0, trials: [{ id: "1", ...constant }] });
+    expect(t.storage.size).toBe(0);
   });
-  it("rejects unauthorized, stale, malformed and forged inputs without losing saved weather", async () => {
-    await upload(0, "weather", met, "reviewer").expect(403); await upload(0, "weather", met, "outsider").expect(403);
-    await upload(0, "weather", Buffer.from("bad data")).expect(400); expect(t.storage.size).toBe(0);
-    const w = await setup(); await upload(0).expect(409);
-    await save(w.revision, { ...w.settings, year: 2021 }, w.model).expect(400);
-    await save(w.revision, { ...w.settings, windSectors: 32 }, w.model).expect(400);
-    await request(t.app.getHttpServer()).patch("/rc-workbooks/rc-test").send({ operations: [{ op: "remove", path: ["meteorologicalData", "weatherInputs"] }] }).expect(409);
-    await request(t.app.getHttpServer()).get(`/rc-workbooks/rc-test/weather/files/${w.weatherFile.documentId}`).set("x-test-user", "outsider").expect(403);
-    await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test/weather/records?offset=-1").expect(400);
+  it("retains the original bytes of a weather file and makes one trial from the selected record", async () => {
+    const weather = (await upload().expect(200)).body;
+    expect(weather).toEqual({ revision: expect.any(Number), settings: {}, model: { mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 1, period: 1 } }, data: dayData,
+      weatherFile: { documentId: expect.any(String), filename: "input.txt", size: day.length, uploadedAt: expect.any(String), sha256: sha(day) } });
+    expect(await stored()).toEqual(weather);
+    expect(t.storage.size).toBe(1); expect([...t.storage.values()][0].equals(day)).toBe(true);
+    expect((await request(http()).get(`${root}/documents`).expect(200)).body).toEqual([]);
+    await request(http()).delete(`${root}/documents/${weather.weatherFile.documentId}`).expect(403);
+    expect((await download(weather.weatherFile.documentId).expect(200)).body).toEqual({ url: expect.stringContaining("http://storage.test/"), filename: "input.txt" });
+    await download(weather.weatherFile.documentId, "outsider").expect(403);
+    expect((await trials().expect(200)).body).toEqual({ revision: weather.revision, total: 1, offset: 0, trials: [firstRecord] });
+    expect((await trials("", "reviewer").expect(200)).body.trials).toEqual([firstRecord]);
+    const last = (await save({ baseRevision: weather.revision, settings: {}, model: { ...weather.model, fixedStart: { day: 1, period: 24 } } }).expect(200)).body;
+    expect(last).toEqual({ ...weather, revision: expect.any(Number), model: { mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 1, period: 24 } } });
+    expect((await trials().expect(200)).body.trials).toEqual([{ id: "1", day: 1, period: 24, windSpeedMetresPerSecond: 3.7, stabilityClass: "D", mixingHeightMetres: 843 }]);
+    const open = (await save({ baseRevision: last.revision, settings: {}, model: { mode: "fixed_start", fixedStart: { day: 1 } } }).expect(200)).body;
+    expect(open.model).toEqual({ mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 1 } });
+    expect((await trials().expect(200)).body).toEqual({ revision: open.revision, total: 0, offset: 0, trials: [] });
+  });
+  it("keeps the selected record through a new file and pages the random records of each day", async () => {
+    const first = (await upload().expect(200)).body;
+    const typed = (await save({ baseRevision: first.revision, settings: {}, model: { ...first.model, fixedStart: { day: 1, period: 24 } } }).expect(200)).body;
+    const next = (await upload(typed.revision, year).expect(200)).body;
+    expect(next.model).toEqual({ mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 1, period: 24 } });
+    expect(next.data).toEqual({ ...dayData, recordCount: 8760, dayCount: 365, last: { day: 365, period: 24 } });
+    expect(next.weatherFile).toMatchObject({ filename: "input.txt", size: year.length, sha256: sha(year) });
+    expect(next.weatherFile.documentId).not.toBe(first.weatherFile.documentId);
+    const random = (revision: number, sampling: object) => save({ baseRevision: revision, settings: {}, model: { mode: "stratified", sampling } });
+    const one = (await random(next.revision, { randomSeed: 1, samplesPerDay: 1 }).expect(200)).body;
+    expect(one.model).toEqual({ mode: "stratified", mixingHeight: "file", sampling: { randomSeed: 1, samplesPerDay: 1 } });
+    const page = (await trials("?offset=0&limit=8").expect(200)).body;
+    expect(page).toMatchObject({ revision: one.revision, total: 365, offset: 0 });
+    expect(places(page.trials)).toEqual([["1", 1, 7], ["2", 2, 18], ["3", 3, 18], ["4", 4, 17], ["5", 5, 23], ["6", 6, 1], ["7", 7, 13], ["8", 8, 5]]);
+    expect(page.trials[0]).toEqual({ id: "1", day: 1, period: 7, windSpeedMetresPerSecond: 1.1, stabilityClass: "F", mixingHeightMetres: 100 });
+    expect(places((await trials("?offset=360&limit=8").expect(200)).body.trials)).toEqual([["361", 361, 12], ["362", 362, 10], ["363", 363, 24], ["364", 364, 18], ["365", 365, 9]]);
+    expect((await trials().expect(200)).body.trials).toHaveLength(6);
+    expect((await random(one.revision, { randomSeed: 1, samplesPerDay: 5 }).expect(400)).body.message).toBe("Records in each day must divide 24 evenly.");
+    expect((await random(one.revision, { randomSeed: 1, samplesPerDay: 25 }).expect(400)).body.message).toBe("Records in each day cannot exceed 24 for 60-minute records.");
+    const open = (await random(one.revision, { samplesPerDay: 2 }).expect(200)).body;
+    expect((await trials().expect(200)).body.total).toBe(0);
+    const two = (await random(open.revision, { randomSeed: 7, samplesPerDay: 2 }).expect(200)).body;
+    expect((await trials().expect(200)).body.total).toBe(730);
+    expect((await upload(two.revision).expect(400)).body.message).toBe(yearOnly);
+    expect(t.storage.size).toBe(2); expect(await stored()).toEqual(two);
+    const late = (await save({ baseRevision: two.revision, settings: {}, model: { ...two.model, mode: "fixed_start", fixedStart: { day: 200, period: 5 } } }).expect(200)).body;
+    expect((await trials().expect(200)).body.trials).toEqual([{ id: "1", day: 200, period: 5, windSpeedMetresPerSecond: 1.1, stabilityClass: "F", mixingHeightMetres: 100 }]);
+    const back = (await upload(late.revision).expect(200)).body;
+    expect(back.model).toEqual({ mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 1, period: 1 }, sampling: { randomSeed: 7, samplesPerDay: 2 } });
+    expect(back.data).toEqual(dayData); expect(t.storage.size).toBe(3);
+    expect((await trials().expect(200)).body.trials).toEqual([firstRecord]);
+  });
+  it("takes the mixing height of a seasonal weather file from the season and the hour", async () => {
+    const weather = (await upload(0, seasonal).expect(200)).body;
+    expect(weather.model).toEqual({ mode: "fixed_start", mixingHeight: "seasonal_day_only", fixedStart: { day: 1, period: 1 } });
+    expect(weather.data).toEqual({ ...dayData, recordCount: 8760, dayCount: 365, last: { day: 365, period: 24 }, mixingHeightMode: "seasonal", seasonalHeightsMetres: [590, 530, 430, 500, 1120, 1800, 1830, 1010] });
+    expect(await heights()).toEqual([1120]);
+    const forged = (await save({ baseRevision: weather.revision, settings: {}, model: { ...weather.model, mixingHeight: "file" } }).expect(200)).body;
+    expect(forged.model.mixingHeight).toBe("seasonal_day_only");
+    const both = { ...weather.model, mixingHeight: "seasonal_day_night" };
+    const open = (await save({ baseRevision: forged.revision, settings: {}, model: both }).expect(200)).body;
+    expect(open.model.mixingHeight).toBe("seasonal_day_night"); expect(await heights()).toEqual([]);
+    expect((await save({ baseRevision: open.revision, settings: { latitude: 95 }, model: both }).expect(400)).body.message).toBe("Enter a latitude from -90 to 90.");
+    const settings = { latitude: 35.2989 };
+    const night = (await save({ baseRevision: open.revision, settings, model: both }).expect(200)).body;
+    expect(night.settings).toEqual(settings); expect(await heights()).toEqual([590]);
+    const noon = (await save({ baseRevision: night.revision, settings, model: { ...both, fixedStart: { day: 1, period: 13 } } }).expect(200)).body;
+    expect(await heights()).toEqual([1120]);
+    const summer = (await save({ baseRevision: noon.revision, settings, model: { ...both, fixedStart: { day: 200, period: 13 } } }).expect(200)).body;
+    expect(await heights()).toEqual([1830]);
+    await save({ baseRevision: summer.revision, settings, model: { ...both, fixedStart: { day: 200, period: 1 } } }).expect(200);
+    expect(await heights()).toEqual([430]);
+  });
+  it("rejects unprivileged, malformed, stale, forged and review-locked writes without a stored file or a changed weather", async () => {
+    for (const user of ["reviewer", "viewer", "outsider"]) await upload(0, day, user).expect(403);
+    await upload(0, Buffer.from("bad data")).expect(400);
+    expect((await upload(0, Buffer.from([0, 1, 2])).expect(400)).body.message).toBe("Import a readable scientific text file.");
+    expect((await upload(0, bare).expect(400)).body.message).toBe("The weather file holds no mixing heights.");
+    expect((await request(http()).post(`${url}/import`).attach("file", day, "input.txt").expect(400)).body.message).toBe("Provide the weather file and its base revision");
+    await request(http()).post(`${url}/import`).field("baseRevision", "-1").attach("file", day, "input.txt").expect(400);
+    await request(http()).post(`${url}/import`).field("baseRevision", "0").expect(400);
+    expect(t.storage.size).toBe(0); expect(await stored()).toBeUndefined();
+    const weather = (await upload().expect(200)).body, good = { baseRevision: weather.revision, settings: {}, model: weather.model };
+    await upload(0, year).expect(409); expect(t.storage.size).toBe(1);
+    await save({ ...good, weatherFile: weather.weatherFile }).expect(400);
+    await save({ ...good, data: { ...weather.data, dayCount: 365 } }).expect(400);
+    await save({ baseRevision: weather.revision, settings: {} }).expect(400);
+    const refused = async (model: object, message: string, settings: object = {}) => expect((await save({ baseRevision: weather.revision, settings, model }).expect(400)).body.message).toBe(message);
+    await refused({ mode: "uniform_bin" }, "Choose the trial selection.");
+    await refused({ mode: "constant", constant: { windSpeedMetresPerSecond: .2 } }, "Enter a wind speed from 0.5 to 30 m/s.");
+    await refused({ mode: "constant", constant: { stabilityClass: "G" } }, "Choose a stability class from A to F.");
+    await refused({ mode: "constant", constant: { mixingHeightMetres: 50 } }, "Enter a mixing height from 100 to 10000 m.");
+    await refused({ mode: "fixed_start", fixedStart: { day: 366, period: 1 } }, "Enter a day from 1 to 365.");
+    await refused({ mode: "fixed_start", fixedStart: { day: 1, period: 1.5 } }, "Enter a period from 1 to 96.");
+    await refused({ mode: "fixed_start", fixedStart: { day: 2, period: 1 } }, "The weather file holds no record for this day and period.");
+    await refused({ mode: "stratified", sampling: { randomSeed: 256, samplesPerDay: 1 } }, "Enter a random seed from 0 to 255.");
+    await refused({ mode: "stratified", sampling: { randomSeed: 1, samplesPerDay: 1 } }, yearOnly);
+    await refused(weather.model, "Enter a latitude from -90 to 90.", { latitude: 95 });
+    await save({ ...good, baseRevision: 0 }).expect(409);
+    for (const user of ["reviewer", "viewer", "outsider"]) await save(good, user).expect(403);
+    await request(http()).patch(root).send({ operations: [{ op: "remove", path: ["meteorologicalData", "weatherInputs"] }] }).expect(409);
+    await request(http()).patch(root).send({ operations: [{ op: "replace", path: ["meteorologicalData", "weatherInputs", "settings"], value: { latitude: 10 } }] }).expect(409);
+    for (const query of ["?offset=-1", "?offset=1.5", "?limit=0", "?limit=1001"]) await trials(query).expect(400);
+    await trials("", "outsider").expect(403);
+    expect(await stored()).toEqual(weather);
     await t.workbooks.updateOne({ workbookId: "rc-test" }, { $set: { "mef.workflowState": "IN_REVIEW" } });
-    await save(w.revision, w.settings, w.model).expect(403);
+    await upload(weather.revision, year).expect(403); await save(good).expect(403);
+    expect(t.storage.size).toBe(1);
   });
-  it("prepares a collection request from saved site coordinates without claiming a retrieval", async () => {
-    const s = await site();
-    const prepare = (siteRevision: number, start: string) => request(t.app.getHttpServer()).post("/rc-workbooks/rc-test/weather/collection-request").send({ baseRevision: 0, siteRevision, dates: { start, end: "2020-01-31" } });
-    await prepare(0, "2020-01-01").expect(409); await prepare(s.revision, "2020-02-30").expect(400);
-    const w = (await prepare(s.revision, "2020-01-01").expect(200)).body;
-    expect(w.collectionRequest).toMatchObject({ status: "prepared", latitude: 35.31028, longitude: -93.23194, start: "2020-01-01", end: "2020-01-31" });
-    expect(w.data).toBeUndefined(); expect(w.weatherFile).toBeUndefined(); expect(w.review).toBeUndefined();
-  });
-  it("resets metadata on weather replacement and retains originals through example loading", async () => {
-    const w = await setup(), replacement = (await upload(w.revision).expect(200)).body;
-    expect(replacement.configuration).toBeUndefined(); expect(replacement.settings).toEqual({});
-    await request(t.app.getHttpServer()).post("/rc-workbooks/rc-test/load-example").send({}).expect(200);
-    await request(t.app.getHttpServer()).post("/rc-workbooks/rc-test/unload-example").send({}).expect(200);
-    expect((await request(t.app.getHttpServer()).get(`/rc-workbooks/rc-test/weather/files/${replacement.weatherFile.documentId}`).expect(200)).body.text).toBe(met.toString("utf8"));
-    expect((await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test").expect(200)).body.mef.meteorologicalData.weatherInputs).toEqual(replacement);
-  });
-  it("allows a fresh review when the site moves onto the weather location", async () => {
-    const s = await site(), w = await setup();
-    const reviewed = (await save(w.revision, { ...w.settings, nearbySite: s.settings }, w.model, true).expect(200)).body;
-    await request(t.app.getHttpServer()).patch("/rc-workbooks/rc-test/site-receptors").send({ baseRevision: s.revision, settings: { latitude: w.settings.latitude, longitude: w.settings.longitude } }).expect(200);
-    const next = (await save(reviewed.revision, reviewed.settings, reviewed.model, true).expect(200)).body;
-    expect(next.settings.nearbySite).toBeUndefined();
-    expect(next.review).toMatchObject({ latitude: w.settings.latitude, longitude: w.settings.longitude });
+  it("restores the weather inputs and the weather file after an example load", async () => {
+    const imported = (await upload().expect(200)).body;
+    const weather = (await save({ baseRevision: imported.revision, settings: {}, model: { ...imported.model, fixedStart: { day: 1, period: 24 } } }).expect(200)).body;
+    await request(http()).post(`${root}/load-example`).send({}).expect(200);
+    await request(http()).post(`${root}/unload-example`).send({}).expect(200);
+    expect(await stored()).toEqual(weather);
+    expect((await trials().expect(200)).body.trials).toEqual([{ id: "1", day: 1, period: 24, windSpeedMetresPerSecond: 3.7, stabilityClass: "D", mixingHeightMetres: 843 }]);
+    expect((await download(weather.weatherFile.documentId).expect(200)).body.filename).toBe("input.txt");
   });
 });

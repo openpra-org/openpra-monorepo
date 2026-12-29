@@ -1,69 +1,71 @@
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { parseRcReceptorGeometry, parseRcSiteCoordinates } from "../site-receptor-parser";
-import { evaluatedReceptor, receptorCount, siteReceptorIssues } from "../site-receptors";
+import { RC_RECEPTOR_LIMIT, RcReceptorDistancesSchema, RcSiteReceptorsSchema, RcSiteSettingsSchema } from "interfaces-mef-types/zod/rc/site-receptors";
+import { parseRcReceptorDistances } from "../site-receptor-parser";
+import { receptorDistances, siteReceptorIssues } from "../site-receptors";
 
 const fixture = (name: string) => readFileSync(resolve(__dirname, "fixtures", name), "utf8");
 const secpop = fixture("SecPop-Noah-published-site-excerpt.txt");
 const points = fixture("ANCH_MIXED_CrossZone.ROU");
 const grid = fixture("AERMAP_NAD27_DEM.REC");
-describe("Real site/receptor file contracts", () => {
-  it("imports 14 bands and 64 sectors without treating partial population records as complete data", () => {
-    const g = parseRcReceptorGeometry(secpop);
-    expect(g.kind).toBe("cells"); expect(receptorCount(g)).toBe(896);
-    if (g.kind !== "cells") throw new Error("Expected cells");
-    expect(g.abridged).toBe(true); expect(g.radiiKm[0]).toBe(0.746);
-    expect(g.populationByCell).toBeUndefined();
-    expect(g.center).toMatchObject({ latitude: 35.310276, longitude: -93.23194 });
-    const settings = { latitude: 35.31028, longitude: -93.23194, cellPoint: "mid" as const, receptorHeightMetres: 1.5 };
-    expect(siteReceptorIssues(settings, g)).toEqual([]);
-    expect(evaluatedReceptor(g, settings, 0)).toMatchObject({ id: "S01R01", distanceMetres: 373, bearingDegrees: 0, heightMetres: 1.5 });
-    expect(evaluatedReceptor(g, settings, 32 * 14 + 9)).toMatchObject({ id: "S33R10", distanceMetres: 36210.25, bearingDegrees: 180 });
-    expect(evaluatedReceptor(g, { ...settings, cellPoint: "outer" }, 0).distanceMetres).toBe(746);
-    expect(siteReceptorIssues({ ...settings, longitude: -94 }, g).join()).toContain("grid center");
+const secpopFile = (count: number) => `${count} SPATIAL INTERVALS\nSPATIAL DISTANCES KILOMETERS\n${Array.from({ length: count }, (_, index) => String(index + 1)).join(" ")}`;
+const unknownFile = "Import a SecPop site file or one AERMAP polar grid";
+describe("Receptor distance file contracts", () => {
+  it("reads only the 14 spatial distances of the published SecPop file, in metres", () => {
+    expect(parseRcReceptorDistances(secpop)).toEqual([746, 1609.3, 2355.3, 3218.7, 8046.7, 11265.4, 16093.4, 24140.2, 32186.9, 40233.6, 48280.3, 64373.8, 80467.2, 160934.4]);
+    expect(parseRcReceptorDistances("2 SPATIAL INTERVALS\n2 WIND DIRECTIONS\nSPATIAL DISTANCES KILOMETERS\n1 2\nPOPULATION\n10 20\n30 40")).toEqual([1000, 2000]);
+    expect(parseRcReceptorDistances("2 spatial intervals\r\nspatial distances kilometers\r\n0.5\r\n1.5D0\r\n10 20")).toEqual([500, 1500]);
   });
-  it("uses population only when a SecPop file covers every cell", () => {
-    const complete = "2 SPATIAL INTERVALS\n2 WIND DIRECTIONS\nSPATIAL DISTANCES KILOMETERS\n1 2\nPOPULATION\n10 20\n30 40\nLAND FRACTION\n1 1\n1 1";
-    const g = parseRcReceptorGeometry(complete);
-    if (g.kind !== "cells") throw new Error("Expected cells");
-    expect(g.populationByCell).toEqual([10, 20, 30, 40]);
-    expect(() => parseRcReceptorGeometry(complete.replace("30 40", "30"))).toThrow(/one nonnegative/);
+  it("reads the ring distances of the real AERMAP polar grid", () => {
+    expect(parseRcReceptorDistances(grid)).toEqual([100, 200, 300, 500, 1000]);
+    expect(parseRcReceptorDistances("RE GRIDPOLR RING STA\nRE GRIDPOLR RING DIST 50 150.5\nRE GRIDPOLR RING END")).toEqual([50, 150.5]);
   });
-  it("keeps AERMAP ground/hill elevations separate from an absent receptor height", () => {
-    const g = parseRcReceptorGeometry(points);
-    expect(g.kind).toBe("points"); expect(receptorCount(g)).toBe(13);
-    if (g.kind === "cells") throw new Error("Expected points");
-    expect(g.points[0]).toMatchObject({ x: 341140, y: 6785439, elevationMetres: 22.95, hillHeightMetres: 25 });
-    expect(g.points[0].heightMetres).toBeUndefined(); expect(g.anchor).toMatchObject({ zone: 6, datum: 4 });
-    expect(siteReceptorIssues({ latitude: 61, longitude: -150, releaseX: 341140, releaseY: 6785339 }, g).join()).toContain("receptor height");
-    expect(evaluatedReceptor(g, { latitude: 61, longitude: -150, releaseX: 341140, releaseY: 6785339, receptorHeightMetres: 1.5 }, 0))
-      .toMatchObject({ distanceMetres: 100, bearingDegrees: 0, bearingReference: "grid_north", heightMetres: 1.5, elevationMetres: 22.95 });
+  it("rejects a file that is neither a SecPop site file nor a polar grid", () => {
+    expect(() => parseRcReceptorDistances(points)).toThrow(unknownFile);
+    expect(() => parseRcReceptorDistances("not a site file")).toThrow(unknownFile);
+    expect(() => parseRcReceptorDistances("")).toThrow(unknownFile);
   });
-  it("expands the real 5-radius, 36-direction polar grid and preserves its terrain arrays", () => {
-    const g = parseRcReceptorGeometry(grid);
-    expect(g.kind).toBe("grid"); expect(receptorCount(g)).toBe(180);
-    if (g.kind !== "grid") throw new Error("Expected grid");
-    expect(g.points[0]).toMatchObject({ id: "D1R1", radiusMetres: 100, bearingDegrees: 10, elevationMetres: 120.3, hillHeightMetres: 141 });
-    expect(g.points[0].x).toBeCloseTo(17.3648178); expect(g.points[0].y).toBeCloseTo(98.4807753);
-    expect(g.points[179]).toMatchObject({ id: "D36R5", bearingDegrees: 0, elevationMetres: 126.3 });
-    expect(g.points[179].heightMetres).toBeUndefined();
-    const flagged = parseRcReceptorGeometry(points.replace("22.95      25.00", "22.95      25.00 2.0"));
-    if (flagged.kind === "cells") throw new Error("Expected points");
-    expect(flagged.points[0].heightMetres).toBe(2);
+  it("rejects a SecPop file with other units, no interval count or too few distances", () => {
+    expect(() => parseRcReceptorDistances(secpop.replace("KILOMETERS", "MILES"))).toThrow("The SecPop site file must give its spatial distances in kilometers");
+    expect(() => parseRcReceptorDistances(secpop.replace("14 SPATIAL INTERVALS", ""))).toThrow("The SecPop site file must give its number of spatial intervals");
+    expect(() => parseRcReceptorDistances(secpop.replace("14 SPATIAL", "1.5 SPATIAL"))).toThrow("The SecPop site file must give its number of spatial intervals");
+    expect(() => parseRcReceptorDistances(secpop.replace("14 SPATIAL", "15 SPATIAL"))).toThrow("The SecPop site file must give all of its 15 spatial distances");
   });
-  it("parses signed MACCS coordinates, including explicit zero; translates SecPop west-positive east longitudes", () => {
-    expect(parseRcSiteCoordinates(fixture("MACCS-Noah-site-coordinates-excerpt.txt"))).toMatchObject({ latitude: 35.31028, longitude: -93.23194 });
-    expect(parseRcSiteCoordinates("M1LATITUD01 0\nM1LONGITU01 0")).toMatchObject({ latitude: 0, longitude: 0 });
-    expect(parseRcSiteCoordinates(secpop.replace("Longitude: 93.23194", "Longitude: -20"))).toMatchObject({ longitude: 20 });
-    expect(() => parseRcSiteCoordinates("M1LATITUD01 95\nM1LONGITU01 -90")).toThrow();
-    expect(() => parseRcSiteCoordinates("M1LATITUD01 35\nM1LATITUD01 36\nM1LONGITU01 -90")).toThrow(/Duplicate/);
+  it("rejects a polar grid file with a second grid, no single DIST record or malformed distances", () => {
+    expect(() => parseRcReceptorDistances(`${grid}\nRE GRIDPOLR POL2 STA\n`)).toThrow("Import a site file with one AERMAP polar grid");
+    expect(() => parseRcReceptorDistances(grid.replace("POL1 DIST", "POL1 DISX"))).toThrow("The polar grid needs one DIST record");
+    expect(() => parseRcReceptorDistances(grid.replace("POL1 GDIR", "POL1 DIST"))).toThrow("The polar grid needs one DIST record");
+    expect(() => parseRcReceptorDistances("GRIDPOLR POL1 STA\nPOL1 DIST\nGRIDPOLR POL1 END")).toThrow("The site file gives no receptor distance");
+    expect(() => parseRcReceptorDistances("GRIDPOLR A STA\nA DIST 5 ten")).toThrow("Invalid number in the polar grid distances.");
   });
-  it("rejects malformed geometry rather than importing a partial set", () => {
-    expect(() => parseRcReceptorGeometry(secpop.replace("14 SPATIAL", "15 SPATIAL"))).toThrow();
-    expect(() => parseRcReceptorGeometry(secpop.replace("64 WIND", "999 WIND"))).toThrow();
-    expect(() => parseRcReceptorGeometry(grid.replace("36     10.    10.", "36     10.    360."))).toThrow();
-    expect(() => parseRcReceptorGeometry(grid.replace(/.*POL1\s+HILL\s+36[^\r\n]+/, ""))).toThrow(/HILL/);
-    expect(() => parseRcReceptorGeometry(points.replace("ELEVUNIT METERS", "ELEVUNIT FEET"))).toThrow(/metres/);
-    expect(() => parseRcReceptorGeometry(points + "\nDISCPOLR SOURCE 100 20")).toThrow();
+  it("accepts at most 100 distances and only distances greater than 0", () => {
+    expect(RC_RECEPTOR_LIMIT).toBe(100);
+    expect(parseRcReceptorDistances(secpopFile(100))).toHaveLength(100);
+    expect(() => parseRcReceptorDistances(secpopFile(101))).toThrow("A site file gives at most 100 receptor distances");
+    expect(() => parseRcReceptorDistances("2 SPATIAL INTERVALS\nSPATIAL DISTANCES KILOMETERS\n0 1")).toThrow("The receptor distances in the site file must be greater than 0");
+    expect(() => parseRcReceptorDistances("GRIDPOLR A STA\nA DIST -5 10")).toThrow("The receptor distances in the site file must be greater than 0");
+  });
+  it("asks for a distance and a receptor height", () => {
+    const distance = "Enter the EAB distance or a receptor distance in Step 02.", height = "Enter the receptor height in Step 02.";
+    expect(receptorDistances(undefined)).toEqual([]); expect(receptorDistances({ revision: 1, settings: {} })).toEqual([]);
+    expect(receptorDistances({ revision: 1, settings: {}, distancesMetres: [80000, 425] })).toEqual([80000, 425]);
+    expect(siteReceptorIssues(undefined)).toEqual([distance, height]);
+    expect(siteReceptorIssues({ revision: 1, settings: {}, distancesMetres: [] })).toEqual([distance, height]);
+    expect(siteReceptorIssues({ revision: 1, settings: { boundaryDistanceMetres: 425 } })).toEqual([height]);
+    expect(siteReceptorIssues({ revision: 1, settings: { receptorHeightMetres: 1.5 }, distancesMetres: [] })).toEqual([distance]);
+    expect(siteReceptorIssues({ revision: 1, settings: { receptorHeightMetres: 0 }, distancesMetres: [100] })).toEqual([]);
+    expect(siteReceptorIssues({ revision: 1, settings: { boundaryDistanceMetres: 425, receptorHeightMetres: 1.5 } })).toEqual([]);
+  });
+  it("validates the typed receptor inputs and drops the keys that the schema does not name", () => {
+    expect(RcSiteSettingsSchema.safeParse({ receptorHeightMetres: 0, boundaryDistanceMetres: 425 }).success).toBe(true);
+    expect(RcSiteSettingsSchema.safeParse({ receptorHeightMetres: -1 }).success).toBe(false);
+    expect(RcSiteSettingsSchema.safeParse({ boundaryDistanceMetres: 0 }).success).toBe(false);
+    expect(RcSiteSettingsSchema.parse({ receptorHeightMetres: 1.5, other: "value" })).toEqual({ receptorHeightMetres: 1.5 });
+    expect(RcReceptorDistancesSchema.safeParse([]).success).toBe(true);
+    expect(RcReceptorDistancesSchema.safeParse([0]).success).toBe(false);
+    expect(RcReceptorDistancesSchema.safeParse(Array.from({ length: 100 }, (_, index) => index + 1)).success).toBe(true);
+    expect(RcReceptorDistancesSchema.safeParse(Array.from({ length: 101 }, (_, index) => index + 1)).success).toBe(false);
+    expect(RcSiteReceptorsSchema.parse({ revision: 1, settings: { receptorHeightMetres: 1.5 }, distancesMetres: [425], other: { value: 1 } }))
+      .toEqual({ revision: 1, settings: { receptorHeightMetres: 1.5 }, distancesMetres: [425] });
   });
 });

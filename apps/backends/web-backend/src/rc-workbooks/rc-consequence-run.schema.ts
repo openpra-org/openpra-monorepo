@@ -16,7 +16,10 @@ interface RcConsequenceRunJob {
   jobId: string;
   distanceIndex: number;
   part: number;
+  check?: true;
 }
+
+type StoredConsequenceRunResult = RcConsequenceRunResult & { missingDoseCoefficients?: string[] };
 
 interface RcConsequenceRunInput {
   metFileText: string;
@@ -52,9 +55,6 @@ class RcConsequenceRunRecord {
 
   @Prop({ type: String, required: true, immutable: true })
   snapshotId!: string;
-
-  @Prop({ type: String, required: true, immutable: true })
-  snapshotLabel!: string;
 
   @Prop({ type: String, required: true, immutable: true })
   metricId!: string;
@@ -117,7 +117,7 @@ class RcConsequenceRunRecord {
   progress!: RcConsequenceRunProgress | null;
 
   @Prop({ type: Object, default: null })
-  result!: RcConsequenceRunResult | null;
+  result!: StoredConsequenceRunResult | null;
 
   @Prop({ type: [Object], required: true })
   trials!: RcWeatherTrial[];
@@ -144,4 +144,11 @@ modelPayloadSchema(RcConsequenceRunSchema, {
 RcConsequenceRunSchema.index({ workbookId: 1, sequence: 1 }, { unique: true });
 
 export { RcConsequenceRunRecord, RcConsequenceRunSchema };
-export type { RcConsequenceRunDocument, RcConsequenceRunDoses, RcConsequenceRunInput, RcConsequenceRunJob, RcConsequenceRunOutput };
+export type {
+  RcConsequenceRunDocument,
+  RcConsequenceRunDoses,
+  RcConsequenceRunInput,
+  RcConsequenceRunJob,
+  RcConsequenceRunOutput,
+  StoredConsequenceRunResult,
+};

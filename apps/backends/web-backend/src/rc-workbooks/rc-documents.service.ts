@@ -117,7 +117,7 @@ export class RcDocumentsService implements OnModuleInit, WorkbookDocumentStore {
     }));
   }
 
-  async upload(workbookId: string, input: UploadInput, acting: ActingUser, sourceTermOriginal = false, siteInputOriginal = false, weatherInputOriginal = false, transportInputOriginal = false, doseInputOriginal = false, caseArtifactOriginal = false, responseInputOriginal = false): Promise<RcDocumentEntry> {
+  async upload(workbookId: string, input: UploadInput, acting: ActingUser, sourceTermOriginal = false, siteInputOriginal = false, weatherInputOriginal = false, transportInputOriginal = false, caseArtifactOriginal = false): Promise<RcDocumentEntry> {
     const { myRoles } = await this.loadAuthorize(workbookId, acting, true);
     if (!myRoles.includes("preparer") && !myRoles.includes("co_preparer") && !(await this.rolesService.canAuthor(workbookId, acting.username))) throw new ForbiddenException("Only preparers can upload documents");
     if (!ALLOWED_MIME_TYPES.has(input.mimeType)) throw new BadRequestException(`Unsupported file type: ${input.mimeType}`);
@@ -139,9 +139,7 @@ export class RcDocumentsService implements OnModuleInit, WorkbookDocumentStore {
       siteInputOriginal,
       weatherInputOriginal,
       transportInputOriginal,
-      doseInputOriginal,
       caseArtifactOriginal,
-      responseInputOriginal,
     });
     return {
       documentId,
@@ -241,15 +239,11 @@ export class RcDocumentsService implements OnModuleInit, WorkbookDocumentStore {
     return this.readInputOriginal(workbookId, documentId, acting, "transportInputOriginal", 12 * 1024 * 1024);
   }
 
-  async readDoseInput(workbookId: string, documentId: string, acting: ActingUser): Promise<Buffer> {
-    return this.readInputOriginal(workbookId, documentId, acting, "doseInputOriginal", 15 * 1024 * 1024);
-  }
-
   async readCaseArtifact(workbookId: string, documentId: string, acting: ActingUser): Promise<Buffer> {
     return this.readInputOriginal(workbookId, documentId, acting, "caseArtifactOriginal", 50 * 1024 * 1024);
   }
 
-  private async readInputOriginal(workbookId: string, documentId: string, acting: ActingUser, kind: "siteInputOriginal" | "responseInputOriginal" | "weatherInputOriginal" | "sourceTermOriginal" | "transportInputOriginal" | "doseInputOriginal" | "caseArtifactOriginal", maxBytes: number): Promise<Buffer> {
+  private async readInputOriginal(workbookId: string, documentId: string, acting: ActingUser, kind: "siteInputOriginal" | "responseInputOriginal" | "weatherInputOriginal" | "sourceTermOriginal" | "transportInputOriginal" | "caseArtifactOriginal", maxBytes: number): Promise<Buffer> {
     await this.loadAuthorize(workbookId, acting, false);
     const doc = await this.rcDocModel.findOne({ workbookId, documentId, [kind]: true }).exec();
     if (!doc) throw new NotFoundException("Input file not found");

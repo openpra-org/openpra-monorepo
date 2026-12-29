@@ -177,7 +177,7 @@ function InternalReviewScreen({
             <div className="posapprove__attest-with-sign">
               <div className="posapprove__attest-grid">
                 <div className="posapprove__attest-row"><span className="posapprove__attest-cap">Capability target</span><span className="posapprove__attest-val"><strong>{cc.name}</strong> · {cc.tag}</span></div>
-                <div className="posapprove__attest-row"><span className="posapprove__attest-cap">Items satisfied</span><span className="posapprove__attest-val posmono">{scores.met} of {scores.applicable}</span></div>
+                <div className="posapprove__attest-row"><span className="posapprove__attest-cap">Items satisfied</span><span className="posapprove__attest-val posmono">{scores.met} of {scores.total}</span></div>
                 <div className="posapprove__attest-row"><span className="posapprove__attest-cap">Review comments</span><span className="posapprove__attest-val posmono">{resolvedCount} of {comments.length} resolved</span></div>
                 <div className="posapprove__attest-row">
                   <span className="posapprove__attest-cap">Configuration snapshot</span>

@@ -1,83 +1,57 @@
-import type { RcCoordinateAnchor, RcReceptorGeometry, RcSiteCoordinates } from "interfaces-mef-types/rc/site-receptors";
-import { RcReceptorGeometrySchema, RcSiteSettingsSchema } from "interfaces-mef-types/zod/rc/site-receptors";
+import { RC_RECEPTOR_LIMIT } from "interfaces-mef-types/zod/rc/site-receptors";
 import { rcNumber } from "./source-term-parser";
 
-const numbers = (text: string | undefined, label: string) => (text?.trim().split(/\s+/).filter(Boolean) ?? []).map(s => rcNumber(s, label));
-export function parseRcSiteCoordinates(raw: string): RcSiteCoordinates {
-  const record = (name: string) => {
-    const hits = [...raw.matchAll(new RegExp(`^\\s*${name}\\s+([^\\r\\n]+)`, "gm"))];
-    if (hits.length > 1) throw new Error(`Duplicate ${name} coordinate record`);
-    return hits[0]?.[1].trim().split(/\s+/)[0];
-  };
-  const lat = record("M1LATITUD01"), lon = record("M1LONGITU01");
-  let result: RcSiteCoordinates;
-  if (lat !== undefined || lon !== undefined) result = { latitude: rcNumber(lat, "latitude"), longitude: rcNumber(lon, "longitude"), origin: "MACCS parameter records" };
-  else if (/SECPOP Version:/i.test(raw)) {
-    const latitude = raw.match(/\bLatitude:\s*([^\s]+)/i)?.[1], longitude = raw.match(/\bLongitude:\s*([^\s]+)/i)?.[1];
-    // SecPop headers use west-positive longitude; workbook coordinates use east-positive longitude.
-    result = { latitude: rcNumber(latitude, "SecPop latitude"), longitude: -rcNumber(longitude, "SecPop longitude"), origin: "SecPop header · west longitude converted to east-positive" };
-  } else throw new Error("Import MACCS latitude/longitude records or a SecPop site header");
-  RcSiteSettingsSchema.parse({ latitude: result.latitude, longitude: result.longitude });
-  return result;
+const METRES_IN_KILOMETRE = 1000;
+
+function wordsOf(line: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  for (const character of line) {
+    if (character === " " || character === "\t") {
+      if (word.length > 0) words.push(word);
+      word = "";
+    } else word += character;
+  }
+  if (word.length > 0) words.push(word);
+  return words;
 }
 
-export function parseRcReceptorGeometry(raw: string): RcReceptorGeometry {
-  if (/SPATIAL INTERVALS/i.test(raw)) {
-    const n = Number(raw.match(/(\d+)\s+SPATIAL INTERVALS/i)?.[1]);
-    const sectors = Number(raw.match(/(\d+)\s+WIND DIRECTIONS/i)?.[1]);
-    const radiiKm = numbers(raw.match(/SPATIAL DISTANCES\s+KILOMETERS\s+([\s\S]*?)\bPOPULATION/i)?.[1], "SecPop distances");
-    if (radiiKm.length !== n) throw new Error("The SecPop file needs all spatial interval boundaries");
-    const populationBlock = raw.match(/^\s*POPULATION\s*\r?\n([\s\S]*?)(?=^\s*LAND FRACTION\b)/im)?.[1];
-    const populationByCell = populationBlock && !/\.\.\.|…/.test(populationBlock) ? numbers(populationBlock, "SecPop population") : undefined;
-    if (populationByCell && (populationByCell.length !== n * sectors || populationByCell.some(value => !Number.isInteger(value) || value < 0)))
-      throw new Error("SecPop population must contain one nonnegative whole-person count per cell");
-    const hasCenter = /\bLatitude:|\bLongitude:/i.test(raw);
-    return RcReceptorGeometrySchema.parse({ kind: "cells", radiiKm, sectors, center: hasCenter ? parseRcSiteCoordinates(raw) : undefined,
-      abridged: /ABRIDGED|…/i.test(raw), populationByCell });
+const linesOf = (raw: string): string[][] => raw.split("\r\n").join("\n").split("\r").join("\n").split("\n").map(wordsOf);
+const named = (word: string | undefined, name: string): boolean => word !== undefined && word.toUpperCase() === name;
+const startsNumber = (word: string): boolean => "0123456789.+-".includes(word.charAt(0));
+
+function secPopDistances(lines: string[][]): number[] | undefined {
+  const head = lines.findIndex((line) => named(line[0], "SPATIAL") && named(line[1], "DISTANCES"));
+  if (head < 0) return undefined;
+  if (!named(lines[head][2], "KILOMETERS")) throw new Error("The SecPop site file must give its spatial distances in kilometers");
+  const intervals = lines.find((line) => line.length === 3 && named(line[1], "SPATIAL") && named(line[2], "INTERVALS"));
+  const expected = intervals === undefined ? 0 : rcNumber(intervals[0], "the number of SecPop spatial intervals");
+  if (!Number.isInteger(expected) || expected < 1) throw new Error("The SecPop site file must give its number of spatial intervals");
+  const kilometres: number[] = [];
+  for (const line of lines.slice(head + 1)) {
+    if (kilometres.length >= expected || line.some((word) => !startsNumber(word))) break;
+    for (const word of line) kilometres.push(rcNumber(word, "the SecPop spatial distances"));
   }
-  if (/^\s*(?:RE\s+)?(?:GRIDCART|DISCPOLR|EVALCART)\b/im.test(raw)) throw new Error("Import an AERMAP DISCCART list or one GRIDPOLR grid");
-  if (/ELEVUNIT\s+FEET/i.test(raw)) throw new Error("Import AERMAP elevation records in metres");
-  const anchors = [...raw.matchAll(/^\s*(?:\*\*\s*)?(?:CO\s+)?ANCHORXY\s+([^\r\n]+)/gmi)];
-  if (anchors.length !== 1) throw new Error("An AERMAP file needs one ANCHORXY coordinate reference");
-  const a = numbers(anchors[0][1], "ANCHORXY");
-  if (a.length !== 6) throw new Error("ANCHORXY needs six coordinate-reference values");
-  const anchor: RcCoordinateAnchor = { localX: a[0], localY: a[1], utmEasting: a[2], utmNorthing: a[3], zone: a[4], datum: a[5] };
-  const discrete = [...raw.matchAll(/^\s*(?:RE\s+)?DISCCART\s+([^\r\n]+)/gmi)];
-  const starts = [...raw.matchAll(/\bGRIDPOLR\s+(\S+)\s+STA\b/gi)];
-  if (discrete.length && starts.length) throw new Error("Choose a file containing one receptor geometry, not a mixed list and grid");
-  if (discrete.length) {
-    const output = /AERMAP\s*-\s*VERSION/i.test(raw);
-    const points = discrete.map((m, i) => {
-      const row = numbers(m[1], `point ${i + 1}`);
-      if (row.length < 2 || row.length > (output ? 5 : 4)) throw new Error(`Check the fields in point ${i + 1}`);
-      return { id: `P${String(i + 1).padStart(2, "0")}`, x: row[0], y: row[1], elevationMetres: row[2], hillHeightMetres: output ? row[3] : undefined, heightMetres: output ? row[4] : row[3] };
-    });
-    return RcReceptorGeometrySchema.parse({ kind: "points", points, anchor });
-  }
-  if (starts.length !== 1) throw new Error("Import a SecPop area grid, AERMAP point list, or one AERMAP polar grid");
-  const name = starts[0][1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const line = (key: string) => {
-    const matches = [...raw.matchAll(new RegExp(`^\\s*(?:RE\\s+)?(?:GRIDPOLR\\s+)?${name}\\s+${key}\\s+([^\\r\\n]+)`, "gmi"))];
-    if (matches.length !== 1) throw new Error(`The polar grid needs one ${key} record`);
-    return numbers(matches[0][1], key);
-  };
-  const origin = line("ORIG"), radiiMetres = line("DIST"), directions = line("GDIR");
-  if (origin.length !== 2 || directions.length !== 3 || !Number.isInteger(directions[0]) || directions[0] < 1 || directions[0] > 360 || directions[2] <= 0 || directions[0] * radiiMetres.length > 100000)
-    throw new Error("Check the polar origin, radii and direction settings (at most 100,000 points)");
-  const bearingsDegrees = Array.from({ length: directions[0] }, (_, i) => ((directions[1] + directions[2] * i) % 360 + 360) % 360);
-  const extras = new Map<string, number[]>();
-  for (const key of ["ELEV", "HILL", "FLAG"]) {
-    const rows = [...raw.matchAll(new RegExp(`^\\s*(?:RE\\s+)?GRIDPOLR\\s+${name}\\s+${key}\\s+(\\d+)\\s+([^\\r\\n]+)`, "gmi"))];
-    for (const row of rows) {
-      const index = Number(row[1]) - 1, values = numbers(row[2], key), id = `${key}_${index}`;
-      if (index < 0 || index >= bearingsDegrees.length || values.length !== radiiMetres.length || extras.has(id)) throw new Error(`Check ${key} values and direction indices`);
-      extras.set(id, values);
-    }
-    if (rows.length && rows.length !== bearingsDegrees.length) throw new Error(`Supply ${key} values for every grid direction`);
-  }
-  const points = bearingsDegrees.flatMap((bearing, j) => radiiMetres.map((radius, i) => ({
-    id: `D${j + 1}R${i + 1}`, x: origin[0] + radius * Math.sin(bearing * Math.PI / 180), y: origin[1] + radius * Math.cos(bearing * Math.PI / 180),
-    radiusMetres: radius, bearingDegrees: bearing, elevationMetres: extras.get(`ELEV_${j}`)?.[i], hillHeightMetres: extras.get(`HILL_${j}`)?.[i], heightMetres: extras.get(`FLAG_${j}`)?.[i],
-  })));
-  return RcReceptorGeometrySchema.parse({ kind: "grid", points, anchor, radiiMetres, bearingsDegrees, originX: origin[0], originY: origin[1] });
+  if (kilometres.length !== expected) throw new Error(`The SecPop site file must give all of its ${expected} spatial distances`);
+  return kilometres.map((distance) => Number((distance * METRES_IN_KILOMETRE).toPrecision(12)));
+}
+
+function polarGridDistances(lines: string[][]): number[] | undefined {
+  const records = lines.map((line) => (named(line[0], "RE") ? line.slice(1) : line));
+  const grids = records.filter((record) => record.length === 3 && named(record[0], "GRIDPOLR") && named(record[2], "STA")).map((record) => record[1]);
+  if (grids.length === 0) return undefined;
+  if (grids.length > 1) throw new Error("Import a site file with one AERMAP polar grid");
+  const rows = records.map((record) => (named(record[0], "GRIDPOLR") ? record.slice(1) : record)).filter((record) => record[0] === grids[0] && named(record[1], "DIST"));
+  if (rows.length !== 1) throw new Error("The polar grid needs one DIST record");
+  return rows[0].slice(2).map((word) => rcNumber(word, "the polar grid distances"));
+}
+
+export function parseRcReceptorDistances(raw: string): number[] {
+  const lines = linesOf(raw);
+  const distances = secPopDistances(lines) ?? polarGridDistances(lines);
+  if (distances === undefined) throw new Error("Import a SecPop site file or one AERMAP polar grid");
+  if (distances.length === 0) throw new Error("The site file gives no receptor distance");
+  if (distances.length > RC_RECEPTOR_LIMIT) throw new Error(`A site file gives at most ${RC_RECEPTOR_LIMIT} receptor distances`);
+  if (distances.some((distance) => !(distance > 0))) throw new Error("The receptor distances in the site file must be greater than 0");
+  return distances;
 }

@@ -1,100 +1,46 @@
-import type { RcCaseRecords, RcCaseSelection, RcCaseTable, RcCaseTextPage, RcCaseOutputFile, RcCaseDataset, RcCaseReview, RcCategoryResultValues } from "interfaces-mef-types/rc/case-records";
+import type { RcCaseOutputFile, RcCaseRecords } from "interfaces-mef-types/rc/case-records";
 import { createWorkbookPatch } from "interfaces-shared-types/workbooks";
 import { fetchJson, patchJson, postJson, postMultipart, deleteJson } from "../api/client";
 import { type RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
-import type { ReleaseCategoryInputs } from "interfaces-mef-types/rc/radiological-consequence-analysis";
+import type { ReleaseCategoryInputs, RcSourceTermImport } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import type { RcSourceTermValues } from "interfaces-mef-types/rc/source-term";
 import type { RcSiteReceptors, RcSiteSettings } from "interfaces-mef-types/rc/site-receptors";
-import type { RcEarlyResponseModel } from "interfaces-mef-types/rc/early-response";
-import type { RcWeatherInputs, RcWeatherModel, RcWeatherPage, RcWeatherSettings, RcWeatherTrialPage } from "interfaces-mef-types/rc/weather";
-import type { RcTransportInputs, RcTransportSettings, RcLinkedDeposition, RcDecayDetail } from "interfaces-mef-types/rc/transport";
-import type { RcDoseInputs, RcDosePathway, RcDoseFilePage, RcDoseRecord } from "interfaces-mef-types/rc/dose-inputs";
-import type { RcConsequenceRun, RcConsequenceRunDetails, RcConsequenceRunFile, RcConsequenceRunFileKind, RcConsequenceRunRequest, RcConsequenceRunSetup, RcConsequenceRunTrialOrder, RcConsequenceRunTrialPage } from "interfaces-mef-types/rc/consequence-runs";
+import type { RcWeatherInputs, RcWeatherModel, RcWeatherSettings, RcWeatherTrialPage } from "interfaces-mef-types/rc/weather";
+import type { RcTransportInputs, RcTransportSettings } from "interfaces-mef-types/rc/transport";
+import type { RcConsequenceRun, RcConsequenceRunDetails, RcConsequenceRunFile, RcConsequenceRunFileKind, RcConsequenceRunRemoval, RcConsequenceRunRequest, RcConsequenceRunStart, RcConsequenceRunTrialPage } from "interfaces-mef-types/rc/consequence-runs";
 
-export async function importRcDoseInput(id: string, kind: "exposure" | RcDosePathway, baseRevision: number, file: File, categoryId?: string, sourceRevision?: number): Promise<RcDoseInputs> {
+export async function importRcTransportFile(id: string, baseRevision: number, categoryId: string, file: File): Promise<RcTransportInputs> {
+  const form = new FormData(); form.append("baseRevision", String(baseRevision)); form.append("categoryId", categoryId); form.append("file", file);
+  return postMultipart(`/api/rc-workbooks/${encodeURIComponent(id)}/transport/import`, form);
+}
+export async function saveRcTransport(id: string, baseRevision: number, categoryId: string, settings: RcTransportSettings): Promise<RcTransportInputs> {
+  return patchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/transport`, { baseRevision, categoryId, settings });
+}
+
+export async function importRcWeatherFile(id: string, baseRevision: number, file: File): Promise<RcWeatherInputs> {
   const form = new FormData(); form.append("baseRevision", String(baseRevision)); form.append("file", file);
-  if (categoryId !== undefined) form.append("categoryId", categoryId);
-  if (sourceRevision !== undefined) form.append("sourceRevision", String(sourceRevision));
-  return postMultipart(`/api/rc-workbooks/${encodeURIComponent(id)}/dose-inputs/import/${kind}`, form);
+  return postMultipart(`/api/rc-workbooks/${encodeURIComponent(id)}/weather/import`, form);
 }
-export async function confirmRcDoseInputs(id: string, baseRevision: number, categoryId: string, sourceRevision: number): Promise<RcDoseInputs> {
-  return patchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/dose-inputs`, { baseRevision, categoryId, sourceRevision });
-}
-export async function readRcDoseOriginal(id: string, documentId: string, offset: number): Promise<RcDoseFilePage> {
-  return fetchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/dose-inputs/files/${encodeURIComponent(documentId)}?offset=${offset}`);
-}
-export async function readRcDoseRecords(id: string, documentId: string, nuclide: string): Promise<RcDoseRecord[]> {
-  return fetchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/dose-inputs/records/${encodeURIComponent(documentId)}?nuclide=${encodeURIComponent(nuclide)}`);
-}
-
-export async function importRcTransportFiles(id: string, kind: "deposition" | "dispersion" | "decay", baseRevision: number, files: File[], categoryId?: string, sourceRevision?: number): Promise<RcTransportInputs> {
-  const form = new FormData(); form.append("baseRevision", String(baseRevision));
-  if (categoryId !== undefined) form.append("categoryId", categoryId);
-  if (sourceRevision !== undefined) form.append("sourceRevision", String(sourceRevision));
-  files.forEach(f => form.append("files", f));
-  return postMultipart(`/api/rc-workbooks/${encodeURIComponent(id)}/transport/import/${kind}`, form);
-}
-export async function saveRcTransportSettings(id: string, baseRevision: number, categoryId: string, sourceRevision: number, settings: RcTransportSettings): Promise<RcTransportInputs> {
-  return patchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/transport`, { baseRevision, categoryId, sourceRevision, settings });
-}
-export async function unlinkRcTransportFile(id: string, baseRevision: number, kind: "decay" | "deposition", documentId?: string, categoryId?: string): Promise<RcTransportInputs> {
-  return postJson(`/api/rc-workbooks/${encodeURIComponent(id)}/transport/unlink`, { baseRevision, kind, documentId, categoryId });
-}
-export async function addRcStandardDecayLibrary(id: string, baseRevision: number): Promise<RcTransportInputs> {
-  return postJson(`/api/rc-workbooks/${encodeURIComponent(id)}/transport/decay/standard`, { baseRevision });
-}
-export async function readRcTransportSource(id: string, categoryId: string): Promise<RcLinkedDeposition> { return fetchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/transport/source/${encodeURIComponent(categoryId)}`); }
-export async function readRcTransportOriginal(id: string, documentId: string): Promise<string> {
-  return (await fetchJson<{ text: string }>(`/api/rc-workbooks/${encodeURIComponent(id)}/transport/files/${encodeURIComponent(documentId)}`)).text;
-}
-export async function readRcTransportDecay(id: string, documentId: string, index: number, offset: number): Promise<RcDecayDetail> {
-  return fetchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/transport/decay/${encodeURIComponent(documentId)}/${index}?offset=${offset}`);
-}
-
-export async function importRcWeatherInput(id: string, kind: "weather" | "configuration", baseRevision: number, file: File): Promise<RcWeatherInputs> {
-  const form = new FormData(); form.append("baseRevision", String(baseRevision)); form.append("file", file);
-  return postMultipart(`/api/rc-workbooks/${encodeURIComponent(id)}/weather/import/${kind}`, form);
-}
-export async function saveRcWeatherSettings(id: string, baseRevision: number, settings: RcWeatherSettings, model: RcWeatherModel, confirm: boolean): Promise<RcWeatherInputs> {
-  return patchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/weather`, { baseRevision, settings, model, confirm });
-}
-export async function prepareRcWeatherCollection(id: string, baseRevision: number, siteRevision: number, dates: { start: string; end: string }): Promise<RcWeatherInputs> {
-  return postJson(`/api/rc-workbooks/${encodeURIComponent(id)}/weather/collection-request`, { baseRevision, siteRevision, dates });
-}
-export async function readRcWeatherOriginal(id: string, documentId: string): Promise<string> {
-  return (await fetchJson<{ text: string }>(`/api/rc-workbooks/${encodeURIComponent(id)}/weather/files/${encodeURIComponent(documentId)}`)).text;
-}
-export async function readRcWeatherRecords(id: string, offset: number, limit: number): Promise<RcWeatherPage> {
-  return fetchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/weather/records?offset=${offset}&limit=${limit}`);
+export async function saveRcWeather(id: string, baseRevision: number, settings: RcWeatherSettings, model: RcWeatherModel): Promise<RcWeatherInputs> {
+  return patchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/weather`, { baseRevision, settings, model });
 }
 export async function readRcWeatherTrials(id: string, offset: number, limit: number): Promise<RcWeatherTrialPage> {
   return fetchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/weather/trials?offset=${offset}&limit=${limit}`);
 }
 
-export async function importRcSiteInput(id: string, kind: "location" | "geometry", baseRevision: number, file: File): Promise<RcSiteReceptors> {
+export async function importRcSiteFile(id: string, baseRevision: number, file: File): Promise<RcSiteReceptors> {
   const form = new FormData(); form.append("baseRevision", String(baseRevision)); form.append("file", file);
-  return postMultipart(`/api/rc-workbooks/${encodeURIComponent(id)}/site-receptors/import/${kind}`, form);
+  return postMultipart(`/api/rc-workbooks/${encodeURIComponent(id)}/site-receptors/import`, form);
 }
-export async function saveRcSiteSettings(id: string, baseRevision: number, settings: RcSiteSettings): Promise<RcSiteReceptors> {
-  return patchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/site-receptors`, { baseRevision, settings });
+export async function saveRcSiteReceptors(id: string, baseRevision: number, settings: RcSiteSettings, distancesMetres: number[]): Promise<RcSiteReceptors> {
+  return patchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/site-receptors`, { baseRevision, settings, distancesMetres });
 }
 export async function readRcSiteOriginal(id: string, documentId: string): Promise<string> {
   const result = await fetchJson<{ text: string }>(`/api/rc-workbooks/${encodeURIComponent(id)}/site-receptors/files/${encodeURIComponent(documentId)}`);
   return result.text;
 }
 
-export async function importRcEarlyResponse(id: string, baseRevision: number, file: File): Promise<RcEarlyResponseModel> {
-  const form = new FormData(); form.append("baseRevision", String(baseRevision)); form.append("file", file);
-  return postMultipart(`/api/rc-workbooks/${encodeURIComponent(id)}/early-response/import`, form);
-}
-export async function saveRcEarlyResponse(id: string, baseRevision: number, model: RcEarlyResponseModel): Promise<RcEarlyResponseModel> {
-  return patchJson(`/api/rc-workbooks/${encodeURIComponent(id)}/early-response`, { baseRevision, model });
-}
-export async function readRcEarlyResponseOriginal(id: string, documentId: string): Promise<string> {
-  return (await fetchJson<{ text: string }>(`/api/rc-workbooks/${encodeURIComponent(id)}/early-response/files/${encodeURIComponent(documentId)}`)).text;
-}
-
-export async function importRcSourceTerm(workbookId: string, categoryId: string, baseRevision: number, file: File): Promise<ReleaseCategoryInputs> {
+export async function importRcSourceTerm(workbookId: string, categoryId: string, baseRevision: number, file: File): Promise<RcSourceTermImport> {
   const form = new FormData();
   form.append("baseRevision", String(baseRevision));
   form.append("file", file);
@@ -185,36 +131,21 @@ export {
   type RcDocumentEntry,
 };
 
-const caseUrl = (id: string) => `/api/rc-workbooks/${encodeURIComponent(id)}/case-records`;
-const caseQuery = (selection: RcCaseSelection, offset?: number) => new URLSearchParams({ categoryId: selection.categoryId, versions: selection.versions, ...(selection.snapshotId ? { snapshotId: selection.snapshotId } : {}), ...(offset === undefined ? {} : { offset: String(offset) }) }).toString();
-export function saveRcCaseSnapshot(id: string, baseRevision: number, selection: RcCaseSelection): Promise<{ records: RcCaseRecords; snapshotId: string }> {
-  return postJson(`${caseUrl(id)}/snapshots`, { baseRevision, categoryId: selection.categoryId, versions: selection.versions });
-}
-export function saveRcCategoryResult(id: string, baseRevision: number, result: RcCategoryResultValues, file: File): Promise<RcCaseRecords> {
-  const form = new FormData(); form.append("record", JSON.stringify({ baseRevision, result })); form.append("file", file);
-  return postMultipart(`${caseUrl(id)}/results`, form);
-}
-export function removeRcCategoryResult(id: string, baseRevision: number, resultId: string): Promise<RcCaseRecords> {
-  return postJson(`${caseUrl(id)}/results/${encodeURIComponent(resultId)}/remove`, { baseRevision });
-}
-export function readRcCaseTable(id: string, selection: RcCaseSelection, kind: RcCaseDataset, offset: number): Promise<RcCaseTable> { return fetchJson(`${caseUrl(id)}/table/${kind}?${caseQuery(selection, offset)}`); }
-export function readRcCaseText(id: string, selection: RcCaseSelection, fileId: string, offset: number): Promise<RcCaseTextPage> { return fetchJson(`${caseUrl(id)}/text/${encodeURIComponent(fileId)}?${caseQuery(selection, offset)}`); }
-export function readRcCaseReview(id: string, selection: RcCaseSelection): Promise<RcCaseReview> { return fetchJson(`${caseUrl(id)}/review?${caseQuery(selection)}`); }
-export function readRcCaseOutput(id: string, resultId: string): Promise<RcCaseOutputFile> { return fetchJson(`${caseUrl(id)}/results/${encodeURIComponent(resultId)}/output`); }
+const resultUrl = (id: string, resultId: string) => `/api/rc-workbooks/${encodeURIComponent(id)}/case-records/results/${encodeURIComponent(resultId)}`;
+export function removeRcCategoryResult(id: string, resultId: string): Promise<RcCaseRecords> { return postJson(`${resultUrl(id, resultId)}/remove`, {}); }
+export function readRcCaseOutput(id: string, resultId: string): Promise<RcCaseOutputFile> { return fetchJson(`${resultUrl(id, resultId)}/output`); }
 
 const runUrl = (id: string) => `/api/rc-workbooks/${encodeURIComponent(id)}/consequence-runs`;
 export async function listRcConsequenceRuns(id: string): Promise<RcConsequenceRun[]> { return (await fetchJson<{ runs: RcConsequenceRun[] }>(runUrl(id))).runs; }
-export function readRcConsequenceRunSetup(id: string, snapshotId: string): Promise<RcConsequenceRunSetup> { return fetchJson(`${runUrl(id)}/setup?${new URLSearchParams({ snapshotId }).toString()}`); }
-export function startRcConsequenceRun(id: string, request: RcConsequenceRunRequest): Promise<RcConsequenceRun> { return postJson(runUrl(id), request); }
+export function startRcConsequenceRun(id: string, request: RcConsequenceRunRequest): Promise<RcConsequenceRunStart> { return postJson(runUrl(id), request); }
 export function readRcConsequenceRun(id: string, runId: string): Promise<RcConsequenceRunDetails> { return fetchJson(`${runUrl(id)}/${encodeURIComponent(runId)}`); }
-export function readRcConsequenceRunTrials(id: string, runId: string, distanceIndex: number, offset: number, order: RcConsequenceRunTrialOrder): Promise<RcConsequenceRunTrialPage> {
-  return fetchJson(`${runUrl(id)}/${encodeURIComponent(runId)}/trials?${new URLSearchParams({ distance: String(distanceIndex), offset: String(offset), order }).toString()}`);
+export function readRcConsequenceRunTrials(id: string, runId: string, distanceIndex: number, offset: number): Promise<RcConsequenceRunTrialPage> {
+  return fetchJson(`${runUrl(id)}/${encodeURIComponent(runId)}/trials?${new URLSearchParams({ distance: String(distanceIndex), offset: String(offset) }).toString()}`);
 }
 export function readRcConsequenceRunFile(id: string, runId: string, kind: RcConsequenceRunFileKind): Promise<RcConsequenceRunFile> {
   return fetchJson(`${runUrl(id)}/${encodeURIComponent(runId)}/files/${kind}`);
 }
-export function cancelRcConsequenceRun(id: string, runId: string): Promise<RcConsequenceRun> { return postJson(`${runUrl(id)}/${encodeURIComponent(runId)}/cancel`, {}); }
-export async function removeRcConsequenceRun(id: string, runId: string): Promise<void> { await postJson<{ removed: string }>(`${runUrl(id)}/${encodeURIComponent(runId)}/remove`, {}); }
-export function recordRcConsequenceRun(id: string, runId: string, baseRevision: number, distanceIndex: number): Promise<RcCaseRecords> {
-  return postJson(`${runUrl(id)}/${encodeURIComponent(runId)}/record`, { baseRevision, distanceIndex });
+export function removeRcConsequenceRun(id: string, runId: string): Promise<RcConsequenceRunRemoval> { return postJson(`${runUrl(id)}/${encodeURIComponent(runId)}/remove`, {}); }
+export function recordRcConsequenceRun(id: string, runId: string, distanceIndex: number): Promise<RcCaseRecords> {
+  return postJson(`${runUrl(id)}/${encodeURIComponent(runId)}/record`, { distanceIndex });
 }

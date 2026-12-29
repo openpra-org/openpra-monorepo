@@ -1,12 +1,10 @@
 import { RcConsequenceMetricSchema, RcConsequenceMetricsSchema } from "interfaces-mef-types/zod/rc/metrics";
 import type { RcConsequenceMetric } from "interfaces-mef-types/rc/metrics";
 import {
-  RC_METRIC_DEFAULT_EXCLUSION,
   blankRcMetric,
   nextRcMetricId,
-  rcAspectDecision,
+  rcAspectMetrics,
   rcMetricAspects,
-  rcProtectiveActionsNeeded,
   rcMetricIssues,
   rcMetricNumberList,
   rcMetricOpenRcPresets,
@@ -60,29 +58,17 @@ describe("Consequence metric presets", () => {
 });
 
 describe("Metric-driven evaluation aspects", () => {
-  it("requires the aspects a metric needs and excludes the rest", () => {
+  it("lists the metrics that need an aspect", () => {
     const lmp = preset("lmp-fc"), early = { ...preset("qho-early"), id: "RCM-02" };
-    expect(rcMetricAspects(lmp)).toEqual(["RCPA", "RCME", "RCAD", "RCDO", "RCQ"]);
-    expect(rcMetricAspects(early)).toContain("RCHE");
-    expect(rcMetricAspects({ ...lmp, quantity: "ECONOMIC_COST" })).toContain("RCEC");
-    const scope = { metrics: [lmp] };
-    expect(rcAspectDecision(scope, "RCAD")).toEqual({ included: true, neededBy: [lmp] });
-    expect(rcAspectDecision(scope, "RCHE")).toEqual({ included: false, neededBy: [], exclusionReason: RC_METRIC_DEFAULT_EXCLUSION });
-    expect(rcAspectDecision({ metrics: [lmp, early] }, "RCHE")).toEqual({ included: true, neededBy: [early] });
+    const cost: RcConsequenceMetric = { ...lmp, id: "RCM-03", quantity: "ECONOMIC_COST" };
+    for (const metric of [lmp, early, cost]) expect(rcMetricAspects(metric)).toEqual(["RCPA", "RCME", "RCAD", "RCQ"]);
+    expect(rcAspectMetrics({ metrics: [lmp, cost] }, "RCAD")).toEqual([lmp, cost]);
   });
 
-  it("leaves aspects unset without metrics or with custom measures", () => {
+  it("lists no metric without metrics or with custom measures", () => {
     const custom: RcConsequenceMetric = { id: "RCM-01", ...blankRcMetric, quantity: "CUSTOM" };
-    expect(rcAspectDecision({ metrics: [] }, "RCEC").included).toBeUndefined();
-    expect(rcAspectDecision({ metrics: [custom] }, "RCEC").included).toBeUndefined();
-  });
-
-  it("asks for protective actions only when a metric credits them", () => {
-    expect(rcProtectiveActionsNeeded(undefined)).toBe(true);
-    expect(rcProtectiveActionsNeeded([preset("lmp-fc"), { ...preset("epz"), id: "RCM-02" }])).toBe(false);
-    expect(rcProtectiveActionsNeeded([preset("lmp-fc"), { ...preset("qho-latent"), id: "RCM-02" }])).toBe(true);
-    expect(rcProtectiveActionsNeeded([{ id: "RCM-01", ...blankRcMetric }])).toBe(false);
-    expect(rcProtectiveActionsNeeded([{ id: "RCM-01", ...blankRcMetric, quantity: "CUSTOM" }])).toBe(true);
+    expect(rcAspectMetrics({ metrics: [] }, "RCAD")).toEqual([]);
+    expect(rcAspectMetrics({ metrics: [custom] }, "RCAD")).toEqual([]);
   });
 });
 

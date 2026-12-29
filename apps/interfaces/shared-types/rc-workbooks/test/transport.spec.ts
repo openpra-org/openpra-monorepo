@@ -1,20 +1,24 @@
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { parseRcSource } from "../source-term-parser";
-import { parseRcDecay, parseRcDeposition, parseRcDispersionReference } from "../transport-parser";
-import { decayCoverage, decayParentNames, depositionFlagNotes, depositionMatchesSource, effectiveTransportSettings } from "../transport";
+import type { RcSourceTermValues } from "interfaces-mef-types/rc/source-term";
+import type { RcTransportInputs, RcTransportSettings } from "interfaces-mef-types/rc/transport";
+import { RcTransportInputsSchema, RcTransportSettingsSchema } from "interfaces-mef-types/zod/rc/transport";
+import { parseRcDeposition } from "../transport-parser";
+import { decayModeNames, decayModes, depositionMatchesSource, fileGroupVelocities, groupVelocity, groupVelocityCount, groupsWithoutVelocity, nobleGasGroup, transportCategory, transportSettings, velocityText } from "../transport";
 const fixture = (name: string) => readFileSync(resolve(__dirname, "fixtures", name), "utf8");
-const mel = fixture("MelMACCS-published-source-term.inp"), doe = fixture("MACCS2-DOE-published-dispersion.inp"), cs = fixture("NNDC-ENSDF-Cs137-decay.txt");
+const mel = fixture("MelMACCS-published-source-term.inp");
 describe("Published transport input files", () => {
-  it("preserves MelMACCS bin velocities, fractions and flags separately from OpenRC settings", () => {
-    const data = parseRcDeposition(mel), source = parseRcSource(mel), settings = effectiveTransportSettings(source, undefined, data);
+  it("reads the MelMACCS bin velocities, fractions and flags and gives one velocity for each group that deposits", () => {
+    const data = parseRcDeposition(mel), source = parseRcSource(mel), velocities = fileGroupVelocities(source, data);
     expect(data.velocities).toHaveLength(10); expect(data.groups).toHaveLength(10);
     expect(data.velocities[0]).toBe(0.00078771);
     expect(data.groups[0]).toMatchObject({ name: "Xe", wet: false, dry: false });
     expect(data.groups[1].fractions.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 2);
-    expect(settings.groupVelocities[0]).toMatchObject({ velocity: 0, basis: "noble_gas" });
-    expect(settings.groupVelocities[1]).toMatchObject({ name: "Cs", basis: "source_file" });
-    expect(settings.groupVelocities[1].velocity).toBeCloseTo(data.groups[1].fractions.reduce((sum, fraction, index) => sum + fraction * data.velocities[index], 0));
+    expect(velocities.map(entry => entry.name)).toEqual(["Cs", "Ba", "I", "Te", "Ru", "Mo", "Ce", "La", "U"]);
+    expect(velocities[0].groupId).toBe(2);
+    expect(velocities[0].velocity).toBeCloseTo(data.groups[1].fractions.reduce((sum, fraction, index) => sum + fraction * data.velocities[index], 0));
+    expect(RcTransportSettingsSchema.safeParse({ decayMode: "parent", groupVelocities: velocities }).success).toBe(true);
     expect(depositionMatchesSource(data, source)).toBe(true);
     source.groups[1].name = "Changed";
     expect(depositionMatchesSource(data, source)).toBe(false);
@@ -25,74 +29,54 @@ describe("Published transport input files", () => {
     expect(() => parseRcDeposition(mel + "\nDDVDEPOS001 1")).toThrow("Duplicate");
     expect(() => parseRcDeposition(mel + "\nRDPSDIST099 1")).toThrow("unknown");
   });
-  it("reads the six published power-law rows without applying them to OpenRC", () => {
-    const data = parseRcDispersionReference(doe);
-    expect(data.sigmaYA).toHaveLength(6); expect(data.sidewaysScale).toBe(1); expect(data.verticalScale).toBe(1.27);
-    expect(() => parseRcDispersionReference(doe.replace(/NUM_DIST001\s+0/, "NUM_DIST001 1"))).toThrow("power-law");
-    expect(() => parseRcDispersionReference(doe.replace(/^DPCZSIGA001.*\r?\n/m, ""))).toThrow();
-  });
-  it("reads Cs-137 parent, daughter levels and raw normalization without counting Ba-137m as a ground parent", () => {
-    const records = parseRcDecay(cs);
-    expect(records).toHaveLength(1);
-    expect(records[0].parent).toMatchObject({ nuclide: "Cs-137", halfLife: "30.08 Y", ground: true, daughter: "Ba-137", levelCount: 3 });
-    expect(records[0].normalization).toHaveLength(2);
-    expect(records[0].levels.some(l => l.halfLife === "2.552 M" && l.betaFeeding === "94.7")).toBe(true);
-    const coverage = decayCoverage({ revision: 1, categories: [], decayFiles: [{ file: {} as never, parents: records.map(r => r.parent) }] }, parseRcSource(mel));
-    expect(coverage.found).toEqual(["Cs-137"]); expect(coverage.total).toBe(69);
-    expect(coverage.missing).toContain("Ba-137m");
-    expect(() => parseRcDecay("not ENSDF")).toThrow();
-  });
-  it("reads full mass-chain files and preserves multiple P records within one dataset", () => {
-    const records = parseRcDecay(fixture("NNDC-ENSDF-2023-04-03-mass-137.txt"));
-    expect(records.length).toBeGreaterThan(10);
-    expect(records.some(d => !d.parent.ground)).toBe(true);
-    expect(records.every((d, i) => d.parent.index === i && d.parent.levelCount === d.levels.length)).toBe(true);
-    const parent = cs.split(/\r?\n/).find(l => l.slice(5, 8) === "  P")!;
-    // A synthetic second parent exercises the ENSDF multi-parent record format.
-    const second = parent.slice(0, 8) + "2" + "100.0     " + parent.slice(19);
-    const multi = parseRcDecay(cs.replace(parent, parent + "\n" + second));
-    expect(multi).toHaveLength(2); expect(multi[1].parent.ground).toBe(false);
-    expect(multi[0].levels).toEqual(multi[1].levels);
-  });
-  it("retains analyst values only for matching groups and enforces zero for actual noble gases", () => {
-    const source = parseRcSource(mel), deposition = parseRcDeposition(mel), saved = effectiveTransportSettings(source, undefined, deposition);
-    saved.groupVelocities[0].velocity = 9; saved.groupVelocities[1] = { ...saved.groupVelocities[1], velocity: .006, basis: "analyst" }; saved.decayMode = "ingrowth";
-    const next = effectiveTransportSettings(source, saved);
-    expect(next.groupVelocities[0].velocity).toBe(0); expect(next.groupVelocities[1].velocity).toBe(.006); expect(next.decayMode).toBe("ingrowth");
-    source.groups[1].name = "New";
-    expect(effectiveTransportSettings(source, saved, deposition).groupVelocities[1].velocity).toBeNaN();
-    expect(effectiveTransportSettings(undefined).groupVelocities).toEqual([]);
-  });
 });
 
-describe("Deposition flags against the removal treatments", () => {
-  const data = { velocities: [0.001], groups: [{ id: 1, name: "Xe", fractions: [1], wet: false, dry: false }, { id: 2, name: "Cs", fractions: [1], wet: true, dry: true }] };
-  it("follows the removal treatments and blocks only a treatment the file cannot supply", () => {
-    expect(depositionFlagNotes({ wet: false, dry: true }, data)).toEqual([{ text: "The deposition file turns wet deposition on for 1 group, but the removal treatments exclude it. The calculation follows the removal treatments.", blocking: false }]);
-    expect(depositionFlagNotes({ wet: true, dry: true }, { ...data, groups: [data.groups[0]] })).toEqual([
-      { text: "Wet deposition is included, but the deposition file turns it off for every group.", blocking: true },
-      { text: "Dry deposition is included, but the deposition file turns it off for every group.", blocking: true },
-    ]);
-    expect(depositionFlagNotes({ wet: true, dry: true }, data)).toEqual([]);
+describe("Deposition velocities of the chemical groups", () => {
+  const source: RcSourceTermValues = {
+    groups: [{ id: 1, name: "Noble gases" }, { id: 2, name: "Cesium" }, { id: 3, name: "Iodine" }, { id: 4, name: "Spare" }],
+    inventory: [{ name: "Xe-133", activityBq: 1, group: 1 }, { name: "KR85M", activityBq: 1, group: 1 }, { name: "Cs-137", activityBq: 1, group: 2 }, { name: "131I", activityBq: 1, group: 3 }],
+    releases: [],
+  };
+  const settings: RcTransportSettings = { decayMode: "ingrowth", groupVelocities: [{ groupId: 1, name: "Noble gases", velocity: 9 }, { groupId: 2, name: "Cesium", velocity: 0.006 }, { groupId: 3, name: "Old name", velocity: 0.002 }] };
+  it("finds a noble gas group from the element of each radionuclide", () => {
+    expect(source.groups.map(group => nobleGasGroup(source, group.id))).toEqual([true, false, false, false]);
+    expect(nobleGasGroup({ ...source, inventory: [...source.inventory, { name: "Rb-88", activityBq: 1, group: 1 }] }, 1)).toBe(false);
+    expect(nobleGasGroup({ ...source, inventory: [{ name: "135Xe", activityBq: 1, group: 1 }] }, 1)).toBe(true);
   });
-});
-
-describe("Standard decay library", () => {
-  const library = parseRcDecay(fixture("NNDC-ENSDF-2023-04-03-standard-decay-library.txt"));
-  it("keeps whole decay datasets for ground states and the lowest isomer of each parent", () => {
-    expect(library).toHaveLength(86);
-    const names = decayParentNames(library.map(record => record.parent));
-    expect(names).toEqual(expect.arrayContaining(["H-3", "Na-22", "Na-24", "Ar-41", "Ag-110m", "Kr-85m", "Xe-135m", "Te-127m", "Te-129m", "Te-131m", "Ba-137m", "Pu-241", "Cm-244"]));
-    expect(library.filter(record => record.parent.nuclide === "Ag-110").map(record => [record.parent.dataset, record.parent.ground])).toEqual([["110AG B- DECAY (249.83 D)", false], ["110AG IT DECAY (249.83 D)", false]]);
-    expect(library.find(record => record.parent.nuclide === "Cs-137")?.levels.some(level => level.halfLife === "2.552 M")).toBe(true);
+  it("gives 0 for a noble gas group and the saved value only for a group with the same number and name", () => {
+    expect(source.groups.map(group => groupVelocity(source, settings, group))).toEqual([0, 0.006, undefined, undefined]);
+    expect(groupVelocityCount(source, settings)).toBe(2);
   });
-  it("covers every radionuclide of the published source term", () => {
-    const coverage = decayCoverage({ revision: 1, categories: [], decayFiles: [{ file: {} as never, parents: library.map(record => record.parent) }] }, parseRcSource(mel));
-    expect(coverage.missing).toEqual([]);
-    expect(coverage.found).toHaveLength(69);
+  it("lists only the groups that hold a radionuclide and have no velocity", () => {
+    expect(groupsWithoutVelocity(source, settings)).toEqual(["Iodine"]);
+    expect(groupsWithoutVelocity(source, { ...settings, groupVelocities: [...settings.groupVelocities, { groupId: 3, name: "Iodine", velocity: 0 }] })).toEqual([]);
+    expect(groupsWithoutVelocity(source, transportSettings(undefined))).toEqual(["Cesium", "Iodine"]);
   });
-  it("names only the lowest isomer of a parent as metastable", () => {
-    const parent = (energy: string) => ({ index: 0, nuclide: "Te-131", energy, halfLife: "1 H", ground: false, dataset: "131TE IT DECAY", daughter: "Te-131", levelCount: 0 });
-    expect(decayParentNames([parent("182.258"), parent("182.265"), parent("1940.0")])).toEqual(["Te-131m", "Te-131m"]);
+  it("gives 0 to a group whose dry deposition the file turns off and no value to a group the file cannot supply", () => {
+    const data = { velocities: [0.001, 0.01], groups: [{ id: 1, name: "Noble gases", fractions: [0, 1] }, { id: 2, name: "Cesium", fractions: [0.5, 0.5], wet: true, dry: true },
+      { id: 3, name: "Iodine", fractions: [0, 1], wet: false, dry: false }, { id: 4, name: "Spare", fractions: [1] }] };
+    expect(fileGroupVelocities(source, data)).toEqual([{ groupId: 2, name: "Cesium", velocity: 0.0055 }, { groupId: 3, name: "Iodine", velocity: 0 }]);
+  });
+  it("reads the settings of one release category and uses the parent nuclides until a decay option is saved", () => {
+    const inputs: RcTransportInputs = { revision: 3, categories: [{ categoryId: "RC-1", settings }, { categoryId: "RC-2" }] };
+    expect(transportSettings(transportCategory(inputs, "RC-1"))).toBe(settings);
+    expect(transportSettings(transportCategory(inputs, "RC-2"))).toEqual({ decayMode: "parent", groupVelocities: [] });
+    expect(transportCategory(undefined, "RC-1")).toBeUndefined();
+    expect(decayModes.map(mode => decayModeNames[mode])).toEqual(["Parent nuclides only", "Parent and daughter nuclides"]);
+  });
+  it("shows at most 8 decimal digits and keeps the exponent form of a very small value", () => {
+    expect(velocityText(undefined)).toBe("");
+    expect(velocityText(0)).toBe("0");
+    expect(velocityText(0.003)).toBe("0.003");
+    expect(velocityText(0.123456789012)).toBe("0.12345679");
+    expect(velocityText(1e-10)).toBe("1e-10");
+  });
+  it("accepts a velocity from 0 to 10 m/s and one velocity for each group", () => {
+    const parse = (groupVelocities: RcTransportSettings["groupVelocities"]): boolean => RcTransportSettingsSchema.safeParse({ decayMode: "parent", groupVelocities }).success;
+    expect(parse([{ groupId: 2, name: "Cesium", velocity: 0 }, { groupId: 3, name: "Iodine", velocity: 10 }])).toBe(true);
+    expect(parse([{ groupId: 2, name: "Cesium", velocity: -0.001 }])).toBe(false);
+    expect(parse([{ groupId: 2, name: "Cesium", velocity: 10.5 }])).toBe(false);
+    expect(parse([{ groupId: 2, name: "Cesium", velocity: 0.1 }, { groupId: 2, name: "Cesium", velocity: 0.2 }])).toBe(false);
+    expect(RcTransportInputsSchema.safeParse({ revision: 1, categories: [{ categoryId: "RC-1" }, { categoryId: "RC-1" }] }).success).toBe(false);
   });
 });

@@ -3,18 +3,17 @@ import type { RcCaseRecords } from "interfaces-mef-types/rc/case-records";
 import type {
   RcConsequenceRun,
   RcConsequenceRunDetails,
+  RcConsequenceRunDistance,
   RcConsequenceRunFile,
   RcConsequenceRunFileKind,
   RcConsequenceRunRequest,
-  RcConsequenceRunSetup,
-  RcConsequenceRunTrialOrder,
   RcConsequenceRunTrialPage,
   RcConsequenceRunTrialRow,
 } from "interfaces-mef-types/rc/consequence-runs";
+import { caseSnapshotMetrics, currentRcCase } from "interfaces-shared-types/rc-workbooks/case-records";
 import { WorkbookViewMemory } from "../../workbooks/workbookViewMemory";
-import { RcConsequenceRunsTab, RcRunJobs, useRcConsequenceRuns } from "../rcConsequenceRuns";
 import { RcQuantificationPanel } from "../rcQuantification";
-import { RcWorkbookProvider, type RcCaseActions, type RcConsequenceRunActions, type RcWorkbookData } from "../rcWorkbookContext";
+import { RcWorkbookProvider, type RcConsequenceRunActions, type RcWorkbookData } from "../rcWorkbookContext";
 
 const SNAPSHOT_ID = "00000000-0000-4000-8000-000000000002";
 const OTHER_SNAPSHOT_ID = "00000000-0000-4000-8000-000000000003";
@@ -22,37 +21,21 @@ const RUN_A = "10000000-0000-4000-8000-000000000001";
 const RUN_B = "10000000-0000-4000-8000-000000000002";
 const RUN_C = "10000000-0000-4000-8000-000000000003";
 const ENGINE = `sha256:${"0123456789abcdef".repeat(4)}`;
+const TRIAL_HEADS = ["Trial", "Stability", "Wind (m/s)", "Mixing height (m)", "Dose (Sv)", "χ/Q (s/m³)"];
 
 const file = { documentId: "00000000-0000-4000-8000-000000000001", filename: "Case-01-inputs.json", sha256: "a".repeat(64), size: 10, uploadedAt: "2026-11-12T00:00:00.000Z" };
-const snapshotMetrics = [
-  { id: "RCM-01", name: "30-day dose at the EAB", quantity: "INDIVIDUAL_DOSE", windowSeconds: 2592000, unit: "Sv", statistics: { mean: true, percentiles: [5, 50, 95], exceedanceThresholds: [0.001] } },
-  { id: "RCM-02", name: "96-hour dose by distance", quantity: "INDIVIDUAL_DOSE", windowSeconds: 345600, unit: "Sv", statistics: { mean: true, percentiles: [50, 95], exceedanceThresholds: [0.01] } },
-];
-const snapshotOf = (id: string, label: string, categoryId: string) => ({
-  id,
-  label,
-  categoryId,
-  file,
-  inputHash: (id === SNAPSHOT_ID ? "b" : "c").repeat(64),
-  createdBy: "analyst",
-  reviewItems: 2,
-  inventoryCount: 3,
-  receptorCount: 5,
-  trialCount: 24,
-  metrics: snapshotMetrics,
-});
-
-const SETUP: RcConsequenceRunSetup = {
-  snapshotId: SNAPSHOT_ID,
-  trialCount: 24,
-  heightMetres: 1.5,
-  distancesMetres: [425, 2034.344, 6000, 16518.44, 80000],
-  metrics: [
-    { id: "RCM-01", name: "30-day dose at the EAB", receptorKind: "EAB_MAXIMUM", runnable: true, reason: "" },
-    { id: "RCM-02", name: "96-hour dose by distance", receptorKind: "DISTANCE_PROFILE", runnable: true, reason: "" },
-    { id: "RCM-03", name: "Early fatality risk within 1 mile of the EAB", receptorKind: null, runnable: false, reason: "OpenRC has no health-effect model yet." },
-  ],
+const sourceTerm = {
+  revision: 1,
+  values: {
+    groups: [{ id: 1, name: "Xe" }, { id: 2, name: "Cs" }],
+    inventory: [{ name: "Xe-133", activityBq: 1e18, group: 1 }, { name: "Cs-137", activityBq: 1e17, group: 2 }],
+    releases: [{ id: 1, startSeconds: 0, durationSeconds: 3600, heightMetres: 10, fractions: [0.5, 0.1] }],
+  },
 };
+const metrics = [
+  { id: "RCM-01", name: "30-day dose at the EAB", quantity: "INDIVIDUAL_DOSE", receptor: { kind: "EAB_MAXIMUM" }, window: { seconds: 2592000, start: "RELEASE_ONSET" }, protectiveActionsCredited: false, statistics: { mean: true, percentiles: [5, 50, 95], exceedanceThresholds: [0.001] }, criterion: "", basis: "" },
+  { id: "RCM-02", name: "96-hour dose by distance", quantity: "INDIVIDUAL_DOSE", receptor: { kind: "DISTANCE_PROFILE" }, window: { seconds: 345600, start: "RELEASE_ONSET" }, protectiveActionsCredited: false, statistics: { mean: true, percentiles: [50, 95], exceedanceThresholds: [0.01] }, criterion: "", basis: "" },
+];
 
 function runOf(patch: Partial<RcConsequenceRun> = {}): RcConsequenceRun {
   return {
@@ -60,7 +43,6 @@ function runOf(patch: Partial<RcConsequenceRun> = {}): RcConsequenceRun {
     label: "Run 01",
     categoryId: "RC-1",
     snapshotId: SNAPSHOT_ID,
-    snapshotLabel: "Case 01",
     metricId: "RCM-01",
     metricName: "30-day dose at the EAB",
     unit: "Sv",
@@ -70,7 +52,6 @@ function runOf(patch: Partial<RcConsequenceRun> = {}): RcConsequenceRun {
     distancesMetres: [425],
     heightMetres: 1.5,
     trialCount: 24,
-    jobCount: 2,
     notes: [{ code: "NUCLIDES_WITHOUT_CHEMICAL_GROUP", message: "OpenRC has no chemical group for H-3 and leaves it out of the dose" }],
     status: "SUCCEEDED",
     requestedBy: "analyst",
@@ -84,111 +65,139 @@ function runOf(patch: Partial<RcConsequenceRun> = {}): RcConsequenceRun {
   };
 }
 
-const statisticsOf = (scale: number) => ({
-  mean: 0.0123 * scale,
-  percentiles: [
-    { percentile: 5, value: 0.002 * scale },
-    { percentile: 50, value: 0.01 * scale },
-    { percentile: 95, value: 0.03 * scale },
-  ],
-  exceedances: [{ threshold: 0.001, probability: 1 }],
+const waiting = (patch: Partial<RcConsequenceRun> = {}): RcConsequenceRun =>
+  runOf({ id: RUN_C, label: "Run 03", status: "QUEUED", startedAt: null, completedAt: null, engineVersion: null, progress: { completed: 0, total: 2, queuedJobs: null, workers: null }, ...patch });
+
+const running = (patch: Partial<RcConsequenceRun> = {}): RcConsequenceRun =>
+  runOf({ id: RUN_B, label: "Run 02", status: "RUNNING", completedAt: null, engineVersion: null, progress: { completed: 1, total: 3, queuedJobs: 0, workers: 2 }, ...patch });
+
+const failed = (patch: Partial<RcConsequenceRun> = {}): RcConsequenceRun =>
+  runOf({ status: "FAILED", engineVersion: null, failure: { kind: "SOLVER_ERROR", code: "OPENRC_INVALID_VALUE", message: "[meteorology] wind_speed_m_s must be > 0" }, ...patch });
+
+const byDistance = (patch: Partial<RcConsequenceRun> = {}): RcConsequenceRun =>
+  runOf({
+    metricId: "RCM-02",
+    metricName: "96-hour dose by distance",
+    receptorKind: "DISTANCE_PROFILE",
+    windowSeconds: 345600,
+    statistics: { mean: true, percentiles: [50, 95], exceedanceThresholds: [0.01] },
+    distancesMetres: [2000, 8046.7],
+    ...patch,
+  });
+
+const boundaryDistance: RcConsequenceRunDistance = {
+  distanceMetres: 425,
+  statistics: {
+    mean: 0.0123,
+    percentiles: [{ percentile: 5, value: 0.002 }, { percentile: 50, value: 0.01 }, { percentile: 95, value: 0.03 }],
+    exceedances: [{ threshold: 0.001, probability: 1 }],
+  },
+  maximumSv: 0.035,
+};
+
+const pointAt = (distanceMetres: number, dose: number, patch: Partial<RcConsequenceRunDistance> = {}): RcConsequenceRunDistance => ({
+  distanceMetres,
+  statistics: { mean: dose, percentiles: [{ percentile: 50, value: dose }, { percentile: 95, value: dose }], exceedances: [{ threshold: 0.01, probability: dose > 0.01 ? 1 : 0 }] },
+  maximumSv: dose,
+  ...patch,
 });
 
-function detailsOf(run: RcConsequenceRun): RcConsequenceRunDetails {
-  return { run, result: { distances: [{ distanceMetres: 425, statistics: statisticsOf(1), minimumSv: 0.0015, maximumSv: 0.035 }] } };
-}
+const profileDistances: RcConsequenceRunDistance[] = [
+  { distanceMetres: 2000, statistics: { mean: 0.5, percentiles: [{ percentile: 50, value: 0.4 }, { percentile: 95, value: 0.9 }], exceedances: [{ threshold: 0.01, probability: 1 }] }, maximumSv: 1 },
+  { distanceMetres: 8046.7, statistics: { mean: 0.02, percentiles: [{ percentile: 50, value: 0.015 }, { percentile: 95, value: 0.04 }], exceedances: [{ threshold: 0.01, probability: 0.75 }] }, maximumSv: 0.05 },
+];
 
 const trialRow = (index: number): RcConsequenceRunTrialRow => ({
-  trialId: `D001P${String(index + 1).padStart(2, "0")}`,
-  start: `Day 1, period ${String(index + 1)}`,
-  selectionGroup: "Day 1",
+  trialId: String(index + 1),
   stabilityClass: "D",
   windSpeedMetresPerSecond: 3,
-  windTowardDegrees: 90,
   mixingHeightMetres: 1000,
-  doseSv: 0.001 * (index + 1),
+  doseSv: (24 - index) / 1000,
   dispersionSecondsPerCubicMetre: 0.00002,
 });
 
-const trialPageOf = (total: number, offset: number): RcConsequenceRunTrialPage => ({
-  distanceMetres: 425,
+const trialPageOf = (distanceMetres: number, total: number, offset: number): RcConsequenceRunTrialPage => ({
+  distanceMetres,
   total,
   offset,
   size: 10,
   rows: Array.from({ length: Math.min(10, total - offset) }, (_row, index) => trialRow(offset + index)),
 });
 
-function workbook(records?: RcCaseRecords, boundary: number | null = 425): RcWorkbookData {
+function workbook(results: object[] = [], change: (data: RcWorkbookData) => void = () => undefined): RcWorkbookData {
   const data: RcWorkbookData = JSON.parse(
     JSON.stringify({
       rc: {
-        releaseCategoryToConsequence: {
-          releaseCategoryInputs: [
-            { releaseCategory: "RC-1", releaseCharacteristics: {} },
-            { releaseCategory: "RC-2", releaseCharacteristics: {} },
-          ],
+        scope: { metrics },
+        releaseCategoryToConsequence: { releaseCategoryInputs: ["RC-1", "RC-2"].map((releaseCategory) => ({ releaseCategory, sourceTerm, releaseCharacteristics: {} })) },
+        protectiveActionParameters: { siteAndReceptors: { revision: 1, settings: { boundaryDistanceMetres: 425, receptorHeightMetres: 1.5 }, distancesMetres: [2000, 8046.7] } },
+        meteorologicalData: { weatherInputs: { revision: 1, settings: {}, model: { mode: "constant", constant: { windSpeedMetresPerSecond: 3, stabilityClass: "D", mixingHeightMetres: 1000 } } } },
+        atmosphericTransportAndDispersion: {
+          transportInputs: { revision: 1, categories: ["RC-1", "RC-2"].map((categoryId) => ({ categoryId, settings: { decayMode: "parent", groupVelocities: [{ groupId: 2, name: "Cs", velocity: 0.003 }] } })) },
         },
-        protectiveActionParameters: boundary === null ? {} : { siteAndReceptors: { revision: 1, settings: { boundaryDistanceMetres: boundary } } },
-        meteorologicalData: {},
-        atmosphericTransportAndDispersion: {},
-        dosimetry: {},
-        consequenceQuantification: { caseRecords: records },
+        consequenceQuantification: { eventSequenceConsequences: [] },
       },
       cc: {},
       nms: [],
     }),
   );
+  const copyOf = (id: string, label: string, categoryId: string) => ({ id, label, categoryId, file, inputHash: "b".repeat(64), createdBy: "analyst", metrics: caseSnapshotMetrics(currentRcCase(data.rc, categoryId)) });
+  const records: RcCaseRecords = JSON.parse(JSON.stringify({ revision: 1, snapshots: [copyOf(SNAPSHOT_ID, "Case 01", "RC-1"), copyOf(OTHER_SNAPSHOT_ID, "Case 02", "RC-2")], results }));
+  data.rc.consequenceQuantification.caseRecords = records;
+  change(data);
   return data;
 }
 
-function recordsOf(results: object[] = []): RcCaseRecords {
-  const records: RcCaseRecords = JSON.parse(
-    JSON.stringify({ revision: 1, snapshots: [snapshotOf(SNAPSHOT_ID, "Case 01", "RC-1"), snapshotOf(OTHER_SNAPSHOT_ID, "Case 02", "RC-2")], results }),
-  );
-  return records;
-}
+const valuesOfRecord = (metricId: string, distanceMetres: number) => ({
+  id: "00000000-0000-4000-8000-000000000009",
+  snapshotId: SNAPSHOT_ID,
+  categoryId: "RC-1",
+  metricId,
+  unit: "Sv",
+  version: "OpenRC 0123456789ab",
+  reference: "Run 01",
+  confirmed: true,
+  statistics: boundaryDistance.statistics,
+  file,
+  recordedBy: "analyst",
+  valueSource: "calculated",
+  calculation: { engine: "OPENRC", engineVersion: ENGINE, runId: RUN_A, runLabel: "Run 01", distanceMetres, heightMetres: 1.5, trialCount: 24 },
+});
 
-function actionsOf(runs: RcConsequenceRun[]): jest.Mocked<RcConsequenceRunActions> {
+function actionsOf(runs: RcConsequenceRun[], distances: RcConsequenceRunDistance[] = [boundaryDistance]): jest.Mocked<RcConsequenceRunActions> {
   return {
     list: jest.fn<Promise<RcConsequenceRun[]>, []>(async () => [...runs]),
-    setup: jest.fn<Promise<RcConsequenceRunSetup>, [string]>(async () => SETUP),
-    start: jest.fn<Promise<RcConsequenceRun>, [RcConsequenceRunRequest]>(async () => runOf({ id: RUN_C, label: "Run 03", status: "QUEUED", startedAt: null, completedAt: null, engineVersion: null, progress: { completed: 0, total: 2, queuedJobs: null, workers: null } })),
-    read: jest.fn<Promise<RcConsequenceRunDetails>, [string]>(async (runId) => detailsOf(runs.find((run) => run.id === runId) ?? runOf())),
-    readTrials: jest.fn<Promise<RcConsequenceRunTrialPage>, [string, number, number, RcConsequenceRunTrialOrder]>(async (_runId, _distanceIndex, offset) => trialPageOf(24, offset)),
+    start: jest.fn<Promise<RcConsequenceRun>, [RcConsequenceRunRequest]>(async ({ categoryId, metricId }) => {
+      const started = waiting({ categoryId, metricId, snapshotId: categoryId === "RC-1" ? SNAPSHOT_ID : OTHER_SNAPSHOT_ID });
+      runs.unshift(started);
+      return started;
+    }),
+    read: jest.fn<Promise<RcConsequenceRunDetails>, [string]>(async (runId) => ({ run: runs.find((run) => run.id === runId) ?? runOf(), result: { distances, nuclidesNotInDose: ["H-3"] } })),
+    readTrials: jest.fn<Promise<RcConsequenceRunTrialPage>, [string, number, number]>(async (_runId, distanceIndex, offset) => trialPageOf(distances[distanceIndex].distanceMetres, 24, offset)),
     readFile: jest.fn<Promise<RcConsequenceRunFile>, [string, RcConsequenceRunFileKind]>(async (_runId, kind) => ({
       filename: `OpenRC Run 01 ${kind}.txt`,
       text: `${kind} line 1\n${kind} line 2\n`,
     })),
-    cancel: jest.fn<Promise<RcConsequenceRun>, [string]>(async () => runOf({ status: "CANCELLED" })),
-    remove: jest.fn<Promise<void>, [string]>(async () => undefined),
-    record: jest.fn<Promise<RcCaseRecords>, [number, string, number]>(async () => recordsOf()),
+    remove: jest.fn<Promise<void>, [string]>(async (runId) => {
+      const index = runs.findIndex((run) => run.id === runId);
+      if (index >= 0) runs.splice(index, 1);
+    }),
+    record: jest.fn<Promise<void>, [string, number]>(async () => undefined),
   };
 }
 
-function Harness({ actions, categoryId = "RC-1" }: { actions: RcConsequenceRunActions; categoryId?: string }) {
-  const feed = useRcConsequenceRuns(actions);
-  return (
-    <>
-      <RcRunJobs feed={feed} />
-      <section className="rc-quantification">
-        <RcConsequenceRunsTab categoryId={categoryId} feed={feed} />
-      </section>
-    </>
-  );
-}
-
 interface ShowOptions {
-  records?: RcCaseRecords;
+  data?: RcWorkbookData;
   editable?: boolean;
-  boundary?: number | null;
-  categoryId?: string;
 }
 
 function mount(actions: RcConsequenceRunActions, options: ShowOptions = {}) {
   return render(
-    <RcWorkbookProvider data={workbook(options.records ?? recordsOf(), options.boundary)} editable={options.editable ?? true} mutateRc={jest.fn()} consequenceRuns={actions}>
-      <Harness actions={actions} categoryId={options.categoryId} />
-    </RcWorkbookProvider>,
+    <WorkbookViewMemory scope={null}>
+      <RcWorkbookProvider data={options.data ?? workbook()} editable={options.editable ?? true} mutateRc={jest.fn()} consequenceRuns={actions}>
+        <RcQuantificationPanel onOpenStep={jest.fn()} />
+      </RcWorkbookProvider>
+    </WorkbookViewMemory>,
   );
 }
 
@@ -210,20 +219,22 @@ async function show(actions: RcConsequenceRunActions, options: ShowOptions = {})
   return view;
 }
 
-const startsWith = (start: string) => (text: string): boolean => text.startsWith(start);
-
-const recordName = (name: string): boolean => name.includes("as category result");
-
-const valueOf = (label: string): string => {
-  const term = within(screen.getByLabelText("Run statistics")).getByText(label);
-  return term.nextElementSibling?.textContent ?? "";
-};
-
 const cells = (table: HTMLElement): string[][] =>
   within(table)
     .getAllByRole("row")
     .map((row) => within(row).queryAllByRole("cell").map((cell) => cell.textContent ?? ""))
     .filter((row) => row.length > 0);
+
+const heads = (table: HTMLElement): (string | null)[] => within(table).getAllByRole("columnheader").map((header) => header.textContent);
+
+const runRows = (): string[][] => cells(screen.getByRole("table", { name: "Runs" }));
+
+const valuesIn = (label: string): string[][] =>
+  Array.from(screen.getByLabelText(label).querySelectorAll("dt")).map((term) => [term.textContent ?? "", term.nextElementSibling?.textContent ?? ""]);
+
+const optionsOf = (label: string): (string | null)[] => within(screen.getByLabelText(label)).getAllByRole("option").map((option) => option.textContent);
+
+const next = (label: string): HTMLElement => within(screen.getByRole("navigation", { name: `${label} pagination` })).getByRole("button", { name: "Next" });
 
 function savedFiles(): { names: string[]; blobs: Blob[]; restore: () => void } {
   const names: string[] = [];
@@ -239,411 +250,267 @@ function savedFiles(): { names: string[]; blobs: Blob[]; restore: () => void } {
   return { names, blobs, restore: () => click.mockRestore() };
 }
 
-describe("OpenRC runs in Step 08", () => {
+describe("OpenRC runs in Step 05", () => {
   afterEach(settle);
 
-  it("offers the snapshot, the metrics OpenRC can run and the receptor of the workbook, and starts a run", async () => {
-    const runs: RcConsequenceRun[] = [];
-    const actions = actionsOf(runs);
-    actions.start.mockImplementation(async () => {
-      const started = runOf({ id: RUN_C, label: "Run 03", status: "QUEUED", startedAt: null, completedAt: null, engineVersion: null, progress: { completed: 0, total: 2, queuedJobs: null, workers: null } });
-      runs.unshift(started);
-      return started;
-    });
-    await show(actions);
-    await screen.findByRole("option", { name: "30-day dose at the EAB" });
-    expect(actions.setup).toHaveBeenCalledWith(SNAPSHOT_ID);
-    expect(within(screen.getByLabelText("Run input snapshot")).getAllByRole("option").map((option) => option.textContent)).toEqual(["Case 01 · 2 metrics · 2 review items"]);
-    const metric = screen.getByLabelText("Run consequence metric");
-    expect(metric).toHaveValue("RCM-01");
-    expect(screen.getByRole("option", { name: "Early fatality risk within 1 mile of the EAB (not in OpenRC)" })).toBeDisabled();
-    expect(screen.getByRole("option", { name: "96-hour dose by distance" })).toBeEnabled();
-    expect(screen.getByLabelText("Receptor distance source")).toHaveValue("linked");
-    expect(screen.getByRole("option", { name: "Site boundary distance, 425 m" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Typed receptor distance")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Receptor height source")).toHaveValue("linked");
-    expect(screen.getByRole("option", { name: "Step 02 receptor height, 1.5 m" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Typed receptor height")).not.toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "OpenRC runs" })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Run OpenRC" }));
-    await waitFor(() => expect(actions.start).toHaveBeenCalledWith({ snapshotId: SNAPSHOT_ID, metricId: "RCM-01", distancesMetres: [425], heightMetres: 1.5 }));
-    const list = await screen.findByRole("table", { name: "OpenRC runs" });
-    expect(cells(list)[0].slice(0, 4)).toEqual(["Run 03", "30-day dose at the EAB", "425 m", "24"]);
-    expect(cells(list)[0][5]).toBe("Queued");
-    expect(screen.getByRole("heading", { name: "Run 03 · Case 01" })).toBeInTheDocument();
-    expect(screen.getByText("Waiting for a PRAETOR worker")).toBeInTheDocument();
-  });
-
-  it("takes typed distances and a typed height, and flags text that is not a distance", async () => {
+  it("starts a run of the picked release category and metric and lists it", async () => {
     const actions = actionsOf([]);
     await show(actions);
-    await screen.findByRole("option", { name: "30-day dose at the EAB" });
-    fireEvent.change(screen.getByLabelText("Receptor distance source"), { target: { value: "typed" } });
-    const distance = screen.getByLabelText("Typed receptor distance");
-    const run = screen.getByRole("button", { name: "Run OpenRC" });
-    expect(run).toBeDisabled();
-    fireEvent.change(distance, { target: { value: "0" } });
-    expect(screen.getByText("Positive numbers only")).toBeInTheDocument();
-    fireEvent.change(distance, { target: { value: "425, 600" } });
-    expect(screen.getByText("One distance only")).toBeInTheDocument();
-    expect(run).toBeDisabled();
-    fireEvent.change(distance, { target: { value: " 600 " } });
-    expect(screen.queryByText("One distance only")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Receptor height source"), { target: { value: "typed" } });
-    expect(run).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Typed receptor height"), { target: { value: "-1" } });
-    expect(screen.getByText("Zero or more")).toBeInTheDocument();
-    expect(run).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Typed receptor height"), { target: { value: "0" } });
-    fireEvent.click(run);
-    await waitFor(() => expect(actions.start).toHaveBeenCalledWith({ snapshotId: SNAPSHOT_ID, metricId: "RCM-01", distancesMetres: [600], heightMetres: 0 }));
-
-    fireEvent.change(screen.getByLabelText("Run consequence metric"), { target: { value: "RCM-02" } });
-    const distances = screen.getByLabelText("Typed receptor distances");
-    fireEvent.change(distances, { target: { value: "1000, 2000 ,3000," } });
-    await waitFor(() => expect(run).toBeEnabled());
-    fireEvent.click(run);
-    await waitFor(() => expect(actions.start).toHaveBeenLastCalledWith({ snapshotId: SNAPSHOT_ID, metricId: "RCM-02", distancesMetres: [1000, 2000, 3000], heightMetres: 0 }));
-    fireEvent.change(distances, { target: { value: "1000, 1000" } });
-    expect(screen.getByText("Positive numbers only")).toBeInTheDocument();
-    fireEvent.change(distances, { target: { value: "1000, far" } });
-    expect(screen.getByText("Positive numbers only")).toBeInTheDocument();
-  });
-
-  it("links a dose by distance to the Step 02 distances of the snapshot, and types when the workbook has no boundary distance", async () => {
-    const actions = actionsOf([]);
-    const { unmount } = await show(actions);
-    await screen.findByRole("option", { name: "30-day dose at the EAB" });
-    fireEvent.change(screen.getByLabelText("Run consequence metric"), { target: { value: "RCM-02" } });
-    expect(screen.getByRole("option", { name: "Step 02 evaluation distances, 5 distances" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Receptor distance source")).toHaveValue("linked");
+    expect(optionsOf("Release category")).toEqual(["RC-1", "RC-2"]);
+    expect(optionsOf("Consequence metric")).toEqual(["30-day dose at the EAB", "96-hour dose by distance"]);
+    expect(screen.queryByText("Missing inputs")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Runs" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Release category"), { target: { value: "RC-2" } });
+    fireEvent.change(screen.getByLabelText("Consequence metric"), { target: { value: "RCM-02" } });
     fireEvent.click(screen.getByRole("button", { name: "Run OpenRC" }));
-    await waitFor(() => expect(actions.start).toHaveBeenCalledWith({ snapshotId: SNAPSHOT_ID, metricId: "RCM-02", distancesMetres: [425, 2034.344, 6000, 16518.44, 80000], heightMetres: 1.5 }));
-    unmount();
-
-    await show(actionsOf([]), { boundary: null });
-    await screen.findByRole("option", { name: "30-day dose at the EAB" });
-    expect(screen.getByLabelText("Receptor distance source")).toHaveValue("typed");
-    expect(screen.queryByRole("option", { name: "Site boundary distance, 425 m" })).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Typed receptor distance")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Run OpenRC" })).toBeDisabled();
+    await waitFor(() => expect(actions.start).toHaveBeenCalledWith({ categoryId: "RC-2", metricId: "RCM-02" }));
+    const list = await screen.findByRole("table", { name: "Runs" });
+    expect(heads(list)).toEqual(["Run", "Release category", "Metric", "Trials", "Status", ""]);
+    expect(cells(list)).toEqual([["Run 03", "RC-2", "96-hour dose by distance", "24", "Queued", ""]]);
+    expect(screen.queryByRole("heading", { name: "Run 03" })).not.toBeInTheDocument();
+    expect(actions.read).not.toHaveBeenCalled();
   });
 
-  it("shows the statistics the metric asks for, pages the weather trials ten at a time and records the run", async () => {
+  it("shows the statistics of the metric, pages the weather trials and gives the values of record", async () => {
     const actions = actionsOf([runOf(), runOf({ id: RUN_B, label: "Run 02", categoryId: "RC-2", snapshotId: OTHER_SNAPSHOT_ID })]);
     await show(actions);
-    const list = await screen.findByRole("table", { name: "OpenRC runs" });
-    expect(cells(list)).toHaveLength(1);
-    expect(cells(list)[0][0]).toBe("Run 01");
-    expect(cells(list)[0][5]).toBe("Finished");
-    await screen.findByLabelText("Run statistics");
+    await screen.findByRole("table", { name: "Runs" });
+    expect(runRows()).toEqual([
+      ["Run 01", "RC-1", "30-day dose at the EAB", "24", "Finished", ""],
+      ["Run 02", "RC-2", "30-day dose at the EAB", "24", "Finished", ""],
+    ]);
+    expect(screen.getByRole("heading", { name: "Run 01" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Dose at 425 m")).toBeInTheDocument();
     expect(actions.read).toHaveBeenCalledWith(RUN_A);
-    expect(screen.getByRole("heading", { name: "Run 01 · Case 01" })).toBeInTheDocument();
-    for (const label of ["Receptor distance", "Receptor height", "Exposure window", "Weather trials", "Dose"]) expect(within(screen.getByLabelText("Run statistics")).queryByText(label)).not.toBeInTheDocument();
-    expect(valueOf("Mean")).toBe("0.0123 Sv");
-    expect(valueOf("5th percentile")).toBe("0.002 Sv");
-    expect(valueOf("50th percentile")).toBe("0.01 Sv");
-    expect(valueOf("95th percentile")).toBe("0.03 Sv");
-    expect(valueOf("Chance of exceeding 0.001 Sv (100 mrem)")).toBe("100%");
-    expect(valueOf("Lowest and highest dose")).toBe("0.0015 to 0.035 Sv");
-    expect(screen.queryByRole("table", { name: "Dose by distance" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "Dose by nuclide" })).not.toBeInTheDocument();
-    expect(screen.queryByText("OpenRC has no chemical group for H-3 and leaves it out of the dose.")).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "How OpenRC treats this case" })).not.toBeInTheDocument();
+    expect(valuesIn("Dose at 425 m")).toEqual([
+      ["Mean", "0.0123 Sv"],
+      ["5th percentile", "0.002 Sv"],
+      ["50th percentile", "0.01 Sv"],
+      ["95th percentile", "0.03 Sv"],
+      ["Chance of exceeding 0.001 Sv (100 mrem)", "100%"],
+      ["Nuclides not in the dose", "H-3"],
+    ]);
+    for (const name of ["Dose by distance", "Dose by nuclide"]) expect(screen.queryByRole("table", { name })).not.toBeInTheDocument();
 
     const trials = await screen.findByRole("table", { name: "Dose by weather trial" });
-    expect(actions.readTrials).toHaveBeenCalledWith(RUN_A, 0, 0, "trial");
+    expect(actions.readTrials).toHaveBeenCalledWith(RUN_A, 0, 0);
+    expect(heads(trials)).toEqual(TRIAL_HEADS);
     expect(cells(trials)).toHaveLength(10);
-    expect(cells(trials)[0]).toEqual(["D001P01", "D", "3", "90", "1000", "0.001", "2e-5"]);
-    const pager = screen.getByRole("navigation", { name: "Weather trials pagination" });
-    expect(within(pager).getByText("Weather trials 1 to 10 of 24")).toBeInTheDocument();
-    expect(within(pager).getByRole("button", { name: "Previous" })).toBeDisabled();
-    fireEvent.click(within(pager).getByRole("button", { name: "Next" }));
-    await waitFor(() => expect(actions.readTrials).toHaveBeenLastCalledWith(RUN_A, 0, 10, "trial"));
+    expect(cells(trials)[0]).toEqual(["1", "D", "3", "1000", "0.024", "2e-5"]);
+    expect(screen.getByText("Weather trials 1 to 10 of 24")).toBeInTheDocument();
+    fireEvent.click(next("Weather trials"));
+    await waitFor(() => expect(actions.readTrials).toHaveBeenLastCalledWith(RUN_A, 0, 10));
     await screen.findByText("Weather trials 11 to 20 of 24");
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Weather trials pagination" })).getByRole("button", { name: "Next" }));
-    await waitFor(() => expect(actions.readTrials).toHaveBeenLastCalledWith(RUN_A, 0, 20, "trial"));
+    fireEvent.click(next("Weather trials"));
     await screen.findByText("Weather trials 21 to 24 of 24");
-    expect(within(screen.getByRole("navigation", { name: "Weather trials pagination" })).getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(actions.readTrials).toHaveBeenLastCalledWith(RUN_A, 0, 20);
+    expect(next("Weather trials")).toBeDisabled();
     expect(cells(screen.getByRole("table", { name: "Dose by weather trial" }))).toHaveLength(4);
-    fireEvent.change(screen.getByLabelText("Trial order"), { target: { value: "dose" } });
-    await waitFor(() => expect(actions.readTrials).toHaveBeenLastCalledWith(RUN_A, 0, 0, "dose"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Record as category result" }));
-    await waitFor(() => expect(actions.record).toHaveBeenCalledWith(1, RUN_A, 0));
-    expect(await screen.findByText("Run 01 is recorded as the category result.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use as values of record" }));
+    await waitFor(() => expect(actions.record).toHaveBeenCalledWith(RUN_A, 0));
   });
 
   it("shows a newly started run in place of the run that was picked before", async () => {
-    const runs: RcConsequenceRun[] = [runOf({ id: RUN_B, label: "Run 02" }), runOf()];
-    const actions = actionsOf(runs);
-    actions.start.mockImplementation(async () => {
-      const started = runOf({ id: RUN_C, label: "Run 03", status: "QUEUED", startedAt: null, completedAt: null, engineVersion: null, progress: { completed: 0, total: 2, queuedJobs: null, workers: null } });
-      runs.unshift(started);
-      return started;
-    });
+    const actions = actionsOf([runOf({ id: RUN_B, label: "Run 02" }), runOf()]);
     await show(actions);
-    fireEvent.click(within(await screen.findByRole("table", { name: "OpenRC runs" })).getByRole("button", { name: "Run 01" }));
-    expect(await screen.findByRole("heading", { name: "Run 01 · Case 01" })).toBeInTheDocument();
-    await screen.findByRole("option", { name: "30-day dose at the EAB" });
+    fireEvent.click(await screen.findByRole("button", { name: "Run 01" }));
+    expect(await screen.findByRole("heading", { name: "Run 01" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Run OpenRC" }));
-    expect(await screen.findByRole("heading", { name: "Run 03 · Case 01" })).toBeInTheDocument();
-    expect(within(screen.getByRole("table", { name: "OpenRC runs" })).getByRole("button", { name: "Run 03" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(screen.getByRole("table", { name: "OpenRC runs" })).getByRole("button", { name: "Run 01" })).toHaveAttribute("aria-pressed", "false");
+    expect(await screen.findByRole("button", { name: "Run 03" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Run 01" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("heading", { name: "Run 01" })).not.toBeInTheDocument();
   });
 
-  it("marks a run that is already the category result", async () => {
-    const recorded = { id: "00000000-0000-4000-8000-000000000009", snapshotId: SNAPSHOT_ID, categoryId: "RC-1", metricId: "RCM-01", unit: "Sv", version: "OpenRC 0123456789ab", reference: "Run 01", confirmed: true,
-      statistics: statisticsOf(1), file, recordedBy: "analyst", valueSource: "calculated",
-      calculation: { engine: "OPENRC", engineVersion: ENGINE, runId: RUN_A, runLabel: "Run 01", distanceMetres: 425, heightMetres: 1.5, trialCount: 24 } };
+  it("marks the run that gives the values of record and asks before it removes that run", async () => {
     const actions = actionsOf([runOf()]);
-    await show(actions, { records: recordsOf([recorded]) });
-    const list = await screen.findByRole("table", { name: "OpenRC runs" });
-    expect(cells(list)[0][5]).toBe("Finished, recorded");
-    expect(await screen.findByRole("button", { name: "Recorded as category result" })).toBeDisabled();
+    await show(actions, { data: workbook([valuesOfRecord("RCM-01", 425)]) });
+    await screen.findByRole("table", { name: "Runs" });
+    expect(runRows()).toEqual([["Run 01", "RC-1", "30-day dose at the EAB", "24", "Values of record", ""]]);
+    expect(screen.getByRole("button", { name: "Values of record" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Run 01" }));
+    expect(screen.getByText("Remove the values of record?")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.queryByText("Remove the values of record?")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove Run 01" })).toHaveFocus();
+    expect(actions.remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Run 01" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(actions.remove).toHaveBeenCalledWith(RUN_A));
   });
 
-  it("shows one weather trial as a point with its nuclides", async () => {
+  it("says when an input changed after the run", async () => {
+    const changed = workbook([], (data) => {
+      const site = data.rc.protectiveActionParameters.siteAndReceptors;
+      if (site !== undefined) site.settings.boundaryDistanceMetres = 500;
+    });
+    await show(actionsOf([runOf(), byDistance({ id: RUN_B, label: "Run 02" })]), { data: changed });
+    await screen.findByRole("table", { name: "Runs" });
+    expect(runRows().map((row) => row[4])).toEqual(["Finished · inputs changed", "Finished"]);
+  });
+
+  it("shows one weather trial as one dose with its nuclides", async () => {
+    const nuclideDoses = [{ nuclide: "I-131", doseSv: 0.015 }, { nuclide: "Cs-137", doseSv: 0.005 }];
     const single = runOf({ trialCount: 1 });
     const actions = actionsOf([single]);
     actions.read.mockResolvedValue({
       run: single,
       result: {
-        missingDoseCoefficients: ["Nb-97m"],
-        distances: [{
-          distanceMetres: 425,
-          statistics: { mean: 0.02, percentiles: [{ percentile: 5, value: 0.02 }, { percentile: 50, value: 0.02 }, { percentile: 95, value: 0.02 }], exceedances: [{ threshold: 0.001, probability: 1 }] },
-          minimumSv: 0.02,
-          maximumSv: 0.02,
-          groundDepositionBqPerSquareMetre: 123456,
-          nuclideDoses: [{ nuclide: "I-131", doseSv: 0.015 }, { nuclide: "Cs-137", doseSv: 0.005 }],
-        }],
+        distances: [pointAt(425, 0.02, { groundDepositionBqPerSquareMetre: 123456, dispersionSecondsPerCubicMetre: 0.00002, nuclideDoses })],
+        nuclidesNotInDose: ["Co-58", "Nb-97m"],
       },
     });
-    actions.readTrials.mockResolvedValue(trialPageOf(1, 0));
     await show(actions);
-    await screen.findByLabelText("Run statistics");
-    expect(valueOf("Dose")).toBe("0.02 Sv");
-    expect(valueOf("Ground deposition")).toBe("123500 Bq/m²");
-    for (const label of ["Mean", "5th percentile", "50th percentile", "95th percentile", "Chance of exceeding 0.001 Sv (100 mrem)", "Lowest and highest dose", "No dose coefficients for", "Nb-97m"]) expect(screen.queryByText(label)).not.toBeInTheDocument();
-    expect(within(screen.getByLabelText("Run statistics")).queryByText("Receptor height")).not.toBeInTheDocument();
-    expect(cells(screen.getByRole("table", { name: "Dose by nuclide" }))).toEqual([
+    expect(await screen.findByLabelText("Dose at 425 m")).toBeInTheDocument();
+    expect(valuesIn("Dose at 425 m")).toEqual([
+      ["Dose", "0.02 Sv"],
+      ["Ground deposition", "123500 Bq/m²"],
+      ["χ/Q", "2e-5 s/m³"],
+      ["Nuclides not in the dose", "Co-58, Nb-97m"],
+    ]);
+    const nuclides = screen.getByRole("table", { name: "Dose by nuclide" });
+    expect(heads(nuclides)).toEqual(["Nuclide", "Dose (Sv)", "Share (%)"]);
+    expect(cells(nuclides)).toEqual([
       ["I-131", "0.015", "75"],
       ["Cs-137", "0.005", "25"],
     ]);
-    const trial = await screen.findByRole("table", { name: "Weather trial" });
-    expect(within(trial).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Trial", "Stability", "Wind (m/s)", "Toward (°)", "Mixing height (m)", "χ/Q (s/m³)"]);
-    expect(cells(trial)).toEqual([["D001P01", "D", "3", "90", "1000", "2e-5"]]);
-    expect(screen.queryByLabelText("Trial order")).not.toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Weather trials pagination" })).not.toBeInTheDocument();
+    expect(actions.readTrials).not.toHaveBeenCalled();
+    expect(screen.queryByRole("table", { name: "Dose by weather trial" })).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Nuclides pagination" })).not.toBeInTheDocument();
   });
 
-  it("pages the nuclides of one weather trial ten at a time", async () => {
-    const single = runOf({ trialCount: 1 });
-    const actions = actionsOf([single]);
+  it("pages the nuclides ten at a time", async () => {
     const nuclideDoses = Array.from({ length: 12 }, (_nuclide, index) => ({ nuclide: `N-${String(index + 1)}`, doseSv: 12 - index }));
-    actions.read.mockResolvedValue({
-      run: single,
-      result: {
-        distances: [{
-          distanceMetres: 425,
-          statistics: { mean: 78, percentiles: [{ percentile: 5, value: 78 }, { percentile: 50, value: 78 }, { percentile: 95, value: 78 }], exceedances: [{ threshold: 0.001, probability: 1 }] },
-          minimumSv: 78,
-          maximumSv: 78,
-          nuclideDoses,
-        }],
-      },
-    });
-    actions.readTrials.mockResolvedValue(trialPageOf(1, 0));
+    const actions = actionsOf([runOf({ trialCount: 1 })], [pointAt(425, 78, { nuclideDoses })]);
     await show(actions);
     const table = await screen.findByRole("table", { name: "Dose by nuclide" });
     expect(cells(table).map((row) => row[0])).toEqual(nuclideDoses.slice(0, 10).map((entry) => entry.nuclide));
-    const pager = screen.getByRole("navigation", { name: "Nuclides pagination" });
-    expect(within(pager).getByText("Nuclides 1 to 10 of 12")).toBeInTheDocument();
-    fireEvent.click(within(pager).getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Nuclides 1 to 10 of 12")).toBeInTheDocument();
+    fireEvent.click(next("Nuclides"));
     expect(cells(screen.getByRole("table", { name: "Dose by nuclide" }))).toEqual([
       ["N-11", "2", "2.564"],
       ["N-12", "1", "1.282"],
     ]);
   });
 
-  it("shows a dose by distance, follows the picked distance and records at that distance", async () => {
-    const profile = runOf({ metricId: "RCM-02", metricName: "96-hour dose by distance", receptorKind: "DISTANCE_PROFILE", windowSeconds: 345600, statistics: { mean: true, percentiles: [50, 95], exceedanceThresholds: [0.01] }, distancesMetres: [2000, 8046.7], jobCount: 6, notes: [] });
-    const actions = actionsOf([profile]);
-    actions.read.mockResolvedValue({
-      run: profile,
-      result: {
-        distances: [
-          { distanceMetres: 2000, statistics: { mean: 0.5, percentiles: [{ percentile: 50, value: 0.4 }, { percentile: 95, value: 0.9 }], exceedances: [{ threshold: 0.01, probability: 1 }] }, minimumSv: 0.1, maximumSv: 1 },
-          { distanceMetres: 8046.7, statistics: { mean: 0.02, percentiles: [{ percentile: 50, value: 0.015 }, { percentile: 95, value: 0.04 }], exceedances: [{ threshold: 0.01, probability: 0.75 }] }, minimumSv: 0.004, maximumSv: 0.05 },
-        ],
-      },
-    });
+  it("shows a dose by distance and gives the values of record at the picked distance", async () => {
+    const actions = actionsOf([byDistance()], profileDistances);
     await show(actions);
     const table = await screen.findByRole("table", { name: "Dose by distance" });
-    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Distance", "Mean (Sv)", "50th percentile (Sv)", "95th percentile (Sv)", "Chance of exceeding 0.01 Sv"]);
+    expect(heads(table)).toEqual(["Distance", "Mean (Sv)", "50th percentile (Sv)", "95th percentile (Sv)", "Chance of exceeding 0.01 Sv"]);
     expect(cells(table)).toEqual([
       ["2000 m", "0.5", "0.4", "0.9", "100%"],
       ["8046.7 m", "0.02", "0.015", "0.04", "75%"],
     ]);
-    expect(valueOf("Lowest and highest dose")).toBe("0.1 to 1 Sv");
-    for (const label of ["Receptor distance", "Receptor height", "Exposure window", "Mean", "50th percentile", "Chance of exceeding 0.01 Sv (1 rem)"]) expect(within(screen.getByLabelText("Run statistics")).queryByText(label)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Record as category result at 2000 m" })).toBeEnabled();
-    await waitFor(() => expect(actions.readTrials).toHaveBeenCalledWith(RUN_A, 0, 0, "trial"));
+    expect(within(table).getByRole("button", { name: "2000 m" })).toHaveAttribute("aria-pressed", "true");
+    expect(valuesIn("Values of the run")).toEqual([["Nuclides not in the dose", "H-3"]]);
+    expect(screen.getByRole("button", { name: "Use as values of record at 2000 m" })).toBeEnabled();
+    expect(await screen.findByRole("table", { name: "Dose by weather trial at 2000 m" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Distances pagination" })).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Receptor distance of the run"), { target: { value: "1" } });
-    await waitFor(() => expect(actions.readTrials).toHaveBeenLastCalledWith(RUN_A, 1, 0, "trial"));
-    expect(valueOf("Lowest and highest dose")).toBe("0.004 to 0.05 Sv");
-    fireEvent.click(screen.getByRole("button", { name: "Record as category result at 8046.7 m" }));
-    await waitFor(() => expect(actions.record).toHaveBeenCalledWith(1, RUN_A, 1));
-    expect(screen.queryByRole("navigation", { name: "Dose by distance pagination" })).not.toBeInTheDocument();
+    fireEvent.click(within(table).getByRole("button", { name: "8046.7 m" }));
+    expect(within(table).getByRole("button", { name: "8046.7 m" })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("table", { name: "Dose by weather trial at 8046.7 m" })).toBeInTheDocument();
+    expect(actions.readTrials).toHaveBeenLastCalledWith(RUN_A, 1, 0);
+    fireEvent.click(screen.getByRole("button", { name: "Use as values of record at 8046.7 m" }));
+    await waitFor(() => expect(actions.record).toHaveBeenCalledWith(RUN_A, 1));
   });
 
-  it("pages a dose by distance ten distances at a time", async () => {
+  it("opens the distance of the values of record and offers the other distances", async () => {
+    await show(actionsOf([byDistance()], profileDistances), { data: workbook([valuesOfRecord("RCM-02", 8046.7)]) });
+    const table = await screen.findByRole("table", { name: "Dose by distance" });
+    expect(within(table).getByRole("button", { name: "8046.7 m" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Values of record" })).toBeDisabled();
+    fireEvent.click(within(table).getByRole("button", { name: "2000 m" }));
+    expect(screen.getByRole("button", { name: "Use as values of record at 2000 m" })).toBeEnabled();
+  });
+
+  it("pages the distances ten at a time", async () => {
     const distancesMetres = Array.from({ length: 12 }, (_distance, index) => 1000 * (index + 1));
-    const profile = runOf({ metricId: "RCM-02", metricName: "96-hour dose by distance", receptorKind: "DISTANCE_PROFILE", windowSeconds: 345600, statistics: { mean: true, percentiles: [50, 95], exceedanceThresholds: [0.01] }, distancesMetres, jobCount: 24, notes: [] });
-    const actions = actionsOf([profile]);
-    actions.read.mockResolvedValue({
-      run: profile,
-      result: {
-        distances: distancesMetres.map((distanceMetres, index) => ({
-          distanceMetres,
-          statistics: { mean: 12 - index, percentiles: [{ percentile: 50, value: 11 - index }, { percentile: 95, value: 13 - index }], exceedances: [{ threshold: 0.01, probability: 1 }] },
-          minimumSv: 1,
-          maximumSv: 20,
-        })),
-      },
-    });
-    await show(actions);
+    const distances = distancesMetres.map((distanceMetres, index) => ({ ...profileDistances[0], distanceMetres, statistics: { mean: 12 - index, percentiles: [{ percentile: 50, value: 11 - index }], exceedances: [] } }));
+    await show(actionsOf([byDistance({ distancesMetres })], distances));
     const table = await screen.findByRole("table", { name: "Dose by distance" });
-    expect(cells(table).map((row) => row[0])).toEqual(distancesMetres.slice(0, 10).map((distance) => `${String(distance)} m`));
-    const pager = screen.getByRole("navigation", { name: "Dose by distance pagination" });
-    expect(within(pager).getByText("Distances 1 to 10 of 12")).toBeInTheDocument();
-    expect(within(pager).getByRole("button", { name: "Previous" })).toBeDisabled();
-    fireEvent.click(within(pager).getByRole("button", { name: "Next" }));
+    const firstPage = distancesMetres.slice(0, 10).map((distance) => `${String(distance)} m`);
+    expect(cells(table).map((row) => row[0])).toEqual(firstPage);
+    expect(screen.getByText("Distances 1 to 10 of 12")).toBeInTheDocument();
+    fireEvent.click(next("Distances"));
     expect(cells(screen.getByRole("table", { name: "Dose by distance" }))).toEqual([
-      ["11000 m", "2", "1", "3", "100%"],
-      ["12000 m", "1", "0", "2", "100%"],
+      ["11000 m", "2", "1"],
+      ["12000 m", "1", "0"],
     ]);
-    expect(within(screen.getByRole("navigation", { name: "Dose by distance pagination" })).getByText("Distances 11 to 12 of 12")).toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Dose by distance pagination" })).getByRole("button", { name: "Previous" }));
-    expect(cells(screen.getByRole("table", { name: "Dose by distance" })).map((row) => row[0])).toEqual(distancesMetres.slice(0, 10).map((distance) => `${String(distance)} m`));
-    expect(within(screen.getByLabelText("Receptor distance of the run")).getAllByRole("option")).toHaveLength(12);
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Distances pagination" })).getByRole("button", { name: "Previous" }));
+    expect(cells(screen.getByRole("table", { name: "Dose by distance" })).map((row) => row[0])).toEqual(firstPage);
   });
 
-  it("shows a dose by distance of one weather trial as points", async () => {
-    const profile = runOf({ metricId: "RCM-02", metricName: "96-hour dose by distance", receptorKind: "DISTANCE_PROFILE", windowSeconds: 345600, statistics: { mean: true, percentiles: [50, 95], exceedanceThresholds: [0.01] }, distancesMetres: [2000, 8046.7], trialCount: 1, notes: [] });
-    const actions = actionsOf([profile]);
-    actions.read.mockResolvedValue({
-      run: profile,
-      result: {
-        distances: [
-          { distanceMetres: 2000, statistics: { mean: 0.5, percentiles: [{ percentile: 50, value: 0.5 }, { percentile: 95, value: 0.5 }], exceedances: [{ threshold: 0.01, probability: 1 }] }, minimumSv: 0.5, maximumSv: 0.5 },
-          { distanceMetres: 8046.7, statistics: { mean: 0.002, percentiles: [{ percentile: 50, value: 0.002 }, { percentile: 95, value: 0.002 }], exceedances: [{ threshold: 0.01, probability: 0 }] }, minimumSv: 0.002, maximumSv: 0.002, groundDepositionBqPerSquareMetre: 4200 },
-        ],
-      },
-    });
-    actions.readTrials.mockResolvedValue(trialPageOf(1, 0));
+  it("shows a dose by distance of one weather trial with the nuclides of the picked distance", async () => {
+    const distances = [
+      pointAt(2000, 0.5, { nuclideDoses: [{ nuclide: "I-131", doseSv: 0.5 }] }),
+      pointAt(8046.7, 0.002, { groundDepositionBqPerSquareMetre: 4200, nuclideDoses: [{ nuclide: "Cs-137", doseSv: 0.002 }] }),
+    ];
+    const actions = actionsOf([byDistance({ trialCount: 1 })], distances);
     await show(actions);
     const table = await screen.findByRole("table", { name: "Dose by distance" });
-    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Distance", "Dose (Sv)"]);
+    expect(heads(table)).toEqual(["Distance", "Dose (Sv)", "Ground deposition (Bq/m²)"]);
     expect(cells(table)).toEqual([
-      ["2000 m", "0.5"],
-      ["8046.7 m", "0.002"],
+      ["2000 m", "0.5", "—"],
+      ["8046.7 m", "0.002", "4200"],
     ]);
-    expect(screen.queryByLabelText("Run statistics")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Receptor distance of the run"), { target: { value: "1" } });
-    await waitFor(() => expect(actions.readTrials).toHaveBeenLastCalledWith(RUN_A, 1, 0, "trial"));
-    expect(valueOf("Ground deposition")).toBe("4200 Bq/m²");
-    for (const label of ["Dose", "Mean", "50th percentile", "95th percentile", "Receptor height"]) expect(within(screen.getByLabelText("Run statistics")).queryByText(label)).not.toBeInTheDocument();
+    expect(cells(screen.getByRole("table", { name: "Dose by nuclide at 2000 m" }))).toEqual([["I-131", "0.5", "100"]]);
+    fireEvent.click(within(table).getByRole("button", { name: "8046.7 m" }));
+    expect(cells(screen.getByRole("table", { name: "Dose by nuclide at 8046.7 m" }))).toEqual([["Cs-137", "0.002", "100"]]);
+    expect(actions.readTrials).not.toHaveBeenCalled();
   });
 
-  it("reports a running job on the status button and cancels it after a confirmation", async () => {
-    const running = runOf({ id: RUN_B, label: "Run 02", metricId: "RCM-02", metricName: "96-hour dose by distance", status: "RUNNING", completedAt: null, engineVersion: null, jobCount: 3, progress: { completed: 1, total: 3, queuedJobs: 0, workers: 2 } });
-    const actions = actionsOf([running, runOf()]);
+  it("shows the progress of a running run and removes it with the minus sign", async () => {
+    const actions = actionsOf([running(), runOf()]);
     await show(actions);
-    const button = await screen.findByRole("button", { name: "1 running" });
-    expect(screen.getByText("Running · 1 of 3 jobs done · 2 workers")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: recordName })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Download engine output" })).not.toBeInTheDocument();
-    fireEvent.click(button);
-    const panel = screen.getByRole("dialog", { name: "Running jobs" });
-    expect(within(panel).getByText("Run 02 · RC-1 · 96-hour dose by distance")).toBeInTheDocument();
-    expect(within(panel).getByText(startsWith("Running · 1 of 3 jobs done · 2 workers · "))).toBeInTheDocument();
-    fireEvent.click(within(panel).getByRole("button", { name: "Cancel Run 02" }));
-    expect(actions.cancel).not.toHaveBeenCalled();
-    const confirm = screen.getByRole("alertdialog");
-    expect(within(confirm).getByText("Stop this run?")).toBeInTheDocument();
-    fireEvent.click(within(confirm).getByRole("button", { name: "Stop run" }));
-    await waitFor(() => expect(actions.cancel).toHaveBeenCalledWith(RUN_B));
-
-    fireEvent.click(screen.getByRole("button", { name: "Cancel run" }));
-    await waitFor(() => expect(actions.cancel).toHaveBeenCalledTimes(2));
-  });
-
-  it("says when no PRAETOR worker is connected and counts queued jobs on the status button", async () => {
-    const waiting = runOf({ id: RUN_B, label: "Run 02", status: "QUEUED", startedAt: null, completedAt: null, engineVersion: null, progress: { completed: 0, total: 2, queuedJobs: 2, workers: 0 } });
-    const queued = runOf({ id: RUN_C, label: "Run 03", categoryId: "RC-2", snapshotId: OTHER_SNAPSHOT_ID, status: "QUEUED", startedAt: null, completedAt: null, engineVersion: null, progress: { completed: 0, total: 1, queuedJobs: 3, workers: 1 } });
-    await show(actionsOf([queued, waiting]));
-    expect(await screen.findByRole("button", { name: "2 queued" })).toBeEnabled();
-    expect(screen.getByText("Waiting. No PRAETOR worker is connected, so nothing can run until one starts.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "2 queued" }));
-    await settle();
-    expect(within(screen.getByRole("dialog", { name: "Running jobs" })).getByText(startsWith("Waiting for a PRAETOR worker · 3 jobs in the queue · 1 worker · "))).toBeInTheDocument();
+    await screen.findByRole("table", { name: "Runs" });
+    expect(runRows().map((row) => [row[0], row[4]])).toEqual([["Run 02", "Running · 33%"], ["Run 01", "Finished"]]);
+    expect(screen.queryByRole("heading", { name: "Run 02" })).not.toBeInTheDocument();
+    expect(screen.queryByText((text) => text.toLowerCase().includes("worker"))).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Run 02" }));
+    await waitFor(() => expect(actions.remove).toHaveBeenCalledWith(RUN_B));
+    await waitFor(() => expect(runRows().map((row) => row[0])).toEqual(["Run 01"]));
   });
 
   it("shows why a run failed, downloads its engine input and removes it", async () => {
-    const failed = runOf({ status: "FAILED", engineVersion: null, failure: { kind: "SOLVER_ERROR", code: "OPENRC_INVALID_VALUE", message: "[meteorology] wind_speed_m_s must be > 0" } });
-    const actions = actionsOf([failed]);
+    const actions = actionsOf([failed()]);
     await show(actions);
-    expect(await screen.findByText("[meteorology] wind_speed_m_s must be > 0")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "No jobs running" })).toBeDisabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("[meteorology] wind_speed_m_s must be > 0");
+    expect(runRows()[0][4]).toBe("Failed");
     expect(actions.read).not.toHaveBeenCalled();
-    expect(screen.queryByLabelText("Run statistics")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: recordName })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Download engine output" })).not.toBeInTheDocument();
+    for (const name of ["Use as values of record", "Download engine output"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     const saved = savedFiles();
     fireEvent.click(screen.getByRole("button", { name: "Download engine input" }));
     await waitFor(() => expect(saved.names).toEqual(["OpenRC Run 01 input.txt"]));
     expect(actions.readFile).toHaveBeenCalledWith(RUN_A, "input");
     expect(saved.blobs.map((blob) => [blob.type, blob.size])).toEqual([["text/plain;charset=utf-8", 26]]);
-    expect(screen.queryByText("input line 1")).not.toBeInTheDocument();
     saved.restore();
-    fireEvent.click(screen.getByRole("button", { name: "Remove run" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Run 01" }));
     await waitFor(() => expect(actions.remove).toHaveBeenCalledWith(RUN_A));
+    await waitFor(() => expect(screen.queryByRole("table", { name: "Runs" })).not.toBeInTheDocument());
   });
 
   it("pages the runs ten at a time and goes back to the last page with runs when the list gets shorter", async () => {
-    const runs = Array.from({ length: 11 }, (_run, index) =>
-      runOf({
-        id: `20000000-0000-4000-8000-0000000000${String(index + 10)}`,
-        label: `Run ${String(11 - index).padStart(2, "0")}`,
-        status: "FAILED",
-        engineVersion: null,
-        failure: { kind: "SOLVER_ERROR", code: "OPENRC_INVALID_VALUE", message: "[meteorology] wind_speed_m_s must be > 0" },
-      }),
-    );
+    const runs = Array.from({ length: 11 }, (_run, index) => failed({ id: `20000000-0000-4000-8000-0000000000${String(index + 10)}`, label: `Run ${String(11 - index).padStart(2, "0")}` }));
+    const firstPage = runs.slice(0, 10).map((run) => run.label), oldest = runs[10].id;
     const actions = actionsOf(runs);
     await show(actions);
-    const list = await screen.findByRole("table", { name: "OpenRC runs" });
-    expect(cells(list).map((row) => row[0])).toEqual(runs.slice(0, 10).map((run) => run.label));
-    const pager = screen.getByRole("navigation", { name: "OpenRC runs pagination" });
-    expect(within(pager).getByText("Runs 1 to 10 of 11")).toBeInTheDocument();
-    fireEvent.click(within(pager).getByRole("button", { name: "Next" }));
-    expect(cells(screen.getByRole("table", { name: "OpenRC runs" })).map((row) => row[0])).toEqual(["Run 01"]);
-    fireEvent.click(screen.getByRole("button", { name: "Run 01" }));
-    actions.list.mockResolvedValue(runs.slice(0, 10));
-    fireEvent.click(screen.getByRole("button", { name: "Remove run" }));
-    await waitFor(() => expect(actions.remove).toHaveBeenCalledWith(runs[10].id));
-    await waitFor(() => expect(cells(screen.getByRole("table", { name: "OpenRC runs" })).map((row) => row[0])).toEqual(runs.slice(0, 10).map((run) => run.label)));
-    expect(screen.queryByRole("navigation", { name: "OpenRC runs pagination" })).not.toBeInTheDocument();
+    await screen.findByRole("table", { name: "Runs" });
+    expect(runRows().map((row) => row[0])).toEqual(firstPage);
+    expect(screen.getByText("Runs 1 to 10 of 11")).toBeInTheDocument();
+    fireEvent.click(next("Runs"));
+    expect(runRows().map((row) => row[0])).toEqual(["Run 01"]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Run 01" }));
+    await waitFor(() => expect(actions.remove).toHaveBeenCalledWith(oldest));
+    await waitFor(() => expect(runRows().map((row) => row[0])).toEqual(firstPage));
+    expect(screen.queryByRole("navigation", { name: "Runs pagination" })).not.toBeInTheDocument();
   });
 
-  it("downloads the engine output of a finished run and shows the message of a refused start", async () => {
+  it("downloads both engine files of a finished run and shows the message of a refused start", async () => {
     const actions = actionsOf([runOf()]);
-    actions.start.mockRejectedValue(new Error("Release category 'RC-1' has no saved deposition velocities and decay mode"));
+    actions.start.mockRejectedValue(new Error("Enter the missing inputs: 02. Receptors (EAB distance)."));
     await show(actions);
     const saved = savedFiles();
     fireEvent.click(await screen.findByRole("button", { name: "Download engine output" }));
@@ -653,40 +520,36 @@ describe("OpenRC runs in Step 08", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download engine input" }));
     await waitFor(() => expect(saved.names).toEqual(["OpenRC Run 01 output.txt", "OpenRC Run 01 input.txt"]));
     saved.restore();
-    await screen.findByRole("option", { name: "30-day dose at the EAB" });
     fireEvent.click(screen.getByRole("button", { name: "Run OpenRC" }));
-    const refusal = await screen.findByText("Release category 'RC-1' has no saved deposition velocities and decay mode");
-    expect(screen.getByRole("form", { name: "OpenRC run" }).nextElementSibling).toBe(refusal);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter the missing inputs: 02. Receptors (EAB distance).");
   });
 
-  it("lets a reader see runs without the controls that change them", async () => {
-    const running = runOf({ id: RUN_B, label: "Run 02", status: "RUNNING", completedAt: null, engineVersion: null, progress: { completed: 0, total: 2, queuedJobs: 0, workers: 1 } });
-    await show(actionsOf([running, runOf()]), { editable: false });
-    await screen.findByRole("table", { name: "OpenRC runs" });
-    expect(screen.queryByRole("button", { name: "Run OpenRC" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "1 running" }));
-    expect(within(screen.getByRole("dialog", { name: "Running jobs" })).queryByRole("button")).not.toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole("table", { name: "OpenRC runs" })).getByRole("button", { name: "Run 01" }));
-    await screen.findByLabelText("Run statistics");
-    expect(screen.queryByRole("button", { name: recordName })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Remove run" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Download engine input" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Download engine output" })).toBeInTheDocument();
-  });
-
-  it("says why when an engine file cannot be downloaded", async () => {
+  it("says why when a file cannot be downloaded or the values cannot be saved", async () => {
     const actions = actionsOf([runOf()]);
     actions.readFile.mockRejectedValue(new Error("OpenRC run not found"));
+    actions.record.mockRejectedValue(new Error("This workbook no longer holds the inputs of this run. Run OpenRC again"));
     await show(actions);
     fireEvent.click(await screen.findByRole("button", { name: "Download engine input" }));
     expect(await screen.findByText("OpenRC run not found")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use as values of record" }));
+    expect(await screen.findByText("This workbook no longer holds the inputs of this run. Run OpenRC again")).toBeInTheDocument();
+  });
+
+  it("lets a reader see the runs without the controls that change them", async () => {
+    await show(actionsOf([running(), runOf()]), { editable: false });
+    await screen.findByRole("table", { name: "Runs" });
+    expect(runRows()[1]).toEqual(["Run 01", "RC-1", "30-day dose at the EAB", "24", "Finished"]);
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run 01" }));
+    expect(await screen.findByLabelText("Dose at 425 m")).toBeInTheDocument();
+    for (const name of ["Run OpenRC", "Remove Run 01", "Remove Run 02", "Use as values of record"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    for (const name of ["Download engine input", "Download engine output"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
   });
 
   it("asks for the runs again every two seconds while one is active and slows down when none is", async () => {
     jest.useFakeTimers();
     try {
-      const runs = [runOf({ status: "RUNNING", completedAt: null, engineVersion: null, progress: { completed: 0, total: 2, queuedJobs: 0, workers: 1 } })];
+      const runs = [running()];
       const actions = actionsOf(runs);
       mount(actions);
       await flush();
@@ -697,7 +560,7 @@ describe("OpenRC runs in Step 08", () => {
       await act(async () => { jest.advanceTimersByTime(200); });
       await flush();
       await waitFor(() => expect(actions.list).toHaveBeenCalledTimes(2));
-      runs[0] = runOf();
+      runs[0] = failed();
       await act(async () => { jest.advanceTimersByTime(2000); });
       await flush();
       await waitFor(() => expect(actions.list).toHaveBeenCalledTimes(3));
@@ -710,129 +573,5 @@ describe("OpenRC runs in Step 08", () => {
     } finally {
       jest.useRealTimers();
     }
-  });
-});
-
-describe("Step 08 panel with OpenRC", () => {
-  afterEach(settle);
-
-  const caseActions = (): RcCaseActions => ({
-    saveSnapshot: jest.fn(),
-    saveResult: jest.fn(async () => recordsOf()),
-    removeResult: jest.fn(async () => recordsOf()),
-    readTable: jest.fn(async () => ({ columns: ["Name"], rows: [], total: 0, offset: 0, units: "" })),
-    readReview: jest.fn(async () => ({ schemaVersion: 3 as const, files: [], embedded: [], excludedSteps: [], checks: [] })),
-    readText: jest.fn(async () => ({ text: "", offset: 0, total: 0 })),
-    readOutput: jest.fn(async () => ({ filename: "OpenRC-Run-01-output.txt", text: "OpenRC input for Run 01\n" })),
-  });
-
-  it("has an OpenRC runs tab between the prepared inputs and the results, and the job status on the card", async () => {
-    const actions = actionsOf([runOf()]);
-    render(
-      <RcWorkbookProvider data={workbook(recordsOf())} editable mutateRc={jest.fn()} caseRecords={caseActions()} consequenceRuns={actions}>
-        <RcQuantificationPanel />
-      </RcWorkbookProvider>,
-    );
-    await settle();
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Case & checks", "Prepared inputs", "OpenRC runs", "Results"]);
-    expect(await screen.findByRole("button", { name: "No jobs running" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("tab", { name: "OpenRC runs" }));
-    expect(screen.getByRole("form", { name: "OpenRC run" })).toBeInTheDocument();
-    expect(await screen.findByRole("table", { name: "OpenRC runs" })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Case release category"), { target: { value: "RC-2" } });
-    await waitFor(() => expect(screen.queryByRole("table", { name: "OpenRC runs" })).not.toBeInTheDocument());
-    expect(within(screen.getByLabelText("Run input snapshot")).getAllByRole("option").map((option) => option.textContent)).toEqual(["Case 02 · 2 metrics · 2 review items"]);
-  });
-
-  it("opens the OpenRC runs tab with the new snapshot picked after an input snapshot is saved", async () => {
-    const third = "00000000-0000-4000-8000-000000000004";
-    const records = recordsOf();
-    records.snapshots.push(JSON.parse(JSON.stringify(snapshotOf(third, "Case 03", "RC-1"))));
-    const cases = caseActions();
-    jest.mocked(cases.saveSnapshot).mockResolvedValue({ records, snapshotId: third });
-    render(
-      <WorkbookViewMemory scope={null}>
-        <RcWorkbookProvider data={workbook(records)} editable mutateRc={jest.fn()} caseRecords={cases} consequenceRuns={actionsOf([])}>
-          <RcQuantificationPanel />
-        </RcWorkbookProvider>
-      </WorkbookViewMemory>,
-    );
-    await settle();
-    fireEvent.click(screen.getByRole("tab", { name: "OpenRC runs" }));
-    fireEvent.change(screen.getByLabelText("Run input snapshot"), { target: { value: SNAPSHOT_ID } });
-    expect(screen.getByLabelText("Run input snapshot")).toHaveValue(SNAPSHOT_ID);
-    fireEvent.click(screen.getByRole("tab", { name: "Prepared inputs" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Save input snapshot" }));
-    await waitFor(() => expect(screen.getByRole("tab", { name: "OpenRC runs" })).toHaveAttribute("aria-selected", "true"));
-    expect(cases.saveSnapshot).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText("Run input snapshot")).toHaveValue(third);
-    expect(screen.getByText("Input snapshot saved.")).toBeInTheDocument();
-  });
-
-  it("lists a calculated result with its run, receptor and dose by distance", async () => {
-    const calculated = { id: "00000000-0000-4000-8000-000000000009", snapshotId: SNAPSHOT_ID, categoryId: "RC-1", metricId: "RCM-02", unit: "Sv", version: "OpenRC 0123456789ab", reference: "Run 01", confirmed: true,
-      statistics: { mean: 0.02, percentiles: [{ percentile: 50, value: 0.015 }, { percentile: 95, value: 0.04 }], exceedances: [{ threshold: 0.01, probability: 0.75 }] },
-      file: { ...file, documentId: "00000000-0000-4000-8000-000000000008", filename: "OpenRC-Run-01-output.txt" }, recordedBy: "analyst", valueSource: "calculated",
-      calculation: { engine: "OPENRC", engineVersion: ENGINE, runId: RUN_A, runLabel: "Run 01", distanceMetres: 8046.7, heightMetres: 0, trialCount: 24 },
-      profile: [
-        { distanceMetres: 2000, statistics: { mean: 0.5, percentiles: [{ percentile: 50, value: 0.4 }, { percentile: 95, value: 0.9 }], exceedances: [{ threshold: 0.01, probability: 1 }] } },
-        { distanceMetres: 8046.7, statistics: { mean: 0.02, percentiles: [{ percentile: 50, value: 0.015 }, { percentile: 95, value: 0.04 }], exceedances: [{ threshold: 0.01, probability: 0.75 }] } },
-      ] };
-    render(
-      <RcWorkbookProvider data={workbook(recordsOf([calculated]))} editable mutateRc={jest.fn()} caseRecords={caseActions()} consequenceRuns={actionsOf([])}>
-        <RcQuantificationPanel />
-      </RcWorkbookProvider>,
-    );
-    await settle();
-    fireEvent.click(screen.getByRole("tab", { name: "Results" }));
-    expect(screen.getByText("96-hour dose by distance")).toBeInTheDocument();
-    const statistics = screen.getByRole("table", { name: "Statistics of Run 01" });
-    expect(within(statistics).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Mean (Sv)", "50th percentile (Sv)", "95th percentile (Sv)", "Chance of exceeding 0.01 Sv"]);
-    expect(cells(statistics)).toEqual([["0.02", "0.015", "0.04", "75%"]]);
-    expect(screen.getByText("Case 01 · OpenRC Run 01 · receptor at 8046.7 m · 24 weather trials")).toBeInTheDocument();
-    for (const gone of ["RC-1 · 96-hour dose by distance", "Output and linked inputs", "OpenRC-Run-01-output.txt · OpenRC 0123456789ab", "View original output"]) expect(screen.queryByText(gone)).not.toBeInTheDocument();
-    expect(screen.queryByText(startsWith("RC-1: "))).not.toBeInTheDocument();
-    const profile = screen.getByRole("table", { name: "Dose by distance of Run 01", hidden: true });
-    expect(Array.from(profile.querySelectorAll("th")).map((header) => header.textContent)).toEqual(["Distance (m)", "Mean (Sv)", "50th percentile (Sv)", "95th percentile (Sv)", "Chance of exceeding 0.01 Sv"]);
-    expect(cells(profile)).toEqual([
-      ["2000", "0.5", "0.4", "0.9", "100%"],
-      ["8046.7", "0.02", "0.015", "0.04", "75%"],
-    ]);
-    expect(screen.queryByRole("navigation", { name: "Dose by distance of Run 01 pagination", hidden: true })).not.toBeInTheDocument();
-    const saved = savedFiles();
-    fireEvent.click(screen.getByRole("button", { name: "Download output" }));
-    await waitFor(() => expect(saved.names).toEqual(["OpenRC-Run-01-output.txt"]));
-    expect(saved.blobs.map((blob) => [blob.type, blob.size])).toEqual([["text/plain;charset=utf-8", 24]]);
-    saved.restore();
-  });
-
-  it("pages the dose by distance of a calculated result ten distances at a time", async () => {
-    const distancesMetres = Array.from({ length: 12 }, (_distance, index) => 1000 * (index + 1));
-    const calculated = { id: "00000000-0000-4000-8000-000000000009", snapshotId: SNAPSHOT_ID, categoryId: "RC-1", metricId: "RCM-02", unit: "Sv", version: "OpenRC 0123456789ab", reference: "Run 01", confirmed: true,
-      statistics: { mean: 3, percentiles: [{ percentile: 50, value: 2 }, { percentile: 95, value: 4 }], exceedances: [{ threshold: 0.01, probability: 1 }] },
-      file: { ...file, documentId: "00000000-0000-4000-8000-000000000008", filename: "OpenRC-Run-01-output.txt" }, recordedBy: "analyst", valueSource: "calculated",
-      calculation: { engine: "OPENRC", engineVersion: ENGINE, runId: RUN_A, runLabel: "Run 01", distanceMetres: 10000, heightMetres: 0, trialCount: 1 },
-      profile: distancesMetres.map((distanceMetres, index) => ({
-        distanceMetres,
-        statistics: { mean: 12 - index, percentiles: [{ percentile: 50, value: 12 - index }, { percentile: 95, value: 12 - index }], exceedances: [{ threshold: 0.01, probability: 1 }] },
-      })) };
-    render(
-      <RcWorkbookProvider data={workbook(recordsOf([calculated]))} editable mutateRc={jest.fn()} caseRecords={caseActions()} consequenceRuns={actionsOf([])}>
-        <RcQuantificationPanel />
-      </RcWorkbookProvider>,
-    );
-    await settle();
-    fireEvent.click(screen.getByRole("tab", { name: "Results" }));
-    const name = "Dose by distance of Run 01";
-    expect(cells(screen.getByRole("table", { name, hidden: true })).map((row) => row[0])).toEqual(distancesMetres.slice(0, 10).map(String));
-    const pager = screen.getByRole("navigation", { name: `${name} pagination`, hidden: true });
-    expect(within(pager).getByText("Distances 1 to 10 of 12")).toBeInTheDocument();
-    fireEvent.click(within(pager).getByRole("button", { name: "Next", hidden: true }));
-    expect(cells(screen.getByRole("table", { name, hidden: true }))).toEqual([
-      ["11000", "2", "2", "—", "100%"],
-      ["12000", "1", "1", "—", "100%"],
-    ]);
-    fireEvent.click(within(screen.getByRole("navigation", { name: `${name} pagination`, hidden: true })).getByRole("button", { name: "Previous", hidden: true }));
-    expect(cells(screen.getByRole("table", { name, hidden: true })).map((row) => row[0])).toEqual(distancesMetres.slice(0, 10).map(String));
   });
 });

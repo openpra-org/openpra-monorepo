@@ -15,7 +15,7 @@ const categoryNumber = (id: string) => {
   return Number.isInteger(value) && value > 0 ? value : 0;
 };
 
-function categoryTitle(linked: RcLinkedData, id: string): string {
+export function categoryTitle(linked: RcLinkedData, id: string): string {
   const name = linked.ms?.analysis.releaseCategories.find((entry) => entry.uuid === id)?.name
     ?? linked.es?.analysis.releaseCategoryMappings?.find((entry) => entry.releaseCategoryId === id)?.name;
   return name ? `${id} · ${name}` : id;
@@ -107,25 +107,23 @@ export function RcSourceTermsCard({ openDrawer }: { openDrawer: (context: RcDraw
   return (
     <div className="poscard rc-handoff__wide-card rc-categories">
       <div className="poscard__head"><WorkbookSectionHeading title="Source terms" level={3} /></div>
-      {categories.length > 0 && <div className="rc-categories__table-wrap">
-        <table className="postable rc-categories__table" aria-label="Source terms">
-          <thead><tr><th>Release category</th><th>Source term</th><th>Nuclides</th><th>Segments</th>{removeColumn && <th aria-label="Remove" />}</tr></thead>
-          <tbody>{categories.map((category) => {
-            const values = category.sourceTerm?.values;
-            return (
-              <tr key={category.releaseCategory}>
-                <td><button type="button" className="rc-categories__name" onClick={() => openDrawer({ kind: "category", id: category.releaseCategory })}>{categoryTitle(linked, category.releaseCategory)}</button></td>
-                <td>{sourceTermText(category)}</td>
-                <td className="posmono">{values ? values.inventory.length : "—"}</td>
-                <td className="posmono">{values ? values.releases.length : "—"}</td>
-                {removeColumn && <td className="rc-categories__remove">
-                  {removable(category.releaseCategory) && <RcSignButton sign="minus" label={`Remove category ${category.releaseCategory}`} onClick={() => removeCategory(category.releaseCategory)} />}
-                </td>}
-              </tr>
-            );
-          })}</tbody>
-        </table>
-      </div>}
+      {categories.length > 0 && <table className="postable rc-categories__table" aria-label="Source terms">
+        <thead><tr><th>Release category</th><th>Source term</th><th>Nuclides</th><th>Segments</th>{removeColumn && <th aria-label="Remove" />}</tr></thead>
+        <tbody>{categories.map((category) => {
+          const values = category.sourceTerm?.values;
+          return (
+            <tr key={category.releaseCategory}>
+              <td><button type="button" className="rc-categories__name" onClick={() => openDrawer({ kind: "category", id: category.releaseCategory })}>{categoryTitle(linked, category.releaseCategory)}</button></td>
+              <td>{sourceTermText(category)}</td>
+              <td className="posmono">{values ? values.inventory.length : "—"}</td>
+              <td className="posmono">{values ? values.releases.length : "—"}</td>
+              {removeColumn && <td className="rc-categories__remove">
+                {removable(category.releaseCategory) && <RcSignButton sign="minus" label={`Remove category ${category.releaseCategory}`} onClick={() => removeCategory(category.releaseCategory)} />}
+              </td>}
+            </tr>
+          );
+        })}</tbody>
+      </table>}
       {editable && !listedByEs && <div className="rc-categories__add">
         <RcSignButton sign="plus" label="Add category" onClick={addCategory} />
       </div>}
@@ -153,7 +151,7 @@ export function RcCategoryWindow({ id, onClose }: { id: string; onClose: () => v
   };
   return (
     <>
-      <DrawerHead cap="Release category" title={categoryTitle(linked, c.releaseCategory)} onClose={onClose} centered />
+      <DrawerHead cap="Release category" title={categoryTitle(linked, c.releaseCategory)} onClose={onClose} />
       <div className="modal__body">
         {idEditable && <div className="posfield-grid">
           <RcTextField key={idField} label="Category ID" value={c.releaseCategory} onChange={rename} disabled={!editable} />

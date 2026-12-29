@@ -1,7 +1,7 @@
 /* rcScreens.css â€” Radiological Consequence Analysis workspace.
    Self-contained: the RC accent tokens and rc-* classes, the rcsrc upstream
-   cards, plus the reused cross-element classes (syflow interface map, esprov
-   provenance chip, essec eyebrow, eswarn note, hrnote, hrmethods, hrempty) and
+   cards, plus the reused cross-element classes (syflow interface map,
+   essec eyebrow, eswarn note, hrnote, hrmethods, hrempty) and
    the load-example modal, so the workbook needs only this file plus the shared
    workbookWorkspace chrome.
 
@@ -55,8 +55,6 @@
 .syflow__node-use { font-size: 11px; color: var(--color-text-muted); line-height: 1.35; margin-top: 2px; }
 
 /* â”€â”€â”€ Reused: provenance chip, eyebrow, warn note, info note â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-.esprov { display: inline-flex; align-items: center; gap: 4px; font-family: var(--font-data), ui-monospace, monospace; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--color-primary-soft); color: var(--color-primary); border: 1px solid var(--color-primary-focus); letter-spacing: 0.02em; }
-.esprov svg { width: 10px; height: 10px; }
 .essec { font-family: var(--font-ui), sans-serif; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-primary); margin-bottom: 6px; }
 .eswarn { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; background: rgba(196, 122, 24, 0.08); border-left: 3px solid var(--color-warning); border-radius: 6px; font-size: 12px; color: var(--color-text); line-height: 1.45; }
 .eswarn__icon { color: var(--color-warning); flex-shrink: 0; display: inline-flex; }
@@ -118,13 +116,6 @@
 .rc-draft__field { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .rc-draft__field .posgen__bar-label { white-space: nowrap; }
 .rc-draft__select { margin-left: auto; width: auto; max-width: 100%; font-size: 12px; padding: 5px 26px 5px 8px; border-radius: 6px; }
-.rc-rifeedback__text { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; }
-.rc-rifeedback__summary { display: flex; flex-direction: column; gap: 8px; }
-.rc-rifeedback__summary .rc-rifeedback__text { margin: 0; }
-.rc-rifeedback__label { font-weight: 700; }
-.rc-rifeedback__chips { gap: 6px; }
-.rc-rifeedback__actions { gap: 10px; }
-.rc-step02-card { box-sizing: border-box; width: 100%; max-width: 960px; }
 .rc-step02-total { margin: 12px 0 0; font-size: 12px; color: var(--color-text-muted); }
 .rccohort__measures { font-size: 11px; color: var(--color-text-muted); }
 .rc-step02-groups { margin-top: 14px; }
@@ -144,9 +135,6 @@
 .rc-step02-derived { max-width: 688px; margin-top: 12px; }
 @media (max-width: 620px) { .rc-step02-actions, .rc-step02-timing { grid-template-columns: minmax(0, 1fr); } }
 
-.rcscope__error { display: block; margin-top: 4px; font-size: 11px; color: var(--color-error); }
-.posrail__step--excluded { opacity: 0.55; cursor: not-allowed; }
-.posrail__step--excluded:hover { background: none; }
 
 /* â”€â”€â”€ The pipeline overview (eight sub-elements in formation) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .rcpipe {
@@ -333,54 +321,6 @@
 .rcdepo__state--off { color: var(--color-text-subtle); }
 .rcdepo__state-detail { font-size: 10px; color: var(--color-text-muted); font-weight: 400; line-height: 1.35; }
 
-/* â”€â”€â”€ Exposure pathway cards (RCDO-A1, the five pathways) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-.rcpath { display: grid; grid-template-columns: 1fr; gap: 10px; }
-@media (min-width: 980px) { .rcpath { grid-template-columns: 1fr 1fr; } }
-.rcpath__card { display: flex; align-items: flex-start; gap: 11px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 11px; background: var(--color-surface); border-left: 3px solid var(--rc-health); }
-.rcpath__card--out { border-left-color: var(--color-border-strong); opacity: 0.66; }
-.rcpath__icon { width: 30px; height: 30px; flex-shrink: 0; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: rgba(47,138,122,0.12); color: var(--rc-health-ink); }
-.rcpath__icon svg { width: 16px; height: 16px; }
-.rcpath__main { flex: 1; min-width: 0; }
-.rcpath__name { font-weight: 700; font-size: 12.5px; color: var(--color-text); }
-.rcpath__note { font-size: 11px; color: var(--color-text-muted); line-height: 1.45; margin-top: 2px; }
-.rcpath__state { flex-shrink: 0; font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; padding: 3px 8px; border-radius: 999px; }
-.rcpath__state--in { background: rgba(47,138,122,0.14); color: var(--rc-health-ink); }
-.rcpath__state--out { background: var(--color-surface-low); color: var(--color-text-subtle); }
-
-/* â”€â”€â”€ Health effects columns (RCHE) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-.rche { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-@media (max-width: 760px) { .rche { grid-template-columns: 1fr; } }
-.rche__col { border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; border-top: 3px solid var(--rc-health); }
-.rche__col--latent { border-top-style: dashed; }
-.rche__col-head { display: flex; align-items: center; gap: 9px; }
-.rche__col-icon { width: 30px; height: 30px; flex-shrink: 0; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: rgba(47,138,122,0.12); color: var(--rc-health-ink); }
-.rche__col-icon svg { width: 16px; height: 16px; }
-.rche__col-title { font-weight: 700; font-size: 13px; color: var(--color-text); }
-.rche__col-when { font-size: 10px; color: var(--color-text-subtle); margin-top: 1px; }
-.rche__list { display: flex; flex-direction: column; gap: 5px; }
-.rche__item { display: flex; gap: 7px; align-items: flex-start; font-size: 11.5px; color: var(--color-text-muted); line-height: 1.4; }
-.rche__item svg { width: 13px; height: 13px; color: var(--rc-health-ink); flex-shrink: 0; margin-top: 1px; }
-
-/* â”€â”€â”€ Cost category cards (RCEC-A1) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-.rccost { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-@media (min-width: 1080px) { .rccost { grid-template-columns: 1fr 1fr 1fr; } }
-@media (max-width: 620px) { .rccost { grid-template-columns: 1fr; } }
-.rccost__cell { display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); border-left: 3px solid var(--rc-site); }
-.rccost__icon { width: 28px; height: 28px; flex-shrink: 0; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; background: rgba(191,122,69,0.12); color: var(--rc-site-ink); }
-.rccost__icon svg { width: 14px; height: 14px; }
-.rccost__main { min-width: 0; }
-.rccost__name { font-weight: 700; font-size: 12px; color: var(--color-text); }
-.rccost__note { font-size: 10.5px; color: var(--color-text-muted); line-height: 1.4; margin-top: 2px; }
-
-/* â”€â”€â”€ Risk-significant contributors (RCQ-B3, the RI handshake) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-.rccontrib { display: flex; flex-direction: column; gap: 8px; }
-.rccontrib__row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); border-left: 3px solid var(--rc-credit); }
-.rccontrib__rank { font-family: var(--font-data), ui-monospace, monospace; font-size: 13px; font-weight: 700; color: var(--rc-credit-ink); }
-.rccontrib__main { min-width: 0; }
-.rccontrib__name { font-weight: 700; font-size: 12.5px; color: var(--color-text); }
-.rccontrib__basis { font-size: 11px; color: var(--color-text-muted); line-height: 1.4; margin-top: 2px; }
-.rccontrib__imp { font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; padding: 3px 9px; border-radius: 999px; background: rgb(179 38 30 / 0.14); color: var(--rc-credit-ink); white-space: nowrap; }
-
 /* â”€â”€â”€ The uncertainty funnel (RCQ-C1/C2) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .rcfunnel { display: grid; grid-template-columns: 1fr auto 1.1fr; gap: 16px; align-items: center; padding: 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface-low); }
 @media (max-width: 860px) { .rcfunnel { grid-template-columns: 1fr; } }
@@ -419,13 +359,6 @@
 /* â”€â”€â”€ Drawer SR chip row (shared by the drawer panels) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .posdrawer__srs { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
 
-/* Reuse the centered modal shell for RC site and meteorology editors. */
-.rc-details-modal{font:13px/1.45 var(--font-ui),sans-serif;overflow-wrap:anywhere}
-.rc-details-modal .posfield:has(select){max-width:320px}
-.rc-details-modal input[type="number"]{max-width:160px}
-.rc-details-modal .posnav__btn{align-self:flex-start;white-space:nowrap}
-.rc-details-modal .posnav__btn:disabled{opacity:.5;cursor:default}
-
 /* RC workspace: the rail, canvas and conformance panel share the viewport. */
 .rc-workspace .posw__shell{grid-template-columns:240px minmax(0,1fr) 340px;width:100%}
 .rc-workspace .posw__shell--rail-closed{grid-template-columns:0 minmax(0,1fr) 340px}
@@ -437,16 +370,7 @@
 .rc-workspace .posrail__head-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .rc-workspace .posrail__head-top .posdock__close{flex:none;line-height:0}
 .rc-workspace .posmain > .poscard,
-.rc-workspace .rc-handoff__wide-card,
-.rc-workspace .rc-step02-card,
-.rc-workspace .rc-site-input-card,
-.rc-workspace .rc-response-card,
-.rc-workspace .rc-weather-input-card,
-.rc-workspace .rc-transport-input-card,
-.rc-workspace .rc-dose-input-card,
-.rc-workspace .rh-card,
-.rc-workspace .re-card,
-.rc-workspace .rc-step08{width:100%;max-width:none}
+.rc-workspace .rc-handoff__wide-card{width:100%;max-width:none}
 @media(max-width:1100px) and (min-width:769px){
   .rc-workspace .posw__shell,
   .rc-workspace .posw__shell--dock-closed{grid-template-columns:220px minmax(0,1fr)}

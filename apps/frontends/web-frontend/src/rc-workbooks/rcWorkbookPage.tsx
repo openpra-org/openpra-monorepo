@@ -1,7 +1,7 @@
 import type { RcCaseRecords } from "interfaces-mef-types/rc/case-records";
 import type { RcCaseActions, RcConsequenceRunActions } from "./rcWorkbookContext";
-import { saveRcCaseSnapshot, saveRcCategoryResult, removeRcCategoryResult, readRcCaseTable, readRcCaseText, readRcCaseReview, readRcCaseOutput } from "./rcWorkbookApi";
-import { listRcConsequenceRuns, readRcConsequenceRunSetup, startRcConsequenceRun, readRcConsequenceRun, readRcConsequenceRunTrials, readRcConsequenceRunFile, cancelRcConsequenceRun, removeRcConsequenceRun, recordRcConsequenceRun } from "./rcWorkbookApi";
+import { removeRcCategoryResult, readRcCaseOutput } from "./rcWorkbookApi";
+import { listRcConsequenceRuns, startRcConsequenceRun, readRcConsequenceRun, readRcConsequenceRunTrials, readRcConsequenceRunFile, removeRcConsequenceRun, recordRcConsequenceRun } from "./rcWorkbookApi";
 import { WorkbookViewMemory } from "../workbooks/workbookViewMemory";
 import { useLinkedWorkbookRefresh } from "../workbooks/useLinkedWorkbookRefresh";
 import { JSX, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,19 +13,16 @@ import { useWorkbookLiveUpdates } from "../workbooks/useWorkbookLiveUpdates";
 import { type RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import type { ReleaseCategoryInputs } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import { withSourceTermSummary } from "interfaces-shared-types/rc-workbooks/source-term-summary";
-import { withRcFamilyConsequences } from "interfaces-shared-types/rc-workbooks/family-consequences";
+import { rcWithoutReplacedConsequences, withRcFamilyConsequences } from "interfaces-shared-types/rc-workbooks/family-consequences";
 import { rcDerivesFamilyConsequences, rcLinkedDataFor, rcSavedForm, rcSavedSourceRevision, rcShowsSavedCopies, rcWithLinkedData } from "interfaces-shared-types/rc-workbooks/linked-data";
+import { rcWithOpenRcMetrics } from "interfaces-shared-types/rc-workbooks/openrc-metrics";
 import type { RcSiteReceptors } from "interfaces-mef-types/rc/site-receptors";
-import type { RcEarlyResponseModel } from "interfaces-mef-types/rc/early-response";
 import type { RcWeatherInputs } from "interfaces-mef-types/rc/weather";
 import type { RcTransportInputs } from "interfaces-mef-types/rc/transport";
 import type { RcTransportActions } from "./rcWorkbookContext";
-import type { RcDoseInputs } from "interfaces-mef-types/rc/dose-inputs";
-import type { RcDoseActions } from "./rcWorkbookContext";
-import { importRcDoseInput, confirmRcDoseInputs, readRcDoseOriginal, readRcDoseRecords } from "./rcWorkbookApi";
-import { importRcTransportFiles, saveRcTransportSettings, unlinkRcTransportFile, addRcStandardDecayLibrary, readRcTransportSource, readRcTransportOriginal, readRcTransportDecay } from "./rcWorkbookApi";
+import { importRcTransportFile, saveRcTransport } from "./rcWorkbookApi";
 import type { RcWeatherActions } from "./rcWorkbookContext";
-import { importRcWeatherInput, saveRcWeatherSettings, prepareRcWeatherCollection, readRcWeatherOriginal, readRcWeatherRecords, readRcWeatherTrials } from "./rcWorkbookApi";
+import { importRcWeatherFile, saveRcWeather, readRcWeatherTrials } from "./rcWorkbookApi";
 import { type PRAConfigurationControl } from "interfaces-mef-types/cross-cutting/pra-configuration-control";
 import { type NewlyDevelopedMethod } from "interfaces-mef-types/cross-cutting/newly-developed-methods";
 import { fetchJson } from "../api/client";
@@ -38,12 +35,9 @@ import { postWorkbookComment, patchWorkbookComment, submitWorkbookForReview, req
 import { useAuth } from "../auth/AuthContext";
 import {
   getRcWorkbook,
-  importRcSiteInput,
-  saveRcSiteSettings,
+  importRcSiteFile,
+  saveRcSiteReceptors,
   readRcSiteOriginal,
-  importRcEarlyResponse,
-  saveRcEarlyResponse,
-  readRcEarlyResponseOriginal,
   importRcSourceTerm,
   saveRcSourceTerm,
   getRcDocumentDownload,
@@ -54,7 +48,7 @@ import {
   type RcExampleOption,
 } from "./rcWorkbookApi";
 import { RcWorkbench, type RcWorkbenchActions } from "./rcWorkbench";
-import { RcWorkbookProvider, type RcWorkbookData, type RcSourceTermActions, type RcSiteReceptorActions, type RcEarlyResponseActions } from "./rcWorkbookContext";
+import { RcWorkbookProvider, type RcWorkbookData, type RcSourceTermActions, type RcSiteReceptorActions } from "./rcWorkbookContext";
 import { useRcMefPatch } from "./useRcMefPatch";
 import { LoadExampleModal, UnloadExampleModal } from "../workbooks/exampleWorkbookModal";
 import { RcDocumentsCard } from "./rcDocumentsCard";
@@ -66,11 +60,7 @@ const STEP_SR_HINT: Record<string, string | undefined> = {
   protective: "RCPA-A1",
   weather: "RCME-A1",
   dispersion: "RCAD-A1",
-  dose: "RCDO-A1",
-  health: "RCHE-A1",
-  economics: "RCEC-A1",
   quantify: "RCQ-A3",
-  handoff: "RCQ-D3",
 };
 
 interface RcExampleResponse {
@@ -175,7 +165,8 @@ function RcWorkbookPage(): JSX.Element {
   const read = useMemo(() => (savedRc === undefined ? NO_RC_LINKED_DATA : rcLinkedDataFor(savedRc, linked)), [savedRc, linked]);
   const viewData = useMemo<RcWorkbookData | null>(() => {
     if (data === null || savedRc === undefined) return null;
-    return rcShowsSavedCopies(savedRc) ? data : { ...data, rc: rcWithLinkedData(savedRc, read) };
+    const current = rcShowsSavedCopies(savedRc) ? savedRc : rcWithLinkedData(savedRc, read);
+    return { ...data, rc: rcWithOpenRcMetrics(current) };
   }, [data, savedRc, read]);
   const unavailableLinks = (links.unavailable ?? []).join(", ");
 
@@ -183,6 +174,15 @@ function RcWorkbookPage(): JSX.Element {
     if (recordsAccepted === 0) return;
     latestMutateRc.current((rc) => rc);
   }, [recordsAccepted]);
+
+  const acceptTransport = useCallback((inputs: RcTransportInputs): RcTransportInputs => {
+    const held = savedRcRef.current;
+    if (held !== undefined) savedRcRef.current = { ...held, atmosphericTransportAndDispersion: { ...held.atmosphericTransportAndDispersion, transportInputs: inputs } };
+    setData(previous => previous === null ? previous : { ...previous, rc: { ...previous.rc,
+      atmosphericTransportAndDispersion: { ...previous.rc.atmosphericTransportAndDispersion, transportInputs: inputs },
+    } });
+    return inputs;
+  }, []);
 
   const sourceTerms = useMemo<RcSourceTermActions | undefined>(() => {
     if (!id) return undefined;
@@ -200,7 +200,11 @@ function RcWorkbookPage(): JSX.Element {
       return category;
     };
     return {
-      importFile: (category, revision, file) => enqueue(async () => accept(await importRcSourceTerm(id, category, revision, file))),
+      importFile: (category, revision, file) => enqueue(async () => {
+        const imported = await importRcSourceTerm(id, category, revision, file);
+        if (imported.transportInputs !== undefined) acceptTransport(imported.transportInputs);
+        return accept(imported.category);
+      }),
       saveValues: (category, revision, values) => enqueue(async () => accept(await saveRcSourceTerm(id, category, revision, values))),
       typeOver: (category, values) => {
         const held = savedRcRef.current;
@@ -212,7 +216,7 @@ function RcWorkbookPage(): JSX.Element {
         window.open(result.url, "_blank", "noopener");
       },
     };
-  }, [id, enqueue]);
+  }, [id, enqueue, acceptTransport]);
 
   const actions = useMemo<RcWorkbenchActions | undefined>(() => {
     if (id === undefined) return undefined;
@@ -238,102 +242,93 @@ function RcWorkbookPage(): JSX.Element {
 
   const siteReceptors = useMemo<RcSiteReceptorActions | undefined>(() => {
     if (!id) return undefined;
-    const accept = (site: RcSiteReceptors) => {
+    const heldRevision = (): number => savedRcRef.current?.protectiveActionParameters.siteAndReceptors?.revision ?? 0;
+    const accept = (site: RcSiteReceptors): RcSiteReceptors => {
+      const held = savedRcRef.current;
+      if (held !== undefined) savedRcRef.current = { ...held, protectiveActionParameters: { ...held.protectiveActionParameters, siteAndReceptors: site } };
       setData(previous => previous === null ? previous : { ...previous, rc: { ...previous.rc,
         protectiveActionParameters: { ...previous.rc.protectiveActionParameters, siteAndReceptors: site },
       } });
       return site;
     };
-    return { importFile: (kind, revision, file) => enqueue(async () => accept(await importRcSiteInput(id, kind, revision, file))),
-      saveSettings: (revision, settings) => enqueue(async () => accept(await saveRcSiteSettings(id, revision, settings))),
-      readOriginal: documentId => readRcSiteOriginal(id, documentId) };
-  }, [id, enqueue]);
-
-  const earlyResponse = useMemo<RcEarlyResponseActions | undefined>(() => {
-    if (!id) return undefined;
-    const accept = (model: RcEarlyResponseModel) => {
-      setData(previous => previous === null ? previous : { ...previous, rc: { ...previous.rc,
-        protectiveActionParameters: { ...previous.rc.protectiveActionParameters, earlyResponseModel: model },
-      } });
-      return model;
-    };
-    return { importFile: (revision, file) => enqueue(async () => accept(await importRcEarlyResponse(id, revision, file))),
-      save: (revision, model) => enqueue(async () => accept(await saveRcEarlyResponse(id, revision, model))),
-      readOriginal: documentId => readRcEarlyResponseOriginal(id, documentId) };
+    return { importFile: file => enqueue(async () => accept(await importRcSiteFile(id, heldRevision(), file))),
+      save: (settings, distancesMetres) => enqueue(async () => accept(await saveRcSiteReceptors(id, heldRevision(), settings, distancesMetres))),
+      readOriginal: documentId => readRcSiteOriginal(id, documentId),
+      viewFile: async (documentId) => {
+        const result = await getRcDocumentDownload(id, documentId);
+        window.open(result.url, "_blank", "noopener");
+      } };
   }, [id, enqueue]);
 
   const weather = useMemo<RcWeatherActions | undefined>(() => {
     if (!id) return undefined;
-    const accept = (inputs: RcWeatherInputs) => {
+    const heldRevision = (): number => savedRcRef.current?.meteorologicalData.weatherInputs?.revision ?? 0;
+    const accept = (inputs: RcWeatherInputs): RcWeatherInputs => {
+      const held = savedRcRef.current;
+      if (held !== undefined) savedRcRef.current = { ...held, meteorologicalData: { ...held.meteorologicalData, weatherInputs: inputs } };
       setData(previous => previous === null ? previous : { ...previous, rc: { ...previous.rc,
         meteorologicalData: { ...previous.rc.meteorologicalData, weatherInputs: inputs },
       } });
       return inputs;
     };
-    return { importFile: (kind, revision, file) => enqueue(async () => accept(await importRcWeatherInput(id, kind, revision, file))),
-      saveSettings: (revision, settings, model, confirm) => enqueue(async () => accept(await saveRcWeatherSettings(id, revision, settings, model, confirm))),
-      prepareCollection: (revision, siteRevision, dates) => enqueue(async () => accept(await prepareRcWeatherCollection(id, revision, siteRevision, dates))),
-      readOriginal: documentId => readRcWeatherOriginal(id, documentId), readRecords: (offset, limit) => readRcWeatherRecords(id, offset, limit), readTrials: (offset, limit) => readRcWeatherTrials(id, offset, limit) };
+    return { importFile: file => enqueue(async () => accept(await importRcWeatherFile(id, heldRevision(), file))),
+      save: (settings, model) => enqueue(async () => accept(await saveRcWeather(id, heldRevision(), settings, model))),
+      readTrials: (offset, limit) => readRcWeatherTrials(id, offset, limit),
+      viewFile: async (documentId) => {
+        const result = await getRcDocumentDownload(id, documentId);
+        window.open(result.url, "_blank", "noopener");
+      } };
   }, [id, enqueue]);
 
-  const acceptCaseRecords = useCallback((records: RcCaseRecords): RcCaseRecords => {
+  const acceptCaseRecords = useCallback((records: RcCaseRecords, runId?: string): void => {
+    const recordedNow = runId === undefined ? undefined : records.results.find(result => result.calculation?.runId === runId);
     setData(previous => {
       if (previous === null) return previous;
-      const recorded = { ...previous.rc, consequenceQuantification: { ...previous.rc.consequenceQuantification, caseRecords: records } };
-      return { ...previous, rc: rcDerivesFamilyConsequences(previous.rc, NO_RC_LINKED_DATA) ? withRcFamilyConsequences(recorded) : recorded };
+      const held = recordedNow === undefined ? previous.rc : rcWithoutReplacedConsequences(previous.rc, recordedNow);
+      const recorded = { ...held, consequenceQuantification: { ...held.consequenceQuantification, caseRecords: records } };
+      return { ...previous, rc: rcDerivesFamilyConsequences(recorded, NO_RC_LINKED_DATA) ? withRcFamilyConsequences(recorded) : recorded };
     });
     setRecordsAccepted(count => count + 1);
-    return records;
   }, []);
 
   const consequenceRuns = useMemo<RcConsequenceRunActions | undefined>(() => {
     if (!id) return undefined;
     return {
       list: () => listRcConsequenceRuns(id),
-      setup: snapshotId => readRcConsequenceRunSetup(id, snapshotId),
-      start: request => startRcConsequenceRun(id, request),
+      start: request => enqueue(async () => {
+        const started = await startRcConsequenceRun(id, request);
+        acceptCaseRecords(started.records);
+        return started.run;
+      }),
       read: runId => readRcConsequenceRun(id, runId),
-      readTrials: (runId, distanceIndex, offset, order) => readRcConsequenceRunTrials(id, runId, distanceIndex, offset, order),
+      readTrials: (runId, distanceIndex, offset) => readRcConsequenceRunTrials(id, runId, distanceIndex, offset),
       readFile: (runId, kind) => readRcConsequenceRunFile(id, runId, kind),
-      cancel: runId => cancelRcConsequenceRun(id, runId),
-      remove: runId => removeRcConsequenceRun(id, runId),
-      record: (revision, runId, distanceIndex) => enqueue(async () => acceptCaseRecords(await recordRcConsequenceRun(id, runId, revision, distanceIndex))),
+      remove: runId => enqueue(async () => {
+        const { records } = await removeRcConsequenceRun(id, runId);
+        if (records !== undefined) acceptCaseRecords(records);
+      }),
+      record: (runId, distanceIndex) => enqueue(async () => acceptCaseRecords(await recordRcConsequenceRun(id, runId, distanceIndex), runId)),
     };
   }, [id, enqueue, acceptCaseRecords]);
 
   const caseRecords = useMemo<RcCaseActions | undefined>(() => {
     if (!id) return undefined;
-    const accept = acceptCaseRecords;
-    return { saveSnapshot: (revision, selection) => enqueue(async () => { const result = await saveRcCaseSnapshot(id, revision, selection); accept(result.records); return result; }),
-      saveResult: (revision, values, file) => enqueue(async () => accept(await saveRcCategoryResult(id, revision, values, file))),
-      removeResult: (revision, resultId) => enqueue(async () => accept(await removeRcCategoryResult(id, revision, resultId))),
-      readTable: (selection, kind, offset) => readRcCaseTable(id, selection, kind, offset), readText: (selection, fileId, offset) => readRcCaseText(id, selection, fileId, offset),
-      readReview: selection => readRcCaseReview(id, selection), readOutput: resultId => readRcCaseOutput(id, resultId) };
-  }, [id, enqueue, acceptCaseRecords]);
-
-  const doseInputs = useMemo<RcDoseActions | undefined>(() => {
-    if (!id) return undefined;
-    const accept = (inputs: RcDoseInputs) => {
-      setData(previous => previous === null ? previous : { ...previous, rc: { ...previous.rc, dosimetry: { ...previous.rc.dosimetry, doseInputs: inputs } } }); return inputs;
+    return {
+      removeResult: resultId => enqueue(async () => acceptCaseRecords(await removeRcCategoryResult(id, resultId))),
+      readOutput: resultId => readRcCaseOutput(id, resultId),
     };
-    return { importFile: (kind, revision, file, category, sourceRevision) => enqueue(async () => accept(await importRcDoseInput(id, kind, revision, file, category, sourceRevision))),
-      confirm: (revision, category, sourceRevision) => enqueue(async () => accept(await confirmRcDoseInputs(id, revision, category, sourceRevision))),
-      readOriginal: (documentId, offset) => readRcDoseOriginal(id, documentId, offset), readRecords: (documentId, nuclide) => readRcDoseRecords(id, documentId, nuclide) };
-  }, [id, enqueue]);
+  }, [id, enqueue, acceptCaseRecords]);
 
   const transport = useMemo<RcTransportActions | undefined>(() => {
     if (!id) return undefined;
-    const accept = (inputs: RcTransportInputs) => {
-      setData(previous => previous === null ? previous : { ...previous, rc: { ...previous.rc,
-        atmosphericTransportAndDispersion: { ...previous.rc.atmosphericTransportAndDispersion, transportInputs: inputs },
-      } }); return inputs;
-    };
-    return { importFiles: (kind, revision, files, category, sourceRevision) => enqueue(async () => accept(await importRcTransportFiles(id, kind, revision, files, category, sourceRevision))),
-      saveSettings: (revision, category, sourceRevision, settings) => enqueue(async () => accept(await saveRcTransportSettings(id, revision, category, sourceRevision, settings))),
-      unlink: (revision, kind, documentId, categoryId) => enqueue(async () => accept(await unlinkRcTransportFile(id, revision, kind, documentId, categoryId))),
-      addStandardLibrary: revision => enqueue(async () => accept(await addRcStandardDecayLibrary(id, revision))),
-      readSource: category => readRcTransportSource(id, category), readOriginal: documentId => readRcTransportOriginal(id, documentId), readDecay: (documentId, index, offset) => readRcTransportDecay(id, documentId, index, offset) };
-  }, [id, enqueue]);
+    const heldRevision = (): number => savedRcRef.current?.atmosphericTransportAndDispersion.transportInputs?.revision ?? 0;
+    return { importFile: (categoryId, file) => enqueue(async () => acceptTransport(await importRcTransportFile(id, heldRevision(), categoryId, file))),
+      save: (categoryId, settings) => enqueue(async () => acceptTransport(await saveRcTransport(id, heldRevision(), categoryId, settings))),
+      viewFile: async (documentId) => {
+        const result = await getRcDocumentDownload(id, documentId);
+        window.open(result.url, "_blank", "noopener");
+      } };
+  }, [id, enqueue, acceptTransport]);
 
   const sharing = useWorkbookSharing(id, myRoles);
   const refreshFromServer = useCallback(async (): Promise<void> => {
@@ -375,7 +370,7 @@ function RcWorkbookPage(): JSX.Element {
 
   return (
     <WorkbookSharingProvider workbookId={id} workbookName={workbookName} sharing={sharing}>
-    <RcWorkbookProvider key={id} data={viewData} editable={editable} mutateRc={mutateRc} links={links} linked={read} sourceTerms={sourceTerms} siteReceptors={siteReceptors} earlyResponse={earlyResponse} weather={weather} transport={transport} doseInputs={doseInputs} caseRecords={caseRecords} consequenceRuns={consequenceRuns}>
+    <RcWorkbookProvider key={id} data={viewData} editable={editable} mutateRc={mutateRc} links={links} linked={read} sourceTerms={sourceTerms} siteReceptors={siteReceptors} weather={weather} transport={transport} caseRecords={caseRecords} consequenceRuns={consequenceRuns}>
       <WorkbookViewMemory scope={`rc.${id}`}>
       <RcWorkbench
         data={viewData}

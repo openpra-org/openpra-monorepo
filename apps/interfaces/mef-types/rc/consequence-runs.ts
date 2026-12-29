@@ -1,16 +1,13 @@
-import type { RcResultStatistics } from "./case-records";
+import type { RcCaseRecords, RcResultStatistics } from "./case-records";
 import type { RcMetricStatistics } from "./metrics";
 
 export type RcConsequenceRunStatus = "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
 export type RcConsequenceRunReceptorKind = "EAB_MAXIMUM" | "DISTANCE_PROFILE";
 export type RcConsequenceRunFileKind = "input" | "output";
-export type RcConsequenceRunTrialOrder = "trial" | "dose";
 
 export interface RcConsequenceRunRequest {
-  snapshotId: string;
+  categoryId: string;
   metricId: string;
-  distancesMetres: number[];
-  heightMetres: number;
 }
 
 export interface RcConsequenceRunFailure {
@@ -36,7 +33,6 @@ export interface RcConsequenceRun {
   label: string;
   categoryId: string;
   snapshotId: string;
-  snapshotLabel: string;
   metricId: string;
   metricName: string;
   unit: string;
@@ -46,7 +42,6 @@ export interface RcConsequenceRun {
   distancesMetres: number[];
   heightMetres: number;
   trialCount: number;
-  jobCount: number;
   notes: RcConsequenceRunNote[];
   status: RcConsequenceRunStatus;
   requestedBy: string;
@@ -66,15 +61,15 @@ export interface RcConsequenceRunNuclideDose {
 export interface RcConsequenceRunDistance {
   distanceMetres: number;
   statistics: RcResultStatistics;
-  minimumSv: number;
   maximumSv: number;
+  dispersionSecondsPerCubicMetre?: number;
   groundDepositionBqPerSquareMetre?: number;
   nuclideDoses?: RcConsequenceRunNuclideDose[];
 }
 
 export interface RcConsequenceRunResult {
   distances: RcConsequenceRunDistance[];
-  missingDoseCoefficients?: string[];
+  nuclidesNotInDose?: string[];
 }
 
 export interface RcConsequenceRunDetails {
@@ -82,13 +77,19 @@ export interface RcConsequenceRunDetails {
   result: RcConsequenceRunResult | null;
 }
 
+export interface RcConsequenceRunStart {
+  run: RcConsequenceRun;
+  records: RcCaseRecords;
+}
+
+export interface RcConsequenceRunRemoval {
+  records?: RcCaseRecords;
+}
+
 export interface RcConsequenceRunTrialRow {
   trialId: string;
-  start: string;
-  selectionGroup: string;
   stabilityClass: string;
   windSpeedMetresPerSecond: number;
-  windTowardDegrees: number;
   mixingHeightMetres: number;
   doseSv: number;
   dispersionSecondsPerCubicMetre: number | null;
@@ -107,23 +108,6 @@ export interface RcConsequenceRunFile {
   text: string;
 }
 
-export interface RcConsequenceRunSetupMetric {
-  id: string;
-  name: string;
-  receptorKind: RcConsequenceRunReceptorKind | null;
-  runnable: boolean;
-  reason: string;
-}
-
-export interface RcConsequenceRunSetup {
-  snapshotId: string;
-  trialCount: number;
-  heightMetres: number | null;
-  distancesMetres: number[];
-  metrics: RcConsequenceRunSetupMetric[];
-}
-
 export interface RcConsequenceRunRecordRequest {
-  baseRevision: number;
   distanceIndex: number;
 }

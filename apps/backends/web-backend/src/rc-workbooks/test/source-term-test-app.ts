@@ -25,13 +25,9 @@ import { RcSourceTermService } from "../rc-source-term.service";
 import { RcSourceTermController } from "../rc-source-term.controller";
 import { RcSiteReceptorsController } from "../rc-site-receptors.controller";
 import { RcSiteReceptorsService } from "../rc-site-receptors.service";
-import { RcEarlyResponseController } from "../rc-early-response.controller";
-import { RcEarlyResponseService } from "../rc-early-response.service";
 import { RcWeatherService } from "../rc-weather.service";
 import { RcWeatherController } from "../rc-weather.controller";
 import { RcTransportController } from "../rc-transport.controller";
-import { RcDoseInputsService } from "../rc-dose-inputs.service";
-import { RcDoseInputsController } from "../rc-dose-inputs.controller";
 import { RcTransportService } from "../rc-transport.service";
 import { Readable } from "stream";
 import { RcWorkbooksController } from "../rc-workbooks.controller";
@@ -52,8 +48,8 @@ export async function createSourceTermTestApp(extra: { features?: ModelDefinitio
       { name: WorkbookSignoff.name, schema: WorkbookSignoffSchema },
       ...(extra.features ?? []),
     ])],
-    controllers: [RcCaseRecordsController, RcSourceTermController, RcWorkbooksController, RcDocumentsController, RcSiteReceptorsController, RcEarlyResponseController, RcWeatherController, RcTransportController, RcDoseInputsController, ...(extra.controllers ?? [])],
-    providers: [...(extra.providers ?? []), RcLinkedSourcesService, RcPublishedExampleService, RcCaseRecordsService, RcSourceTermService, RcDocumentsService, RcWorkbooksService, RcMefAdapter, WorkbookElementRegistry, WorkbookDocumentRegistry, RcSiteReceptorsService, RcEarlyResponseService, RcWeatherService, RcTransportService, RcDoseInputsService,
+    controllers: [RcCaseRecordsController, RcSourceTermController, RcWorkbooksController, RcDocumentsController, RcSiteReceptorsController, RcWeatherController, RcTransportController, ...(extra.controllers ?? [])],
+    providers: [...(extra.providers ?? []), RcLinkedSourcesService, RcPublishedExampleService, RcCaseRecordsService, RcSourceTermService, RcDocumentsService, RcWorkbooksService, RcMefAdapter, WorkbookElementRegistry, WorkbookDocumentRegistry, RcSiteReceptorsService, RcWeatherService, RcTransportService,
       { provide: ExampleWorkbooksService, useValue: {
         getRcBundle: async () => ({ rc: { mef: createBlankRc("Example", "preparer") } }),
         getMsExamples: (): { id: string; label: string }[] => [],

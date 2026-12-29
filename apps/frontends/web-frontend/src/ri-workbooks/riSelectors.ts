@@ -1717,7 +1717,7 @@ function elementTypeOf(code: string): TechnicalElementTypes | undefined {
   return Object.values(TechnicalElementTypes).find((type) => ELEMENT_CODE_BY_TYPE[type] === code);
 }
 
-type RiRegisterWorkbook = "ESQ" | "MS" | "RC";
+type RiRegisterWorkbook = "ESQ" | "MS";
 
 interface RiRegisterCandidate {
   from: RiRegisterWorkbook;
@@ -1735,7 +1735,6 @@ function registerCandidates(upstream: RiUpstream): RiRegisterCandidate[] {
   };
   for (const a of upstream.esq?.modelUncertaintySourceAssessments ?? []) push("ESQ", elementTypeOf(a.sourceElementCode), a.uncertaintySource, a.effectOnFamilyFrequencies, a.relatedAssumptions);
   for (const a of upstream.ms?.modelUncertaintyAssessments ?? []) push("MS", TechnicalElementTypes.MECHANISTIC_SOURCE_TERM_ANALYSIS, a.uncertaintySource, a.consequenceEffect, a.relatedAssumptions);
-  for (const a of upstream.rc?.consequenceQuantification.modelUncertaintyAssessments ?? []) push("RC", TechnicalElementTypes.CONSEQUENCE_ANALYSIS, a.uncertaintySource, a.effectOnMetrics, a.relatedAssumptions);
   return out;
 }
 

@@ -41,11 +41,14 @@ function sourceSignature(values: RcSourceTermValues): string {
   ]);
 }
 
-export function rcSourceFingerprint(values: RcSourceTermValues): number {
-  const text = sourceSignature(values);
+export function rcTextFingerprint(text: string): number {
   let hash = 2166136261;
   for (let index = 0; index < text.length; index += 1) hash = Math.imul(hash ^ text.charCodeAt(index), 16777619) >>> 0;
   return hash === 0 ? 1 : hash;
+}
+
+export function rcSourceFingerprint(values: RcSourceTermValues): number {
+  return rcTextFingerprint(sourceSignature(values));
 }
 
 function sameIds(left: readonly string[], right: readonly string[]): boolean {

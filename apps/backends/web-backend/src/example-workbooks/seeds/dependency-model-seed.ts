@@ -1330,7 +1330,6 @@ function reconcileExampleRiskResultReferences(
   radiologicalConsequence: RadiologicalConsequenceAnalysis,
   rcWorkbookId: string,
   riskIntegration: RiskIntegration,
-  riWorkbookId: string,
 ): ReconciledExampleRiskWorkbooks {
   const families = new Map(eventSequences.eventSequenceFamilies.map((family) => [family.uuid, family]));
   const familyReference = (entityId: string) => ({
@@ -1411,11 +1410,6 @@ function reconcileExampleRiskResultReferences(
     return { ...metric, value };
   });
 
-  const integratedResultReference = {
-    referenceType: "INTEGRATED_RISK_RESULT" as const,
-    workbookId: riWorkbookId,
-    entityId: riskIntegration.integratedRiskResults.uuid,
-  };
   return {
     eventSequenceQuantification: {
       ...eventSequenceQuantification,
@@ -1427,13 +1421,6 @@ function reconcileExampleRiskResultReferences(
         ...radiologicalConsequence.consequenceQuantification,
         eventSequenceConsequences: consequenceRecords,
       },
-      riskIntegrationFeedback: radiologicalConsequence.riskIntegrationFeedback === undefined
-        ? undefined
-        : {
-          ...radiologicalConsequence.riskIntegrationFeedback,
-          analysisRef: riskIntegration.integratedRiskResults.uuid,
-          integratedRiskResultReference: integratedResultReference,
-        },
     },
     riskIntegration: {
       ...riskIntegration,

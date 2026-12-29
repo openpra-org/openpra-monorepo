@@ -17,11 +17,6 @@ class RcConsequenceRunsController {
     return this.runs.list(id, actorOf(request));
   }
 
-  @Get("setup")
-  setup(@Param("id") id: string, @Query("snapshotId") snapshotId = "", @Req() request: AuthenticatedRequest) {
-    return this.runs.setup(id, snapshotId, actorOf(request));
-  }
-
   @Post()
   @HttpCode(200)
   start(@Param("id") id: string, @Body() body: RcConsequenceRunRequest, @Req() request: AuthenticatedRequest) {
@@ -41,12 +36,6 @@ class RcConsequenceRunsController {
   @Get(":runId/files/:kind")
   file(@Param("id") id: string, @Param("runId") runId: string, @Param("kind") kind: string, @Req() request: AuthenticatedRequest) {
     return this.runs.file(id, runId, kind, actorOf(request));
-  }
-
-  @Post(":runId/cancel")
-  @HttpCode(200)
-  cancel(@Param("id") id: string, @Param("runId") runId: string, @Req() request: AuthenticatedRequest) {
-    return this.runs.cancel(id, runId, actorOf(request));
   }
 
   @Post(":runId/remove")

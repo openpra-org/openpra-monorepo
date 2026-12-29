@@ -19,6 +19,39 @@ export function rcConsequenceMatchesFamily(entry: RcFamilyConsequence, reference
   return entry.eventSequenceFamilyReference === undefined ? entry.eventSequenceFamily === reference.entityId : sameFamilyReference(entry.eventSequenceFamilyReference, reference);
 }
 
+export interface RcTypedConsequence {
+  categoryId: string;
+  entry: RcFamilyConsequence;
+  result: ConsequenceResult;
+}
+
+export function rcTypedConsequences(rc: RadiologicalConsequenceAnalysis): RcTypedConsequence[] {
+  const categories = rc.releaseCategoryToConsequence.releaseCategoryInputs;
+  return rc.consequenceQuantification.eventSequenceConsequences.filter((entry) => entry.origin !== "CATEGORY_RESULT").flatMap((entry) => {
+    const holder = categories.find((category) => (category.eventSequenceFamilyReferences ?? []).some((reference) => rcConsequenceMatchesFamily(entry, reference)));
+    const categoryId = entry.releaseCategoryReference ?? holder?.releaseCategory ?? "";
+    return entry.consequenceResults.map((result) => ({ categoryId, entry, result }));
+  });
+}
+
+export function rcWithoutTypedConsequences(rc: RadiologicalConsequenceAnalysis, removed: (typed: RcTypedConsequence) => boolean): RadiologicalConsequenceAnalysis {
+  const dropped = new Set(rcTypedConsequences(rc).filter(removed).map((typed) => typed.result));
+  if (dropped.size === 0) return rc;
+  const eventSequenceConsequences = rc.consequenceQuantification.eventSequenceConsequences.flatMap((entry) => {
+    const consequenceResults = entry.consequenceResults.filter((result) => !dropped.has(result));
+    if (consequenceResults.length === entry.consequenceResults.length) return [entry];
+    return consequenceResults.length === 0 ? [] : [{ ...entry, consequenceResults }];
+  });
+  return { ...rc, consequenceQuantification: { ...rc.consequenceQuantification, eventSequenceConsequences } };
+}
+
+export function rcWithoutReplacedConsequences(rc: RadiologicalConsequenceAnalysis, recorded: Pick<RcCategoryResult, "categoryId" | "metricId">): RadiologicalConsequenceAnalysis {
+  const metric = (rc.scope.metrics ?? []).find((entry) => entry.id === recorded.metricId);
+  if (metric === undefined) return rc;
+  const name = metric.name.trim() || metric.id;
+  return rcWithoutTypedConsequences(rc, (typed) => typed.categoryId === recorded.categoryId && typed.result.metric === name);
+}
+
 export function rcResultNumber(value: number): string {
   const rounded = Number(value.toPrecision(4));
   return rounded !== 0 && (Math.abs(rounded) >= 1e6 || Math.abs(rounded) < 1e-3) ? rounded.toExponential() : String(rounded);

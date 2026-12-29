@@ -1,4 +1,3 @@
-import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { join } from "path";
 import request from "supertest";
@@ -9,11 +8,12 @@ import type {
   RcConsequenceRun,
   RcConsequenceRunDetails,
   RcConsequenceRunFile,
-  RcConsequenceRunSetup,
+  RcConsequenceRunRemoval,
+  RcConsequenceRunStart,
   RcConsequenceRunTrialPage,
 } from "interfaces-mef-types/rc/consequence-runs";
 import type { RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
-import { caseVersions, currentRcCase } from "interfaces-shared-types/rc-workbooks/case-records";
+import type { RcWeatherInputs, RcWeatherTrial } from "interfaces-mef-types/rc/weather";
 import { createPublishedRcSeed, RC_PUBLISHED_CATEGORY } from "../../example-workbooks/seeds/rc-published-inputs-seed";
 import type { OpenRcRequestEnvelope } from "../openrc-case-adapters";
 import { PraetorConsequenceClient } from "../praetor-consequence.client";
@@ -47,8 +47,9 @@ const TOLERANCE = 1e-10;
 const WORKBOOK = "rc-test";
 const ROOT = `/rc-workbooks/${WORKBOOK}`;
 const RUNS = `${ROOT}/consequence-runs`;
-const CASES = `${ROOT}/case-records`;
+const RESULTS = `${ROOT}/case-records/results`;
 const PREPARER = { username: "preparer" };
+const NUCLIDES_NOT_IN_DOSE = ["Co-58", "Co-60", "Nb-97m"];
 
 const closeTo = (actual: number, expected: number): boolean =>
   EXACT ? actual === expected : Math.abs(actual - expected) <= TOLERANCE * Math.max(Math.abs(expected), Number.MIN_VALUE);
@@ -71,7 +72,7 @@ function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-describe("OpenRC runs of an RC case", () => {
+describe("OpenRC runs of an RC workbook", () => {
   const reference: ReferenceFile = JSON.parse(readFileSync(join(__dirname, "openrc-python-reference.json"), "utf8"));
   const praetor = new StandInPraetor();
   let t: Awaited<ReturnType<typeof createSourceTermTestApp>>;
@@ -109,40 +110,47 @@ describe("OpenRC runs of an RC case", () => {
 
   const recordsNow = async (): Promise<RcCaseRecords> => {
     const records = (await mefNow()).consequenceQuantification.caseRecords;
-    if (records === undefined) throw new Error("The workbook has no case records");
+    if (records === undefined) throw new Error("The workbook holds no input copy");
     return records;
   };
 
-  async function loadPublished(): Promise<string> {
-    const prepared = await t.app.get(RcPublishedExampleService).prepare(WORKBOOK, createPublishedRcSeed(), 1, PREPARER);
-    await t.workbooks.updateOne({ workbookId: WORKBOOK }, { $set: { mef: JSON.parse(JSON.stringify(prepared.mef)), __v: 1 } }).exec();
-    return (await recordsNow()).snapshots[0].id;
+  async function loadPublished(distancesMetres: number[] = [8046.7], receptorHeightMetres = 0): Promise<void> {
+    const { mef } = await t.app.get(RcPublishedExampleService).prepare(WORKBOOK, createPublishedRcSeed(), 1, PREPARER);
+    mef.protectiveActionParameters.siteAndReceptors = { revision: 1, settings: { boundaryDistanceMetres: 746, receptorHeightMetres }, distancesMetres };
+    await t.workbooks.updateOne({ workbookId: WORKBOOK }, { $set: { mef: JSON.parse(JSON.stringify(mef)), __v: 1 } }).exec();
   }
 
-  async function hourlySnapshot(): Promise<string> {
+  async function storedWeatherFile(): Promise<[string, Buffer]> {
+    const documentId = (await mefNow()).meteorologicalData.weatherInputs?.weatherFile?.documentId;
+    const kept = [...t.storage.entries()].find(([key]) => documentId !== undefined && key.includes(documentId));
+    if (kept === undefined) throw new Error("The published weather file is not stored");
+    return kept;
+  }
+
+  async function loadPublishedYear(): Promise<void> {
     await loadPublished();
-    const weather = (await mefNow()).meteorologicalData.weatherInputs;
-    if (weather?.model === undefined) throw new Error("The published example has no weather model");
-    await t.workbooks
-      .updateOne(
-        { workbookId: WORKBOOK },
-        {
-          $set: {
-            "mef.meteorologicalData.weatherInputs.model": { ...weather.model, mode: "stratified", sampling: { randomSeed: 1, samplesPerDay: 24 } },
-            "mef.meteorologicalData.weatherInputs.revision": weather.revision + 1,
-          },
-        },
-      )
-      .exec();
-    const versions = caseVersions(currentRcCase(await mefNow(), RC_PUBLISHED_CATEGORY));
-    const saved = await request(http())
-      .post(`${CASES}/snapshots`)
-      .send({ baseRevision: (await recordsNow()).revision, categoryId: RC_PUBLISHED_CATEGORY, versions })
-      .expect(200);
-    return saved.body.snapshotId;
+    const revision = (await mefNow()).meteorologicalData.weatherInputs?.revision ?? 0;
+    const lines = (await storedWeatherFile())[1].toString("utf8").trimEnd().split("\n");
+    const days = Array.from({ length: 365 }, (_unused, index) => lines.slice(5).map((line) => ` ${String(index + 1).padStart(3)}${line.slice(4)}`));
+    const year = Buffer.from([...lines.slice(0, 5), ...days.flat()].join("\n"), "utf8");
+    const imported: RcWeatherInputs = (
+      await request(http()).post(`${ROOT}/weather/import`).field("baseRevision", String(revision)).attach("file", year, "published-year.MET").expect(200)
+    ).body;
+    const model = { ...imported.model, mode: "stratified", sampling: { randomSeed: 1, samplesPerDay: 1 } };
+    await request(http()).patch(`${ROOT}/weather`).send({ baseRevision: imported.revision, settings: imported.settings, model }).expect(200);
   }
 
   const start = (body: object, user = "preparer") => request(http()).post(RUNS).set("x-test-user", user).send(body);
+
+  const started = async (metricId: string): Promise<RcConsequenceRunStart> => (await start({ categoryId: RC_PUBLISHED_CATEGORY, metricId }).expect(200)).body;
+
+  const record = (runId: string, body: object, user = "preparer") => request(http()).post(`${RUNS}/${runId}/record`).set("x-test-user", user).send(body);
+
+  const recorded = async (runId: string, distanceIndex: number): Promise<RcCaseRecords> => (await record(runId, { distanceIndex }).expect(200)).body;
+
+  const remove = (runId: string, user = "preparer") => request(http()).post(`${RUNS}/${runId}/remove`).set("x-test-user", user).send({});
+
+  const removed = async (runId: string): Promise<RcConsequenceRunRemoval> => (await remove(runId).expect(200)).body;
 
   const listed = async (): Promise<RcConsequenceRun[]> => (await request(http()).get(RUNS).expect(200)).body.runs;
 
@@ -157,9 +165,10 @@ describe("OpenRC runs of an RC case", () => {
     throw new Error(`OpenRC run ${runId} did not finish`);
   }
 
-  async function finished(body: object): Promise<RcConsequenceRunDetails> {
-    const started: RcConsequenceRun = (await start(body).expect(200)).body;
-    return settled(started.id);
+  const finished = async (metricId: string): Promise<RcConsequenceRunDetails> => settled((await started(metricId)).run.id);
+
+  async function followedToTheEnd(): Promise<void> {
+    for (let waited = 0; service["following"].size > 0 && waited < 400; waited += 1) await pause(25);
   }
 
   const trialPage = async (runId: string, query: object): Promise<RcConsequenceRunTrialPage> =>
@@ -176,7 +185,6 @@ describe("OpenRC runs of an RC case", () => {
     sequence,
     categoryId: RC_PUBLISHED_CATEGORY,
     snapshotId: "00000000-0000-4000-9000-000000000001",
-    snapshotLabel: "Case 01",
     metricId: "RCM-01",
     metricName: "30-day dose at the EAB",
     unit: "Sv",
@@ -204,81 +212,36 @@ describe("OpenRC runs of an RC case", () => {
     doses: [],
   });
 
-  it("tells what a snapshot can run and offers the receptor distances and height of its site", async () => {
-    const mef = await seedRcCase(t);
-    const versions = caseVersions(currentRcCase(mef, "RC-1"));
-    const saved = (await request(http()).post(`${CASES}/snapshots`).send({ baseRevision: 0, categoryId: "RC-1", versions }).expect(200)).body;
-    const setup: RcConsequenceRunSetup = (await request(http()).get(`${RUNS}/setup`).query({ snapshotId: saved.snapshotId }).expect(200)).body;
-    const geometry = mef.protectiveActionParameters.siteAndReceptors?.geometry;
-    if (geometry?.kind !== "cells") throw new Error("The fixture site is not a grid of cells");
-    expect(setup.snapshotId).toBe(saved.snapshotId);
-    expect(setup.trialCount).toBe(1);
-    expect(setup.heightMetres).toBe(1.5);
-    expect(setup.distancesMetres).toHaveLength(geometry.radiiKm.length);
-    expect(setup.distancesMetres).toEqual(
-      geometry.radiiKm.map((outer, band) => Number(((((band === 0 ? 0 : geometry.radiiKm[band - 1]) + outer) / 2) * 1000).toPrecision(12))),
+  it("refuses a run without its inputs and says which ones are missing", async () => {
+    const refused = async (body: object): Promise<string> => (await start(body).expect(400)).body.message;
+    const good = { categoryId: "RC-1", metricId: "RCM-01" };
+    expect(await refused(good)).toBe(
+      "Enter the missing inputs: 01. Scope (source term, consequence metric), 02. Receptors (receptor distance, receptor height), 03. Meteorology (wind speed, stability class, mixing height).",
     );
-    expect(setup.distancesMetres.every((distance, index) => index === 0 || distance > setup.distancesMetres[index - 1])).toBe(true);
-    expect(setup.metrics).toEqual([
-      { id: "RCM-01", name: "Individual dose at boundary", receptorKind: "EAB_MAXIMUM", runnable: true, reason: "" },
-      { id: "RCM-02", name: "Population dose to 80 km", receptorKind: null, runnable: false, reason: "OpenRC reports dose at receptors, not population dose." },
-    ]);
-    await request(http()).get(`${RUNS}/setup`).query({ snapshotId: "00000000-0000-4000-8000-000000000000" }).expect(404);
-    await request(http()).get(`${RUNS}/setup`).query({ snapshotId: saved.snapshotId }).set("x-test-user", "outsider").expect(403);
-    expect((await request(http()).get(`${RUNS}/setup`).query({ snapshotId: saved.snapshotId }).set("x-test-user", "reviewer").expect(200)).body).toEqual(setup);
-  });
-
-  it("offers no site distances or height when the snapshot has an incomplete site", async () => {
-    const snapshotId = await loadPublished();
-    const setup: RcConsequenceRunSetup = (await request(http()).get(`${RUNS}/setup`).query({ snapshotId }).expect(200)).body;
-    expect(setup.distancesMetres).toEqual([]);
-    expect(setup.heightMetres).toBeNull();
-    expect(setup.trialCount).toBe(1);
-    expect(setup.metrics.map((metric) => [metric.id, metric.receptorKind, metric.runnable])).toEqual([
-      ["RCM-01", "EAB_MAXIMUM", true],
-      ["RCM-02", "DISTANCE_PROFILE", true],
-    ]);
-  });
-
-  it("refuses a run that cannot be written and says why", async () => {
-    const mef = await seedRcCase(t);
-    const versions = caseVersions(currentRcCase(mef, "RC-1"));
-    const snapshotId: string = (await request(http()).post(`${CASES}/snapshots`).send({ baseRevision: 0, categoryId: "RC-1", versions }).expect(200)).body.snapshotId;
-    const good = { snapshotId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 0 };
-    const refused = async (body: object, status: number): Promise<string> => (await start(body).expect(status)).body.message;
-    expect(await refused(good, 400)).toBe("Release category 'RC-1' has no saved deposition velocities and decay mode");
-    expect(await refused({ ...good, metricId: "RCM-02" }, 400)).toBe(
-      "OpenRC cannot quantify the metric 'Population dose to 80 km': OpenRC reports dose at receptors, not population dose.",
-    );
-    expect(await refused({ ...good, metricId: "RCM-09" }, 400)).toBe("Choose a consequence metric from the selected input snapshot");
-    expect(await refused({ ...good, distancesMetres: [] }, 400)).toBe("Give at least one receptor distance");
-    expect(await refused({ ...good, distancesMetres: [746, -1] }, 400)).toBe("Receptor distances must be greater than 0 m");
-    expect(await refused({ ...good, distancesMetres: [746, 746] }, 400)).toBe("Give each receptor distance once");
-    expect(await refused({ ...good, distancesMetres: [746, 1000] }, 400)).toBe("A dose at the EAB takes one receptor distance");
-    expect(await refused({ ...good, distancesMetres: ["746"] }, 400)).toBe("Receptor distances must be numbers in metres");
-    expect(await refused({ ...good, distancesMetres: Array.from({ length: 101 }, (_distance, index) => index + 1) }, 400)).toBe(
-      "A run takes at most 100 receptor distances",
-    );
-    expect(await refused({ ...good, heightMetres: -1 }, 400)).toBe("The receptor height cannot be negative");
-    expect(await refused({ snapshotId, metricId: "RCM-01", distancesMetres: [746] }, 400)).toBe("Give the receptor height in metres");
-    expect(await refused({ ...good, snapshotId: "not-a-snapshot" }, 400)).toBe("Choose an input snapshot");
-    expect(await refused({ ...good, snapshotId: "00000000-0000-4000-8000-000000000000" }, 404)).toBe("Input snapshot not found");
+    await seedRcCase(t);
+    expect(await refused({ ...good, metricId: "RCM-03" })).toBe("Enter the missing inputs: 01. Scope (consequence metric).");
+    expect(await refused({ ...good, categoryId: "RC-2" })).toBe("Enter the missing inputs: 01. Scope (source term).");
+    expect(await refused({ metricId: "RCM-01" })).toBe("Choose a release category");
+    expect(await refused({ categoryId: "RC-1", metricId: "" })).toBe("Choose a consequence metric");
     await start({ ...good, extra: true }).expect(400);
-    await start({}).expect(400);
+    await t.workbooks.updateOne({ workbookId: WORKBOOK }, { $unset: { "mef.atmosphericTransportAndDispersion.transportInputs": 1 } }).exec();
+    expect(await refused(good)).toBe("Enter the missing inputs: 04. Atmospheric Dispersion (deposition velocity of 8 chemical groups).");
     expect(await listed()).toEqual([]);
     expect(praetor.submitted).toEqual([]);
+    expect((await mefNow()).consequenceQuantification.caseRecords).toBeUndefined();
   });
 
   it("runs the published distance metric as three jobs and gives the dose of the Python reference engine", async () => {
-    const snapshotId = await loadPublished();
+    await loadPublished();
     const hour = reference.cases[5];
     expect(hour.name).toBe("published source term, first published weather hour, 8046.7 m");
-    const started: RcConsequenceRun = (await start({ snapshotId, metricId: "RCM-02", distancesMetres: [8046.7], heightMetres: 0 }).expect(200)).body;
-    expect(started).toMatchObject({
+    const { run: queued, records } = await started("RCM-02");
+    expect(records.snapshots.map((snapshot) => [snapshot.id, snapshot.categoryId])).toEqual([[queued.snapshotId, RC_PUBLISHED_CATEGORY]]);
+    expect(records.results).toEqual([]);
+    expect(await recordsNow()).toEqual(records);
+    expect(queued).toMatchObject({
       label: "Run 01",
       categoryId: RC_PUBLISHED_CATEGORY,
-      snapshotId,
-      snapshotLabel: "Published inputs",
       metricId: "RCM-02",
       metricName: "96-hour dose by distance",
       unit: "Sv",
@@ -288,7 +251,6 @@ describe("OpenRC runs of an RC case", () => {
       distancesMetres: [8046.7],
       heightMetres: 0,
       trialCount: 1,
-      jobCount: 3,
       status: "QUEUED",
       requestedBy: "preparer",
       startedAt: null,
@@ -297,18 +259,18 @@ describe("OpenRC runs of an RC case", () => {
       failure: null,
       progress: { completed: 0, total: 3, queuedJobs: null, workers: null },
     });
-    expect(started.notes).toEqual(openRcReferenceCases(publishedCase())[5].adapted.notes.map((note) => ({ code: note.code, message: note.message })));
-    expect(started.notes.map((note) => note.code)).toEqual(["NUCLIDES_WITHOUT_CHEMICAL_GROUP", "WINDOW_COUNTED_FROM_RELEASE_ONSET"]);
-    expect(praetor.submitted.map((entry) => entry.jobId)).toEqual([`${started.id}-1`, `${started.id}-2`, `${started.id}-3`]);
+    expect(queued.notes).toEqual(openRcReferenceCases(publishedCase())[5].adapted.notes.map((note) => ({ code: note.code, message: note.message })));
+    expect(queued.notes.map((note) => note.code)).toEqual(["NUCLIDES_WITHOUT_CHEMICAL_GROUP", "WINDOW_COUNTED_FROM_RELEASE_ONSET"]);
+    expect(praetor.submitted.map((entry) => entry.jobId)).toEqual([`${queued.id}-1`, `${queued.id}-2`, `${queued.id}-3`]);
     expect(praetor.submitted.map((entry) => entry.request)).toEqual(hour.requests.map((entry) => ({ schemaVersion: "1.0.0", request: entry })));
 
-    const { run, result } = await settled(started.id);
+    const { run, result } = await settled(queued.id);
     const dose = pythonDoses(hour, 1)[0];
-    expect(run).toMatchObject({ status: "SUCCEEDED", engineVersion: STAND_IN_ENGINE, failure: null, progress: null, jobCount: 3 });
+    expect(run).toMatchObject({ status: "SUCCEEDED", engineVersion: STAND_IN_ENGINE, failure: null, progress: null });
     expect(run.startedAt).not.toBeNull();
     expect(run.completedAt).not.toBeNull();
     if (result === null) throw new Error("The run has no result");
-    expect(result.missingDoseCoefficients).toEqual(["Nb-97m"]);
+    expect(result.nuclidesNotInDose).toEqual(NUCLIDES_NOT_IN_DOSE);
     expect(result.distances).toHaveLength(1);
     const [row] = result.distances;
     expect(row.distanceMetres).toBe(8046.7);
@@ -316,20 +278,20 @@ describe("OpenRC runs of an RC case", () => {
     expect(row.statistics.percentiles.map((entry) => entry.percentile)).toEqual([50, 95]);
     expect(row.statistics.percentiles.every((entry) => entry.value === row.statistics.mean)).toBe(true);
     expect(row.statistics.exceedances).toEqual([{ threshold: 0.01, probability: 1 }]);
-    expect(row.minimumSv).toBe(row.statistics.mean);
     expect(row.maximumSv).toBe(row.statistics.mean);
     expect(row.groundDepositionBqPerSquareMetre).toBeGreaterThan(0);
     const nuclides = row.nuclideDoses ?? [];
     expect(nuclides.length).toBeGreaterThan(40);
     expect(nuclides.every((entry, index) => index === 0 || entry.doseSv <= nuclides[index - 1].doseSv)).toBe(true);
     expect(Math.abs(nuclides.reduce((sum, entry) => sum + entry.doseSv, 0) - dose)).toBeLessThan(1e-9 * dose);
-    expect(nuclides.some((entry) => entry.nuclide === "Co-60")).toBe(false);
+    expect(nuclides.some((entry) => NUCLIDES_NOT_IN_DOSE.includes(entry.nuclide) && entry.doseSv > 0)).toBe(false);
 
     const page = await trialPage(run.id, { distance: 0 });
     expect(page).toMatchObject({ distanceMetres: 8046.7, total: 1, offset: 0, size: 10 });
     expect(page.rows).toHaveLength(1);
-    expect(page.rows[0]).toMatchObject({ trialId: "D001P01", start: "Day 1, period 1", selectionGroup: "Fixed start", doseSv: row.statistics.mean });
+    expect(page.rows[0]).toMatchObject({ trialId: "1", stabilityClass: "E", windSpeedMetresPerSecond: 2.2, mixingHeightMetres: 140, doseSv: row.statistics.mean });
     expect(page.rows[0].dispersionSecondsPerCubicMetre).toBeGreaterThan(0);
+    expect(row.dispersionSecondsPerCubicMetre).toBe(page.rows[0].dispersionSecondsPerCubicMetre);
     expect(hour.requests[0].metFileText.split("\n")[1].split(",")[0]).toBe(page.rows[0].stabilityClass);
 
     const output = await fileLines(run.id, "output");
@@ -345,62 +307,73 @@ describe("OpenRC runs of an RC case", () => {
     expect(page.rows[0].dispersionSecondsPerCubicMetre).toBe(returned("chi_over_q_s_m3")[0]);
   });
 
-  it("runs 24 weather hours at the boundary and matches the Python reference engine trial by trial", async () => {
-    const snapshotId = await hourlySnapshot();
+  it("runs one random record of each day at the boundary and matches the Python reference engine trial by trial", async () => {
+    await loadPublishedYear();
     const day = reference.cases[4];
     expect(day.name).toBe("published source term, 24 published weather hours, 746 m");
-    const { run, result } = await finished({ snapshotId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 0 });
-    expect(praetor.submitted.map((entry) => entry.request)).toEqual(day.requests.map((entry) => ({ schemaVersion: "1.0.0", request: entry })));
-    expect(run).toMatchObject({ status: "SUCCEEDED", snapshotLabel: "Case 02", receptorKind: "EAB_MAXIMUM", trialCount: 24, jobCount: 3, windowSeconds: 2592000 });
+    const { run, result } = await finished("RCM-01");
+    const hours = day.requests[0].metFileText.split("\n").slice(1, 25);
+    const sent: OpenRcRequestEnvelope[] = JSON.parse(JSON.stringify(praetor.submitted.map((entry) => entry.request)));
+    const doseJobs = sent.slice(0, 3);
+    const checkJobs = sent.slice(3);
+    expect(doseJobs.map((entry) => entry.request.configText)).toEqual(day.requests.map((entry) => entry.configText));
+    expect(new Set(doseJobs.map((entry) => entry.request.metFileText)).size).toBe(1);
+    const weatherLines = doseJobs[0].request.metFileText.split("\n");
+    expect(weatherLines[0]).toBe(day.requests[0].metFileText.split("\n")[0]);
+    expect(checkJobs.map((entry) => entry.request.metFileText.split("\n"))).toEqual(Array.from({ length: 3 }, () => [weatherLines[0], weatherLines[1], ""]));
+    const picked = weatherLines.slice(1, -1);
+    const drawn: RcWeatherTrial[] = (await request(http()).get(`${ROOT}/weather/trials`).query({ offset: 0, limit: 1000 }).expect(200)).body.trials;
+    expect(drawn.map((trial) => [trial.id, trial.day])).toEqual(Array.from({ length: 365 }, (_unused, index) => [String(index + 1), index + 1]));
+    expect(picked).toEqual(drawn.map((trial) => hours[(trial.period ?? 0) - 1]));
+    expect(new Set(picked).size).toBe(new Set(hours).size);
+    expect(run).toMatchObject({ status: "SUCCEEDED", receptorKind: "EAB_MAXIMUM", trialCount: 365, windowSeconds: 2592000 });
     if (result === null) throw new Error("The run has no result");
-    const python = pythonDoses(day, 24);
+    const hourDoses = pythonDoses(day, 24);
+    const python = picked.map((line) => hourDoses[hours.indexOf(line)]);
     const [row] = result.distances;
-    expect(result.missingDoseCoefficients).toBeUndefined();
+    expect(result.nuclidesNotInDose).toEqual(NUCLIDES_NOT_IN_DOSE);
     expect(row.nuclideDoses).toBeUndefined();
     expect(row.groundDepositionBqPerSquareMetre).toBeUndefined();
-    expect(closeTo(row.statistics.mean ?? Number.NaN, python.reduce((sum, dose) => sum + dose, 0) / 24)).toBe(true);
+    expect(row.dispersionSecondsPerCubicMetre).toBeUndefined();
+    expect(closeTo(row.statistics.mean ?? Number.NaN, python.reduce((sum, dose) => sum + dose, 0) / 365)).toBe(true);
     expect(row.statistics.percentiles.map((entry) => entry.percentile)).toEqual([5, 50, 95]);
     expect(row.statistics.percentiles.every((entry) => closeTo(entry.value, pythonPercentile(python, entry.percentile)))).toBe(true);
     expect(row.statistics.exceedances).toEqual([{ threshold: 0.001, probability: 1 }]);
-    expect(closeTo(row.minimumSv, Math.min(...python))).toBe(true);
     expect(closeTo(row.maximumSv, Math.max(...python))).toBe(true);
 
-    const pages = [await trialPage(run.id, { distance: 0 }), await trialPage(run.id, { distance: 0, offset: 10 }), await trialPage(run.id, { distance: 0, offset: 20 })];
-    expect(pages.map((page) => [page.total, page.offset, page.size, page.rows.length])).toEqual([
-      [24, 0, 10, 10],
-      [24, 10, 10, 10],
-      [24, 20, 10, 4],
-    ]);
+    const pages: RcConsequenceRunTrialPage[] = [];
+    for (let offset = 0; offset < 365; offset += 10) pages.push(await trialPage(run.id, { distance: 0, offset }));
+    expect(pages.map((page) => [page.total, page.offset, page.size, page.rows.length])).toEqual(
+      Array.from({ length: 37 }, (_unused, index) => [365, index * 10, 10, index === 36 ? 5 : 10]),
+    );
+    const highestFirst = python.map((_dose, index) => index).sort((left, right) => python[right] - python[left] || left - right);
     const rows = pages.flatMap((page) => page.rows);
-    expect(rows.every((entry, index) => closeTo(entry.doseSv, python[index]))).toBe(true);
-    expect(rows.map((entry) => entry.trialId)).toEqual(publishedCase().hourly.map((trial) => trial.id));
+    expect(rows[0].doseSv).toBe(row.maximumSv);
+    expect(rows.every((entry, index) => closeTo(entry.doseSv, python[highestFirst[index]]))).toBe(true);
+    expect(rows.map((entry) => [entry.trialId, entry.stabilityClass, entry.windSpeedMetresPerSecond, entry.mixingHeightMetres])).toEqual(
+      highestFirst.map((index) => [drawn[index].id, drawn[index].stabilityClass, drawn[index].windSpeedMetresPerSecond, drawn[index].mixingHeightMetres]),
+    );
     expect(rows.every((entry) => entry.dispersionSecondsPerCubicMetre !== null && entry.dispersionSecondsPerCubicMetre > 0)).toBe(true);
     const output = await fileLines(run.id, "output");
     const returned: { chi_over_q_s_m3: number; stability_class: string }[] = output
       .filter((line) => line.startsWith('    {"index":'))
-      .slice(0, 24)
+      .slice(0, 365)
       .map((line) => JSON.parse(line.endsWith(",") ? line.slice(0, -1) : line));
-    expect(rows.map((entry) => entry.dispersionSecondsPerCubicMetre)).toEqual(returned.map((entry) => entry.chi_over_q_s_m3));
-    expect(rows.map((entry) => entry.stabilityClass)).toEqual(returned.map((entry) => entry.stability_class));
+    expect(rows.map((entry) => entry.dispersionSecondsPerCubicMetre)).toEqual(highestFirst.map((index) => returned[index].chi_over_q_s_m3));
+    expect(rows.map((entry) => entry.stabilityClass)).toEqual(highestFirst.map((index) => returned[index].stability_class));
     expect(new Set(rows.map((entry) => entry.dispersionSecondsPerCubicMetre)).size).toBeGreaterThan(1);
-    expect(rows.every((entry) => entry.selectionGroup === "Day 1" && entry.start.startsWith("Day 1, period "))).toBe(true);
 
-    const highest = await trialPage(run.id, { distance: 0, order: "dose" });
-    expect(highest.rows).toHaveLength(10);
-    expect(highest.rows[0].doseSv).toBe(row.maximumSv);
-    expect(highest.rows.every((entry, index) => index === 0 || entry.doseSv <= highest.rows[index - 1].doseSv)).toBe(true);
-    await request(http()).get(`${RUNS}/${run.id}/trials`).query({ distance: 1 }).expect(400);
-    await request(http()).get(`${RUNS}/${run.id}/trials`).query({ distance: 0, offset: -1 }).expect(400);
-    await request(http()).get(`${RUNS}/${run.id}/trials`).query({ distance: 0, order: "name" }).expect(400);
-    await request(http()).get(`${RUNS}/${run.id}/trials`).query({ distance: 0 }).set("x-test-user", "outsider").expect(403);
-  });
+    const trials = (query: object) => request(http()).get(`${RUNS}/${run.id}/trials`).query(query);
+    expect((await trials({ distance: 1 }).expect(400)).body.message).toBe("Choose a receptor distance of this run");
+    expect((await trials({ distance: 0, offset: -1 }).expect(400)).body.message).toBe("Use a nonnegative page offset");
+    await trials({ distance: 0 }).set("x-test-user", "outsider").expect(403);
+  }, 60000);
 
-  it("runs a dose by distance, records it as the category result and keeps the whole profile", async () => {
-    const snapshotId = await loadPublished();
-    const { run, result } = await finished({ snapshotId, metricId: "RCM-02", distancesMetres: [8046.7, 2000, 16093.4], heightMetres: 0 });
+  it("runs a dose by distance, records it at one distance and keeps the whole profile", async () => {
+    await loadPublished([8046.7, 2000, 16093.4]);
+    const { run, result } = await finished("RCM-02");
     if (result === null) throw new Error("The run has no result");
     expect(run.distancesMetres).toEqual([2000, 8046.7, 16093.4]);
-    expect(run.jobCount).toBe(9);
     expect(praetor.submitted).toHaveLength(9);
     expect(result.distances.map((row) => row.distanceMetres)).toEqual([2000, 8046.7, 16093.4]);
     const means = result.distances.map((row) => row.statistics.mean ?? Number.NaN);
@@ -409,19 +382,15 @@ describe("OpenRC runs of an RC case", () => {
     expect(closeTo(means[1], pythonDoses(reference.cases[5], 1)[0])).toBe(true);
     expect((await trialPage(run.id, { distance: 2 })).rows[0].doseSv).toBe(means[2]);
 
-    const before = await recordsNow();
-    await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: before.revision + 1, distanceIndex: 1 }).expect(409);
-    await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: before.revision, distanceIndex: 3 }).expect(400);
-    await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: before.revision }).expect(400);
-    for (const user of ["reviewer", "viewer", "outsider"]) {
-      await request(http()).post(`${RUNS}/${run.id}/record`).set("x-test-user", user).send({ baseRevision: before.revision, distanceIndex: 1 }).expect(403);
-    }
+    expect((await record(run.id, { distanceIndex: 3 }).expect(400)).body.message).toBe("Choose a receptor distance of this run");
+    await record(run.id, {}).expect(400);
+    for (const user of ["reviewer", "viewer", "outsider"]) await record(run.id, { distanceIndex: 1 }, user).expect(403);
     const stored = t.storage.size;
-    const records: RcCaseRecords = (await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: before.revision, distanceIndex: 1 }).expect(200)).body;
-    expect(records.results).toHaveLength(before.results.length + 1);
-    const recorded = records.results[records.results.length - 1];
-    expect(recorded).toMatchObject({
-      snapshotId,
+    const records = await recorded(run.id, 1);
+    expect(records.results).toHaveLength(1);
+    const [values] = records.results;
+    expect(values).toMatchObject({
+      snapshotId: run.snapshotId,
       categoryId: RC_PUBLISHED_CATEGORY,
       metricId: "RCM-02",
       unit: "Sv",
@@ -434,64 +403,59 @@ describe("OpenRC runs of an RC case", () => {
       calculation: { engine: "OPENRC", engineVersion: STAND_IN_ENGINE, runId: run.id, runLabel: "Run 01", distanceMetres: 8046.7, heightMetres: 0, trialCount: 1 },
       profile: result.distances.map((row) => ({ distanceMetres: row.distanceMetres, statistics: row.statistics })),
     });
-    expect(recorded.file.filename).toBe("OpenRC-Run-01-output.txt");
     expect(t.storage.size).toBe(stored + 1);
     expect(await recordsNow()).toEqual(records);
 
-    const output = (await request(http()).get(`${CASES}/results/${recorded.id}/output`).expect(200)).body;
-    expect(output.filename).toBe("OpenRC-Run-01-output.txt");
-    expect(output.text.split("\n").slice(0, 3)).toEqual(["OpenRC input for Run 01", `Release category: ${RC_PUBLISHED_CATEGORY}`, "Consequence metric: 96-hour dose by distance"]);
-    const artifact = [...t.storage.values()].map((bytes) => bytes.toString("utf8")).find((text) => text.startsWith("OpenRC input for Run 01"));
-    if (artifact === undefined) throw new Error("The recorded output was not stored");
-    expect(artifact.split("\n").filter((line) => line.startsWith("===== Request ")).map((line) => line.split(":")[0])).toEqual(
-      Array.from({ length: 18 }, (_request, index) => `===== Request ${(index % 9) + 1} of 9`),
-    );
-    expect(artifact).toContain("===== Request 4 of 9: receptor at 8046.7 m, part 1 of 3 =====");
-    expect(artifact).toContain(`Engine: ${STAND_IN_ENGINE}`);
-    expect(artifact).toContain("===== Weather file of every request =====");
-    expect(artifact).toContain(reference.cases[5].requests[0].configText.split("\n").slice(0, 5).join("\n"));
-    expect(artifact).toContain('  "missing_dcfs": ["Nb-97m"],');
-    expect(artifact.endsWith("}\n")).toBe(true);
+    const output: RcConsequenceRunFile = (await request(http()).get(`${RESULTS}/${values.id}/output`).expect(200)).body;
+    expect(output.filename).toBe("OpenRC-Run-01-values.txt");
+    expect(output.text.split("\n")).toEqual([
+      "OpenRC values for Run 01",
+      `Release category: ${RC_PUBLISHED_CATEGORY}`,
+      "Consequence metric: 96-hour dose by distance",
+      "Receptor height: 0 m",
+      "Weather trials: 1",
+      `Engine: ${STAND_IN_ENGINE}`,
+      ...run.notes.map((note) => `Note: ${note.message}`),
+      "",
+      "Distance (m), Mean (Sv), 50th percentile (Sv), 95th percentile (Sv), Chance of exceeding 0.01 Sv",
+      ...result.distances.map((row) =>
+        [row.distanceMetres, row.statistics.mean, ...row.statistics.percentiles.map((entry) => entry.value), ...row.statistics.exceedances.map((entry) => entry.probability)].join(", "),
+      ),
+      "",
+    ]);
 
-    await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: records.revision, distanceIndex: 0 }).expect(409);
     const renamed: RadiologicalConsequenceAnalysis = (
       await request(http())
         .patch(ROOT)
         .send({ operations: [{ op: "replace", path: ["scope", "metrics", 1, "name"], value: "96-hour dose by distance, renamed" }] })
         .expect(200)
     ).body.mef;
-    const kept = renamed.consequenceQuantification.caseRecords?.results ?? [];
-    expect(kept[kept.length - 1]).toEqual(recorded);
-    await request(http())
-      .patch(ROOT)
-      .send({ operations: [{ op: "replace", path: ["consequenceQuantification", "caseRecords", "results", kept.length - 1, "reference"], value: "Run 99" }] })
-      .expect(409);
-    await request(http())
-      .patch(ROOT)
-      .send({ operations: [{ op: "replace", path: ["consequenceQuantification", "caseRecords", "results", kept.length - 1, "valueSource"], value: "transcribed" }] })
-      .expect(403);
+    expect(renamed.consequenceQuantification.caseRecords?.results).toEqual([values]);
+    const replaced = (key: string, value: string) =>
+      request(http()).patch(ROOT).send({ operations: [{ op: "replace", path: ["consequenceQuantification", "caseRecords", "results", 0, key], value }] });
+    await replaced("reference", "Run 99").expect(409);
+    await replaced("valueSource", "transcribed").expect(403);
 
-    const removed: RcCaseRecords = (
-      await request(http()).post(`${CASES}/results/${recorded.id}/remove`).send({ baseRevision: (await recordsNow()).revision }).expect(200)
-    ).body;
-    expect(removed.results).toHaveLength(before.results.length);
+    const again = await recorded(run.id, 0);
+    expect(again.results).toHaveLength(1);
+    expect(again.results[0].id).not.toBe(values.id);
+    expect(again.results[0]).toMatchObject({ statistics: result.distances[0].statistics, calculation: { distanceMetres: 2000 } });
+    expect(t.storage.size).toBe(stored + 1);
+    const cleared: RcCaseRecords = (await request(http()).post(`${RESULTS}/${again.results[0].id}/remove`).send({}).expect(200)).body;
+    expect(cleared.results).toEqual([]);
     expect(t.storage.size).toBe(stored);
-    const again: RcCaseRecords = (await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: removed.revision, distanceIndex: 0 }).expect(200)).body;
-    expect(again.results[again.results.length - 1].calculation?.distanceMetres).toBe(2000);
-    expect(again.results[again.results.length - 1].statistics).toEqual(result.distances[0].statistics);
   });
 
   it("records a dose at the EAB without a profile and copies its mean to every mapped family", async () => {
-    const snapshotId = await loadPublished();
+    await loadPublished([8046.7], 1.5);
     const families = [{ referenceType: "EVENT_SEQUENCE_FAMILY", workbookId: "es-test", entityId: "ESF-EARLY" }];
     await t.workbooks.updateOne({ workbookId: WORKBOOK }, { $set: { "mef.releaseCategoryToConsequence.releaseCategoryInputs.0.eventSequenceFamilyReferences": families } }).exec();
-    const { run, result } = await finished({ snapshotId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 1.5 });
+    const { run, result } = await finished("RCM-01");
     if (result === null) throw new Error("The run has no result");
-    const records: RcCaseRecords = (await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: (await recordsNow()).revision, distanceIndex: 0 }).expect(200)).body;
-    const recorded = records.results[records.results.length - 1];
-    expect(recorded.profile).toBeUndefined();
-    expect(recorded.calculation).toMatchObject({ distanceMetres: 746, heightMetres: 1.5, trialCount: 1 });
-    expect(recorded.statistics).toEqual(result.distances[0].statistics);
+    const [values] = (await recorded(run.id, 0)).results;
+    expect(values.profile).toBeUndefined();
+    expect(values.calculation).toMatchObject({ distanceMetres: 746, heightMetres: 1.5, trialCount: 1 });
+    expect(values.statistics).toEqual(result.distances[0].statistics);
     const consequences = (await mefNow()).consequenceQuantification.eventSequenceConsequences;
     expect(consequences.map((entry) => [entry.uuid, entry.origin, entry.releaseCategoryReference])).toEqual([["RCQ-ESF-EARLY", "CATEGORY_RESULT", RC_PUBLISHED_CATEGORY]]);
     expect(consequences[0].consequenceResults).toHaveLength(1);
@@ -500,55 +464,75 @@ describe("OpenRC runs of an RC case", () => {
     expect(description.split(" · ").filter((part) => part.includes("percentile")).map((part) => part.endsWith("—"))).toEqual([true, false, true]);
   });
 
-  it("reports waiting jobs and workers, and cancels a run in PRAETOR", async () => {
-    const snapshotId = await loadPublished();
+  it("removes the input copy and the values of record of a run together with the run", async () => {
+    await loadPublished();
+    const files = t.storage.size;
+    const first = (await finished("RCM-02")).run;
+    const second = (await finished("RCM-01")).run;
+    const third = (await finished("RCM-01")).run;
+    expect(new Set([first.snapshotId, second.snapshotId, third.snapshotId]).size).toBe(1);
+    expect(t.storage.size).toBe(files + 1);
+    expect(await removed(third.id)).toEqual({});
+    await recorded(first.id, 0);
+    await recorded(second.id, 0);
+    expect(t.storage.size).toBe(files + 3);
+    const left = (await removed(first.id)).records;
+    expect(left?.results.map((result) => [result.metricId, result.reference])).toEqual([["RCM-01", "Run 02"]]);
+    expect(left?.snapshots).toHaveLength(1);
+    expect(t.storage.size).toBe(files + 2);
+    expect((await removed(second.id)).records).toMatchObject({ snapshots: [], results: [] });
+    expect(t.storage.size).toBe(files);
+    expect(await listed()).toEqual([]);
+  });
+
+  it("gives no values of record when the workbook no longer holds the inputs of the run", async () => {
+    await loadPublished();
+    const { run } = await finished("RCM-01");
+    await t.workbooks.updateOne({ workbookId: WORKBOOK }, { $unset: { "mef.consequenceQuantification.caseRecords": 1 } }).exec();
+    expect((await record(run.id, { distanceIndex: 0 }).expect(409)).body.message).toBe("This workbook no longer holds the inputs of this run. Run OpenRC again");
+  });
+
+  it("reports waiting jobs and workers, and stops the jobs of a run that is removed", async () => {
+    await loadPublished();
     praetor.held = true;
     praetor.workers = 0;
-    const started: RcConsequenceRun = (await start({ snapshotId, metricId: "RCM-02", distancesMetres: [8046.7], heightMetres: 0 }).expect(200)).body;
+    const { run } = await started("RCM-02");
     let waiting = (await listed())[0];
     for (let waited = 0; waiting.progress?.workers !== 0 && waited < 400; waited += 1) {
       await pause(25);
       waiting = (await listed())[0];
     }
-    expect(waiting).toMatchObject({ id: started.id, status: "QUEUED", startedAt: null, progress: { completed: 0, total: 3, queuedJobs: 3, workers: 0 } });
-    const followed = await runs.findOne({ id: started.id }).select({ _id: 0, requestedAt: 1, trackedAt: 1 }).lean().exec();
+    expect(waiting).toMatchObject({ id: run.id, status: "QUEUED", startedAt: null, progress: { completed: 0, total: 3, queuedJobs: 3, workers: 0 } });
+    const followed = await runs.findOne({ id: run.id }).select({ _id: 0, requestedAt: 1, trackedAt: 1 }).lean().exec();
     expect(followed?.trackedAt?.getTime() ?? 0).toBeGreaterThan(followed?.requestedAt.getTime() ?? Number.POSITIVE_INFINITY);
-    await runs.updateOne({ id: started.id }, { $set: { trackedAt: new Date(Date.now() - 600000) } }).exec();
+    await runs.updateOne({ id: run.id }, { $set: { trackedAt: new Date(Date.now() - 600000) } }).exec();
     await service["sweepOrphans"]();
-    expect((await detailed(started.id)).run.status).toBe("QUEUED");
+    expect((await detailed(run.id)).run.status).toBe("QUEUED");
     expect(praetor.cancelled).toEqual([]);
-    expect((await detailed(started.id)).result).toBeNull();
-    await request(http()).get(`${RUNS}/${started.id}/trials`).query({ distance: 0 }).expect(409);
-    await request(http()).get(`${RUNS}/${started.id}/files/output`).expect(409);
-    await request(http()).post(`${RUNS}/${started.id}/record`).send({ baseRevision: (await recordsNow()).revision, distanceIndex: 0 }).expect(409);
-    await request(http()).post(`${RUNS}/${started.id}/remove`).send({}).expect(409);
-    for (const user of ["reviewer", "viewer", "outsider"]) await request(http()).post(`${RUNS}/${started.id}/cancel`).set("x-test-user", user).send({}).expect(403);
+    expect((await detailed(run.id)).result).toBeNull();
+    expect((await request(http()).get(`${RUNS}/${run.id}/trials`).query({ distance: 0 }).expect(409)).body.message).toBe("This run has no doses");
+    expect((await request(http()).get(`${RUNS}/${run.id}/files/output`).expect(409)).body.message).toBe("This run has no output");
+    expect((await record(run.id, { distanceIndex: 0 }).expect(409)).body.message).toBe("Only a finished run gives values of record");
 
-    const cancelled: RcConsequenceRun = (await request(http()).post(`${RUNS}/${started.id}/cancel`).send({}).expect(200)).body;
-    expect(cancelled).toMatchObject({ status: "CANCELLED", failure: null, progress: null, startedAt: null });
-    expect(cancelled.completedAt).not.toBeNull();
-    expect([...new Set(praetor.cancelled)].sort()).toEqual([`${started.id}-1`, `${started.id}-2`, `${started.id}-3`]);
+    for (const user of ["reviewer", "viewer", "outsider"]) await remove(run.id, user).expect(403);
+    expect((await removed(run.id)).records).toMatchObject({ snapshots: [], results: [] });
     praetor.held = false;
-    for (let waited = 0; service["following"].size > 0 && waited < 400; waited += 1) await pause(25);
-    expect((await detailed(started.id)).run.status).toBe("CANCELLED");
-    expect((await request(http()).post(`${RUNS}/${started.id}/cancel`).send({}).expect(200)).body.status).toBe("CANCELLED");
-
-    for (const user of ["reviewer", "viewer", "outsider"]) await request(http()).post(`${RUNS}/${started.id}/remove`).set("x-test-user", user).send({}).expect(403);
-    expect((await request(http()).post(`${RUNS}/${started.id}/remove`).send({}).expect(200)).body).toEqual({ removed: started.id });
-    await request(http()).get(`${RUNS}/${started.id}`).expect(404);
-    await request(http()).post(`${RUNS}/${started.id}/remove`).send({}).expect(404);
+    await followedToTheEnd();
+    expect([...new Set(praetor.cancelled)].sort()).toEqual([`${run.id}-1`, `${run.id}-2`, `${run.id}-3`]);
+    await request(http()).get(`${RUNS}/${run.id}`).expect(404);
+    await remove(run.id).expect(404);
     expect(await listed()).toEqual([]);
   });
 
   it("moves from queued to running to finished while its jobs are followed", async () => {
-    const snapshotId = await loadPublished();
+    await loadPublished();
     praetor.held = true;
-    const started: RcConsequenceRun = (await start({ snapshotId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 0 }).expect(200)).body;
-    expect(started.status).toBe("QUEUED");
+    const { run } = await started("RCM-01");
+    expect(run.status).toBe("QUEUED");
     praetor.held = false;
     const seen = new Set<string>();
     for (let waited = 0; waited < 1200; waited += 1) {
-      const status = (await detailed(started.id)).run.status;
+      const status = (await detailed(run.id)).run.status;
       seen.add(status);
       if (status === "SUCCEEDED") break;
       await pause(5);
@@ -556,16 +540,16 @@ describe("OpenRC runs of an RC case", () => {
     expect(seen.has("SUCCEEDED")).toBe(true);
     expect(seen.has("RUNNING")).toBe(true);
     expect([...seen].every((status) => ["QUEUED", "RUNNING", "SUCCEEDED"].includes(status))).toBe(true);
-    const done = (await detailed(started.id)).run;
+    const done = (await detailed(run.id)).run;
     expect(Date.parse(done.startedAt ?? "")).toBeGreaterThanOrEqual(Date.parse(done.requestedAt));
     expect(Date.parse(done.completedAt ?? "")).toBeGreaterThanOrEqual(Date.parse(done.startedAt ?? ""));
   });
 
   it("names every engine build that served its jobs", async () => {
-    const snapshotId = await loadPublished();
+    await loadPublished();
     const linux = `sha256:${"ab".repeat(32)}`;
     praetor.engineVersions = [linux, STAND_IN_ENGINE, linux];
-    const { run } = await finished({ snapshotId, metricId: "RCM-02", distancesMetres: [8046.7], heightMetres: 0 });
+    const { run } = await finished("RCM-02");
     expect(run.status).toBe("SUCCEEDED");
     expect(run.engineVersion).toBe(`${STAND_IN_ENGINE}, ${linux}`);
     const output = await fileLines(run.id, "output");
@@ -577,67 +561,58 @@ describe("OpenRC runs of an RC case", () => {
     ]);
     const titles = output.flatMap((line, index) => (line.startsWith("===== Request ") ? [index] : []));
     expect(titles.map((index) => output[index + 1].startsWith("Engine: "))).toEqual([true, true, true]);
-    const records: RcCaseRecords = (await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: (await recordsNow()).revision, distanceIndex: 0 }).expect(200)).body;
-    const recorded = records.results[records.results.length - 1];
-    expect(recorded.version).toBe("OpenRC 0123456789ab, abababababab");
-    expect(recorded.calculation?.engineVersion).toBe(`${STAND_IN_ENGINE}, ${linux}`);
+    const [values] = (await recorded(run.id, 0)).results;
+    expect(values.version).toBe("OpenRC 0123456789ab, abababababab");
+    expect(values.calculation?.engineVersion).toBe(`${STAND_IN_ENGINE}, ${linux}`);
   });
 
   it("ends as cancelled when PRAETOR cancels one of its jobs, and stops the others", async () => {
-    const snapshotId = await loadPublished();
+    await loadPublished();
     praetor.held = true;
-    const started: RcConsequenceRun = (await start({ snapshotId, metricId: "RCM-02", distancesMetres: [8046.7], heightMetres: 0 }).expect(200)).body;
-    await praetor.cancel(`${started.id}-2`);
+    const { run: waiting } = await started("RCM-02");
+    await praetor.cancel(`${waiting.id}-2`);
     praetor.cancelled.length = 0;
     praetor.held = false;
-    const { run, result } = await settled(started.id);
+    const { run, result } = await settled(waiting.id);
     expect(run).toMatchObject({ status: "CANCELLED", failure: null, progress: null });
     expect(result).toBeNull();
-    expect([...praetor.cancelled].sort()).toEqual([`${started.id}-1`, `${started.id}-3`]);
+    expect([...praetor.cancelled].sort()).toEqual([`${waiting.id}-1`, `${waiting.id}-3`]);
   });
 
   it("stops the jobs of a run that is gone", async () => {
-    const snapshotId = await loadPublished();
+    await loadPublished();
     praetor.held = true;
-    const started: RcConsequenceRun = (await start({ snapshotId, metricId: "RCM-02", distancesMetres: [8046.7], heightMetres: 0 }).expect(200)).body;
-    await runs.deleteOne({ id: started.id }).exec();
+    const { run } = await started("RCM-02");
+    await runs.deleteOne({ id: run.id }).exec();
     praetor.held = false;
-    for (let waited = 0; service["following"].size > 0 && waited < 400; waited += 1) await pause(25);
-    expect([...praetor.cancelled].sort()).toEqual([`${started.id}-1`, `${started.id}-2`, `${started.id}-3`]);
+    await followedToTheEnd();
+    expect([...praetor.cancelled].sort()).toEqual([`${run.id}-1`, `${run.id}-2`, `${run.id}-3`]);
     expect(await listed()).toEqual([]);
   });
 
-  it("says why when the weather trials of a snapshot cannot be generated", async () => {
+  it("says why when the weather trials cannot be generated", async () => {
     await loadPublished();
-    const records = await recordsNow();
-    const kept = [...t.storage.entries()].find(([key]) => key.includes(records.snapshots[0].file.documentId));
-    if (kept === undefined) throw new Error("The published snapshot is not stored");
-    const saved = JSON.parse(kept[1].toString("utf8"));
-    saved.inputs.weather.model = { mode: "constant", constant: { windSpeedMetresPerSecond: 2, windDirection: "uniform", stabilityClass: "D", rainMillimetresPerHour: 0, mixingHeightMetres: 800 } };
-    saved.inputs.weather.settings = {};
-    const bytes = Buffer.from(JSON.stringify(saved, null, 2), "utf8");
-    const entry = await t.documents.upload(WORKBOOK, { buffer: bytes, originalName: "Case-09-inputs.json", mimeType: "text/plain", size: bytes.length }, PREPARER, false, false, false, false, false, true);
-    const snapshot = {
-      ...records.snapshots[0],
-      id: entry.documentId,
-      label: "Case 09",
-      inputHash: "f".repeat(64),
-      file: { documentId: entry.documentId, filename: "Case-09-inputs.json", sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length, uploadedAt: entry.uploadedAt },
-    };
-    await t.workbooks.updateOne({ workbookId: WORKBOOK }, { $push: { "mef.consequenceQuantification.caseRecords.snapshots": snapshot } }).exec();
-    const refused = await start({ snapshotId: entry.documentId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 0 }).expect(400);
-    expect(refused.body.message).toBe("The weather trials of this snapshot could not be generated: Weather-trial probabilities must total 1");
-    const setup: RcConsequenceRunSetup = (await request(http()).get(`${RUNS}/setup`).query({ snapshotId: entry.documentId }).expect(200)).body;
-    expect(setup.trialCount).toBe(0);
-    expect(setup.metrics.filter((metric) => metric.runnable).map((metric) => metric.id)).toEqual(["RCM-01", "RCM-02"]);
+    const refused = async (): Promise<string> => (await start({ categoryId: RC_PUBLISHED_CATEGORY, metricId: "RCM-01" }).expect(400)).body.message;
+    const weather = "mef.meteorologicalData.weatherInputs";
+    await t.workbooks
+      .updateOne(
+        { workbookId: WORKBOOK },
+        { $set: { [`${weather}.model.fixedStart`]: { day: 2, period: 5 }, [`${weather}.data.recordCount`]: 48, [`${weather}.data.dayCount`]: 2, [`${weather}.data.last`]: { day: 2, period: 24 } } },
+      )
+      .exec();
+    expect(await refused()).toBe("OpenRC cannot use the weather inputs: The weather file holds no record for this day and period.");
+    const [key] = await storedWeatherFile();
+    t.storage.set(key, Buffer.from("other bytes", "utf8"));
+    expect(await refused()).toBe("The stored weather file changed. Import it again");
     expect(praetor.submitted).toEqual([]);
     expect(await listed()).toEqual([]);
+    expect((await mefNow()).consequenceQuantification.caseRecords).toBeUndefined();
   });
 
   it("fails with the message of the engine and stops the jobs that are left", async () => {
-    const snapshotId = await loadPublished();
+    await loadPublished();
     praetor.failures = [{ kind: "SOLVER_ERROR", code: "OPENRC_INVALID_VALUE", message: "[meteorology] wind_speed_m_s must be > 0", details: {} }];
-    const { run, result } = await finished({ snapshotId, metricId: "RCM-02", distancesMetres: [8046.7], heightMetres: 0 });
+    const { run, result } = await finished("RCM-02");
     expect(run).toMatchObject({
       status: "FAILED",
       engineVersion: STAND_IN_ENGINE,
@@ -646,25 +621,26 @@ describe("OpenRC runs of an RC case", () => {
     });
     expect(result).toBeNull();
     expect([...praetor.cancelled].sort()).toEqual([`${run.id}-2`, `${run.id}-3`]);
-    await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: (await recordsNow()).revision, distanceIndex: 0 }).expect(409);
+    await record(run.id, { distanceIndex: 0 }).expect(409);
     expect((await fileLines(run.id, "input"))[0]).toBe("OpenRC input for Run 01");
     await request(http()).get(`${RUNS}/${run.id}/files/output`).expect(409);
   });
 
   it("fails at once when PRAETOR cannot be reached and leaves no job behind", async () => {
-    const snapshotId = await loadPublished();
+    await loadPublished();
     praetor.down = true;
-    const failed: RcConsequenceRun = (await start({ snapshotId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 0 }).expect(200)).body;
+    const { run: failed, records } = await started("RCM-01");
     expect(failed).toMatchObject({
       label: "Run 01",
       status: "FAILED",
       failure: { kind: "TRANSPORT", code: "PRAETOR_UNAVAILABLE", message: "PRAETOR could not be reached at http://praetor.test/q: fetch failed" },
       progress: null,
     });
+    expect(records.snapshots.map((snapshot) => snapshot.id)).toEqual([failed.snapshotId]);
     expect(praetor.submitted).toEqual([]);
     praetor.down = false;
-    const next = await finished({ snapshotId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 0 });
-    expect(next.run).toMatchObject({ label: "Run 02", status: "SUCCEEDED" });
+    const next = await finished("RCM-01");
+    expect(next.run).toMatchObject({ label: "Run 02", status: "SUCCEEDED", snapshotId: failed.snapshotId });
     expect((await listed()).map((run) => [run.label, run.status])).toEqual([
       ["Run 02", "SUCCEEDED"],
       ["Run 01", "FAILED"],
@@ -672,58 +648,79 @@ describe("OpenRC runs of an RC case", () => {
   });
 
   it("gives the input sent to the engine and the output it returned, each as one file", async () => {
-    const snapshotId = await hourlySnapshot();
-    const { run } = await finished({ snapshotId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 0 });
+    await loadPublishedYear();
+    const { run } = await finished("RCM-01");
     const day = reference.cases[4];
+    const hours = day.requests[0].metFileText.split("\n").slice(1, 25);
+    const [firstRequest]: OpenRcRequestEnvelope[] = JSON.parse(JSON.stringify(praetor.submitted.map((entry) => entry.request)));
+    const picked = firstRequest.request.metFileText.split("\n").slice(1, -1);
+    expect(picked).toHaveLength(365);
+    expect(picked.every((line) => hours.includes(line))).toBe(true);
     const sent = await fileOf(run.id, "input");
     expect(sent.filename).toBe("OpenRC Run 01 input.txt");
     expect(sent.text.endsWith("\n")).toBe(true);
     const input = sent.text.split("\n").slice(0, -1);
-    expect(input.slice(0, 9)).toEqual([
+    expect(input.slice(0, 8)).toEqual([
       "OpenRC input for Run 01",
       `Release category: ${RC_PUBLISHED_CATEGORY}`,
       "Consequence metric: 30-day dose at the EAB",
-      "Input snapshot: Case 02",
       "Receptor height: 0 m",
-      "Weather trials: 24",
+      "Weather trials: 365",
       "",
       "===== Request 1 of 3: receptor at 746 m, part 1 of 3 =====",
       "[run]",
     ]);
     const text = input.join("\n");
     day.requests.forEach((entry) => expect(text).toContain(entry.configText.trimEnd()));
-    expect(text.endsWith(`===== Weather file of every request =====\n${day.requests[0].metFileText.trimEnd()}`)).toBe(true);
+    expect(text.endsWith(`===== Weather file of every request =====\n${firstRequest.request.metFileText.trimEnd()}`)).toBe(true);
 
     const returnedFile = await fileOf(run.id, "output");
     expect(returnedFile.filename).toBe("OpenRC Run 01 output.txt");
     const output = returnedFile.text.split("\n").slice(0, -1);
-    expect(output.slice(0, 7)).toEqual([
+    expect(output.slice(0, 6)).toEqual([
       "OpenRC output for Run 01",
       `Release category: ${RC_PUBLISHED_CATEGORY}`,
       "Consequence metric: 30-day dose at the EAB",
-      "Input snapshot: Case 02",
       "Receptor height: 0 m",
-      "Weather trials: 24",
+      "Weather trials: 365",
       `Engine: ${STAND_IN_ENGINE}`,
     ]);
     expect(output.filter((line) => line.startsWith("Note: "))).toEqual(run.notes.map((note) => `Note: ${note.message}`));
-    expect(output.filter((line) => line.startsWith("  Realizations     : "))).toEqual(Array.from({ length: 3 }, () => "  Realizations     : 24"));
-    expect(output.filter((line) => line.startsWith('    {"index":'))).toHaveLength(72);
+    expect(output.filter((line) => line.startsWith("  Realizations     : "))).toEqual(Array.from({ length: 3 }, () => "  Realizations     : 365"));
+    expect(output.filter((line) => line.startsWith('    {"index":'))).toHaveLength(1095);
     const firstResults = output.indexOf("Results:");
     const closing = output.indexOf("}", firstResults);
     const parsed = JSON.parse(output.slice(firstResults + 1, closing + 1).join("\n"));
-    expect(parsed.n_realizations).toBe(24);
-    expect(parsed.realizations.map((entry: { tede_msv: number }) => entry.tede_msv).every((dose: number, index: number) => closeTo(dose, day.doses[0].tede_msv?.[index] ?? Number.NaN))).toBe(true);
+    expect(parsed.n_realizations).toBe(365);
+    expect(
+      parsed.realizations
+        .map((entry: { tede_msv: number }) => entry.tede_msv)
+        .every((dose: number, index: number) => closeTo(dose, day.doses[0].tede_msv?.[hours.indexOf(picked[index])] ?? Number.NaN)),
+    ).toBe(true);
     await request(http()).get(`${RUNS}/${run.id}/files/other`).expect(400);
     await request(http()).get(`${RUNS}/${run.id}/files/input`).set("x-test-user", "outsider").expect(403);
+  }, 60000);
+
+  it("shows the nuclides that an older run left out of the dose", async () => {
+    await loadPublished();
+    const statistics = { mean: 0.02, percentiles: [], exceedances: [] };
+    await runs.create({
+      ...ghostRun(1, "SUCCEEDED", new Date()),
+      notes: [{ code: "NUCLIDES_WITHOUT_CHEMICAL_GROUP", message: "OpenRC has no chemical group for Co-58, Co-60 and leaves them out of the dose" }],
+      result: { distances: [{ distanceMetres: 746, statistics, maximumSv: 0.02 }], missingDoseCoefficients: ["Nb-97m"] },
+    });
+    expect((await detailed(ghostRun(1, "SUCCEEDED", new Date()).id)).result).toEqual({
+      distances: [{ distanceMetres: 746, statistics, maximumSv: 0.02 }],
+      nuclidesNotInDose: NUCLIDES_NOT_IN_DOSE,
+    });
   });
 
   it("lets only preparers of a draft workbook run, and lets every project member read", async () => {
-    const snapshotId = await loadPublished();
-    const body = { snapshotId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 0 };
+    await loadPublished();
+    const body = { categoryId: RC_PUBLISHED_CATEGORY, metricId: "RCM-01" };
     for (const user of ["reviewer", "viewer", "outsider"]) await start(body, user).expect(403);
     expect(praetor.submitted).toEqual([]);
-    const { run } = await finished(body);
+    const { run } = await finished("RCM-01");
     for (const user of ["reviewer", "viewer"]) {
       expect((await request(http()).get(RUNS).set("x-test-user", user).expect(200)).body.runs).toHaveLength(1);
       expect((await request(http()).get(`${RUNS}/${run.id}`).set("x-test-user", user).expect(200)).body.run.id).toBe(run.id);
@@ -735,8 +732,8 @@ describe("OpenRC runs of an RC case", () => {
 
     await t.workbooks.updateOne({ workbookId: WORKBOOK }, { $set: { "mef.workflowState": "IN_REVIEW" } }).exec();
     expect((await start(body).expect(403)).body.message).toBe("OpenRC runs are locked during review and approval");
-    await request(http()).post(`${RUNS}/${run.id}/remove`).send({}).expect(403);
-    await request(http()).post(`${RUNS}/${run.id}/record`).send({ baseRevision: (await recordsNow()).revision, distanceIndex: 0 }).expect(403);
+    await remove(run.id).expect(403);
+    await record(run.id, { distanceIndex: 0 }).expect(403);
     expect((await listed()).map((entry) => entry.id)).toEqual([run.id]);
   });
 
@@ -761,11 +758,10 @@ describe("OpenRC runs of an RC case", () => {
   });
 
   it("holds at most 200 runs in a workbook", async () => {
-    const snapshotId = await loadPublished();
+    await loadPublished();
     await runs.insertMany(Array.from({ length: 200 }, (_run, index) => ghostRun(index + 1, "CANCELLED", new Date())));
-    const body = { snapshotId, metricId: "RCM-01", distancesMetres: [746], heightMetres: 0 };
-    expect((await start(body).expect(400)).body.message).toBe("This workbook already holds 200 OpenRC runs. Remove the runs you no longer need");
-    await request(http()).post(`${RUNS}/${ghostRun(200, "CANCELLED", new Date()).id}/remove`).send({}).expect(200);
-    expect((await finished(body)).run).toMatchObject({ label: "Run 200", status: "SUCCEEDED" });
+    expect((await start({ categoryId: RC_PUBLISHED_CATEGORY, metricId: "RCM-01" }).expect(400)).body.message).toBe("This workbook already holds 200 OpenRC runs. Remove the runs you no longer need");
+    expect(await removed(ghostRun(200, "CANCELLED", new Date()).id)).toEqual({});
+    expect((await finished("RCM-01")).run).toMatchObject({ label: "Run 200", status: "SUCCEEDED" });
   });
 });

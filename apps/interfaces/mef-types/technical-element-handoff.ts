@@ -103,8 +103,6 @@ const HANDOFF_SECTIONS = [
   { element: "MS", key: "responses", name: "Responses", contents: "Responses to RI feedback.", readers: ["RI"] },
 
   { element: "RC", key: "consequences", name: "Consequences", contents: "Consequence metrics and results for each release category and family.", readers: ["RI"] },
-  { element: "RC", key: "uncertainty", name: "Uncertainty", contents: "Model uncertainty assessments.", readers: ["RI"] },
-  { element: "RC", key: "responses", name: "Responses", contents: "Responses to RI feedback.", readers: ["RI"] },
 
   { element: "RI", key: "criteria", name: "Criteria", contents: "Relative importance criteria for Fussell-Vesely, risk achievement worth, the aggregate and individual limits, and the minimum reporting frequency.", readers: ["ESQ"] },
   { element: "RI", key: "feedback-to-esq", name: "Feedback to ESQ", contents: "Family and contributor feedback.", readers: ["ESQ"] },

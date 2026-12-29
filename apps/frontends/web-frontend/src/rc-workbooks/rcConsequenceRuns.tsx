@@ -1,328 +1,107 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from "react";
-import { z } from "zod";
-import type { RcCategoryResult } from "interfaces-mef-types/rc/case-records";
-import type {
-  RcConsequenceRun,
-  RcConsequenceRunDistance,
-  RcConsequenceRunFile,
-  RcConsequenceRunFileKind,
-  RcConsequenceRunStatus,
-  RcConsequenceRunTrialOrder,
-} from "interfaces-mef-types/rc/consequence-runs";
-import { rcResultChance, rcResultNumber, rcResultStatisticsColumns } from "interfaces-shared-types/rc-workbooks/family-consequences";
+import { useRef, useState, type JSX, type ReactNode } from "react";
+import { DistributionType } from "interfaces-mef-types/core/events";
+import type { RcResultProfileRow, RcResultStatistics } from "interfaces-mef-types/rc/case-records";
+import type { RcConsequenceRun, RcConsequenceRunDistance, RcConsequenceRunFile, RcConsequenceRunResult } from "interfaces-mef-types/rc/consequence-runs";
+import { rcResultChance, rcResultNumber, rcResultStatisticsColumns, type RcTypedConsequence } from "interfaces-shared-types/rc-workbooks/family-consequences";
 import { rcMetricThresholdText, rcOrdinal } from "interfaces-shared-types/rc-workbooks/metrics";
-import { useEditorConfirmation } from "../newly-developed-methods/shared/editorConfirmationDialog";
-import { COUNT_VIEW, OPTIONAL_TEXT_VIEW, jsonView, useWorkbookView, useWorkbookViewSlot } from "../workbooks/workbookViewMemory";
-import { useRcWorkbook, type RcConsequenceRunActions } from "./rcWorkbookContext";
+import { COUNT_VIEW, useWorkbookView } from "../workbooks/workbookViewMemory";
+import { OF_RECORD, type RcResultRow, type RcRunRow, type RcTypedRow } from "./rcConsequenceRows";
+import { useRcRunData } from "./useRcConsequenceRuns";
+import type { RcCaseActions, RcConsequenceRunActions } from "./rcWorkbookContext";
 import "./css/rcConsequenceRuns.css";
 
-interface RcRunFeed {
-  runs: RcConsequenceRun[];
-  error: string;
-  refresh: () => void;
+interface ShownValue {
+  label: string;
+  value: string;
 }
 
-interface RunData<T> {
-  data?: T;
-  error?: string;
-  loading: boolean;
+interface ShownRow {
+  key: string;
+  cells: string[];
 }
 
-const ACTIVE_POLL_MS = 2_000;
-const IDLE_POLL_MS = 15_000;
-const FILE_RELEASE_MS = 1_000;
+interface FileDownload {
+  label: string;
+  read: () => Promise<RcConsequenceRunFile>;
+}
+
 const PAGE = 10;
-const DISTANCE_LIMIT = 100;
-const POINT = "—";
+const NO_VALUE = "—";
+const DOSE_UNIT = "Sv";
+const LENGTH_DIGITS = 8;
+const FILE_RELEASE_MS = 1_000;
 
-const STATUS_TEXT: Record<RcConsequenceRunStatus, string> = {
-  QUEUED: "Queued",
-  RUNNING: "Running",
-  SUCCEEDED: "Finished",
-  FAILED: "Failed",
-  CANCELLED: "Cancelled",
-};
-
-const ComposerSchema = z.object({
-  snapshotId: z.string(),
-  metricId: z.string(),
-  source: z.enum(["linked", "typed"]),
-  typedDistance: z.string(),
-  typedDistances: z.string(),
-  heightSource: z.enum(["linked", "typed"]),
-  typedHeight: z.string(),
-});
-
-type Composer = z.infer<typeof ComposerSchema>;
-
-const COMPOSER_VIEW = jsonView<Composer>(ComposerSchema);
-const ORDER_VIEW = jsonView<RcConsequenceRunTrialOrder>(z.enum(["trial", "dose"]));
-const NEW_COMPOSER: Composer = { snapshotId: "", metricId: "", source: "linked", typedDistance: "", typedDistances: "", heightSource: "linked", typedHeight: "" };
-
-function messageOf(failure: Error | string | null | undefined, fallback: string): string {
-  if (failure instanceof Error) return failure.message;
-  return typeof failure === "string" && failure !== "" ? failure : fallback;
-}
-
-function runActive(run: RcConsequenceRun): boolean {
-  return run.status === "QUEUED" || run.status === "RUNNING";
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${String(count)} ${count === 1 ? one : many}`;
-}
-
-function metresNumber(value: number): string {
-  return String(Number(value.toPrecision(8)));
-}
-
-function metresText(value: number): string {
-  return `${metresNumber(value)} m`;
+function pageOf(index: number): number {
+  return Math.floor(Math.max(0, index) / PAGE) * PAGE;
 }
 
 function pageStart(offset: number, total: number): number {
-  return Math.min(offset, Math.max(0, Math.floor((total - 1) / PAGE) * PAGE));
+  return Math.min(offset, pageOf(total - 1));
 }
 
-function doseText(value: number, unit: string): string {
-  return `${rcResultNumber(value)} ${unit}`;
+function metresText(value: number): string {
+  return `${String(Number(value.toPrecision(LENGTH_DIGITS)))} m`;
 }
 
-function receptorText(run: RcConsequenceRun): string {
-  return run.distancesMetres.length === 1 ? metresText(run.distancesMetres[0]) : plural(run.distancesMetres.length, "distance", "distances");
+function withUnit(value: number, unit: string): string {
+  return unit === "" ? rcResultNumber(value) : `${rcResultNumber(value)} ${unit}`;
 }
 
-function timeText(value: string): string {
-  return new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+function optionalNumber(value: number | null | undefined): string {
+  return value === undefined || value === null ? NO_VALUE : rcResultNumber(value);
 }
 
-function elapsedText(run: RcConsequenceRun, now: number): string {
-  const seconds = Math.max(0, Math.round((now - Date.parse(run.startedAt ?? run.requestedAt)) / 1000));
-  if (seconds < 60) return `${String(seconds)} s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${String(minutes)} min`;
-  return `${String(Math.floor(minutes / 60))} h ${String(minutes % 60)} min`;
+function thresholdText(threshold: number, unit: string): string {
+  return unit === DOSE_UNIT ? rcMetricThresholdText({ quantity: "INDIVIDUAL_DOSE" }, threshold) : withUnit(threshold, unit);
 }
 
-function runProgressText(run: RcConsequenceRun): string {
-  if (!runActive(run)) return "";
-  const progress = run.progress;
-  const workers = progress?.workers ?? null;
-  if (workers === 0) return "Waiting. No PRAETOR worker is connected, so nothing can run until one starts.";
-  const crew = workers === null ? "" : ` · ${plural(workers, "worker", "workers")}`;
-  if (progress === null || run.status === "QUEUED") {
-    const queued = progress?.queuedJobs ?? null;
-    return `Waiting for a PRAETOR worker${queued === null || queued === 0 ? "" : ` · ${plural(queued, "job", "jobs")} in the queue`}${crew}`;
-  }
-  return `Running · ${String(progress.completed)} of ${plural(progress.total, "job", "jobs")} done${crew}`;
+function statisticValues(statistics: RcResultStatistics, unit: string): ShownValue[] {
+  return [
+    ...(statistics.mean === undefined ? [] : [{ label: "Mean", value: withUnit(statistics.mean, unit) }]),
+    ...[...statistics.percentiles].sort((a, b) => a.percentile - b.percentile).map((row) => ({ label: `${rcOrdinal(row.percentile)} percentile`, value: withUnit(row.value, unit) })),
+    ...[...statistics.exceedances].sort((a, b) => a.threshold - b.threshold).map((row) => ({ label: `Chance of exceeding ${thresholdText(row.threshold, unit)}`, value: rcResultChance(row.probability) })),
+  ];
 }
 
-function typedDistances(text: string): number[] | null {
-  const values = text
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part !== "")
-    .map(Number);
-  if (values.length === 0 || values.length > DISTANCE_LIMIT) return null;
-  if (values.some((value) => !Number.isFinite(value) || value <= 0) || new Set(values).size !== values.length) return null;
-  return values;
+function oneTrialValues(row: RcConsequenceRunDistance, unit: string): ShownValue[] {
+  const { groundDepositionBqPerSquareMetre: deposition, dispersionSecondsPerCubicMetre: dispersion } = row;
+  return [
+    { label: "Dose", value: withUnit(row.maximumSv, unit) },
+    ...(deposition === undefined ? [] : [{ label: "Ground deposition", value: withUnit(deposition, "Bq/m²") }]),
+    ...(dispersion === undefined ? [] : [{ label: "χ/Q", value: withUnit(dispersion, "s/m³") }]),
+  ];
 }
 
-function useRunData<T>(scope: string, key: string, load: () => Promise<T>): RunData<T> {
-  const loader = useRef(load);
-  loader.current = load;
-  const [state, setState] = useState<{ scope: string; key: string; data?: T; error?: string }>({ scope: "", key: "" });
-  useEffect(() => {
-    let disposed = false;
-    if (key === "") return undefined;
-    loader
-      .current()
-      .then((data) => {
-        if (!disposed) setState({ scope, key, data });
-      })
-      .catch((failure: Error) => {
-        if (!disposed) setState({ scope, key, error: messageOf(failure, "The run could not be read.") });
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [scope, key]);
-  if (key === "" || state.scope !== scope) return { loading: key !== "" };
-  return { data: state.data, error: state.key === key ? state.error : undefined, loading: state.key !== key };
+function oneTrialDose(statistics: RcResultStatistics): number | undefined {
+  return statistics.mean ?? statistics.percentiles.at(0)?.value;
 }
 
-function useRcConsequenceRuns(actions: RcConsequenceRunActions | undefined): RcRunFeed {
-  const [runs, setRuns] = useState<RcConsequenceRun[]>([]);
-  const [error, setError] = useState("");
-  const reload = useRef<() => void>(() => undefined);
-
-  useEffect(() => {
-    setRuns([]);
-    setError("");
-    if (actions === undefined) return undefined;
-    let disposed = false;
-    let busy = false;
-    let again = false;
-    let timer: number | undefined;
-    const load = async (): Promise<void> => {
-      if (busy) {
-        again = true;
-        return;
-      }
-      busy = true;
-      window.clearTimeout(timer);
-      let next: RcConsequenceRun[] | null = null;
-      let failure = "";
-      try {
-        next = await actions.list();
-      } catch (caught) {
-        failure = caught instanceof Error ? caught.message : "The OpenRC runs could not be loaded.";
-      }
-      busy = false;
-      if (disposed) return;
-      setError(failure);
-      if (next !== null) setRuns(next);
-      if (again) {
-        again = false;
-        void load();
-        return;
-      }
-      timer = window.setTimeout(() => {
-        void load();
-      }, next !== null && next.some(runActive) ? ACTIVE_POLL_MS : IDLE_POLL_MS);
-    };
-    reload.current = () => {
-      void load();
-    };
-    void load();
-    return () => {
-      disposed = true;
-      window.clearTimeout(timer);
-      reload.current = () => undefined;
-    };
-  }, [actions]);
-
-  const refresh = useCallback(() => reload.current(), []);
-  return { runs, error, refresh };
+function typedStatistics(typed: RcTypedConsequence): RcResultStatistics {
+  const { meanValue, uncertaintyDistribution: distribution } = typed.result;
+  const percentiles =
+    distribution?.type === DistributionType.LOGNORMAL
+      ? [
+          { percentile: 5, value: distribution.median / distribution.errorFactor },
+          { percentile: 50, value: distribution.median },
+          { percentile: 95, value: distribution.median * distribution.errorFactor },
+        ]
+      : [];
+  return { mean: meanValue, percentiles, exceedances: [] };
 }
 
-function RcRunJobs({ feed }: { feed: RcRunFeed }): JSX.Element | null {
-  const { consequenceRuns: actions, editable } = useRcWorkbook();
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
-  const [now, setNow] = useState(() => Date.now());
-  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
-  const root = useRef<HTMLDivElement>(null);
-  const { requestConfirmation, confirmationDialog } = useEditorConfirmation();
-  const jobs = feed.runs.filter(runActive);
-
-  useEffect(() => {
-    setNow(Date.now());
-  }, [feed.runs]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const outside = (event: PointerEvent): void => {
-      if (event.target instanceof Node && root.current !== null && !root.current.contains(event.target)) setOpen(false);
-    };
-    const escape = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("pointerdown", outside);
-    window.addEventListener("keydown", escape);
-    return () => {
-      window.removeEventListener("pointerdown", outside);
-      window.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-
-  if (actions === undefined) return null;
-  const runner = actions;
-
-  async function stop(run: RcConsequenceRun): Promise<void> {
-    setStopping((current) => new Set([...current, run.id]));
-    try {
-      await runner.cancel(run.id);
-      setError("");
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The run could not be cancelled.");
-    } finally {
-      setStopping((current) => new Set([...current].filter((id) => id !== run.id)));
-      feed.refresh();
-    }
-  }
-
-  function confirmStop(run: RcConsequenceRun): void {
-    requestConfirmation(
-      { title: "Stop this run?", message: `${run.label} of ${run.metricName} stops on its PRAETOR worker.`, confirmLabel: "Stop run", tone: "danger" },
-      () => {
-        void stop(run);
-      },
-    );
-  }
-
-  const running = jobs.filter((run) => run.status === "RUNNING").length;
-  const queued = jobs.length - running;
-  const summary =
-    jobs.length === 0
-      ? "No jobs running"
-      : [running > 0 ? `${String(running)} running` : "", queued > 0 ? `${String(queued)} queued` : ""].filter((part) => part !== "").join(" · ");
-
-  return (
-    <div ref={root} className="rc-run-jobs">
-      <button
-        type="button"
-        className={`rc-run-jobs__button${jobs.length > 0 ? " is-active" : ""}`}
-        aria-expanded={open && jobs.length > 0}
-        aria-haspopup="dialog"
-        disabled={jobs.length === 0}
-        onClick={() => {
-          setOpen((value) => !value);
-          feed.refresh();
-        }}
-      >
-        <span className="rc-run-jobs__dot" aria-hidden="true" />
-        <span>{summary}</span>
-      </button>
-      {open && jobs.length > 0 && (
-        <div className="rc-run-jobs__panel" role="dialog" aria-label="Running jobs">
-          <ul className="rc-run-jobs__list">
-            {jobs.map((run) => (
-              <li key={run.id} className="rc-run-jobs__job">
-                <div className="rc-run-jobs__job-text">
-                  <strong title={`${run.label} · ${run.categoryId} · ${run.metricName}`}>{`${run.label} · ${run.categoryId} · ${run.metricName}`}</strong>
-                  <span>{`${runProgressText(run)} · ${elapsedText(run, now)}`}</span>
-                </div>
-                {editable && (
-                  <button
-                    type="button"
-                    className="posnav__btn posnav__btn--sm"
-                    aria-label={`Cancel ${run.label}`}
-                    disabled={stopping.has(run.id)}
-                    onClick={() => confirmStop(run)}
-                  >
-                    {stopping.has(run.id) ? "Cancelling…" : "Cancel"}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {error !== "" && (
-        <p className="rc-run-jobs__error" role="alert">
-          {error}
-        </p>
-      )}
-      {confirmationDialog}
-    </div>
-  );
+function saveFile(file: RcConsequenceRunFile): void {
+  const url = URL.createObjectURL(new Blob([file.text], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), FILE_RELEASE_MS);
 }
 
-function RunPager({ label, noun, total, offset, size, onChange }: { label: string; noun: string; total: number; offset: number; size: number; onChange: (offset: number) => void }): JSX.Element | null {
+function RunPager({ noun, total, offset, size = PAGE, onChange }: { noun: string; total: number; offset: number; size?: number; onChange: (offset: number) => void }): JSX.Element | null {
   if (total <= size) return null;
   return (
-    <nav className="rc-runs__pager" aria-label={`${label} pagination`}>
+    <nav className="rc-runs__pager" aria-label={`${noun} pagination`}>
       <span aria-live="polite">{`${noun} ${String(offset + 1)} to ${String(Math.min(offset + size, total))} of ${String(total)}`}</span>
       <div>
         <button type="button" className="posnav__btn posnav__btn--sm" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - size))}>
@@ -336,597 +115,312 @@ function RunPager({ label, noun, total, offset, size, onChange }: { label: strin
   );
 }
 
-function saveRunFile(file: RcConsequenceRunFile): void {
-  const url = URL.createObjectURL(new Blob([file.text], { type: "text/plain;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = file.filename;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), FILE_RELEASE_MS);
-}
-
-function RunTrials({ run, distanceIndex, actions }: { run: RcConsequenceRun; distanceIndex: number; actions: RcConsequenceRunActions }): JSX.Element {
-  const [order, setOrder] = useWorkbookView<RcConsequenceRunTrialOrder>("rc.runs.order", "trial", ORDER_VIEW);
-  const [offset, setOffset] = useWorkbookView<number>(`rc.runs.trials.${run.id}.${String(distanceIndex)}.${order}`, 0, COUNT_VIEW, false);
-  const page = useRunData(`${run.id}/${String(distanceIndex)}`, `${run.id}/${String(distanceIndex)}/${order}/${String(offset)}`, () =>
-    actions.readTrials(run.id, distanceIndex, offset, order),
-  );
-  const point = run.trialCount === 1;
-  const title = point ? "Weather trial" : "Dose by weather trial";
+function ValueBlock({ title, values }: { title?: string; values: ShownValue[] }): JSX.Element {
   return (
     <div className="rc-runs__block">
-      <div className="rc-runs__bar">
-        <h4>{title}</h4>
-        {!point && (
-          <label className="rc-runs__inline">
-            Order
-            <select className="posfield__select" aria-label="Trial order" value={order} onChange={(event) => setOrder(event.target.value === "dose" ? "dose" : "trial")}>
-              <option value="trial">Weather trial</option>
-              <option value="dose">Highest dose first</option>
-            </select>
-          </label>
-        )}
-      </div>
-      {page.error !== undefined && (
-        <p className="q-error" role="alert">
-          {page.error}
-        </p>
-      )}
-      {page.data !== undefined && (
-        <>
-          <div className="q-table-wrap">
-            <table className="rc-runs__table rc-runs__trials" aria-label={title}>
-              <thead>
-                <tr>
-                  <th scope="col">Trial</th>
-                  <th scope="col">Stability</th>
-                  <th scope="col">Wind (m/s)</th>
-                  <th scope="col">Toward (°)</th>
-                  <th scope="col">Mixing height (m)</th>
-                  {!point && <th scope="col">Dose ({run.unit})</th>}
-                  <th scope="col">χ/Q (s/m³)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.data.rows.map((row) => (
-                  <tr key={row.trialId}>
-                    <td>{row.trialId}</td>
-                    <td>{row.stabilityClass}</td>
-                    <td>{rcResultNumber(row.windSpeedMetresPerSecond)}</td>
-                    <td>{rcResultNumber(row.windTowardDegrees)}</td>
-                    <td>{rcResultNumber(row.mixingHeightMetres)}</td>
-                    {!point && <td>{rcResultNumber(row.doseSv)}</td>}
-                    <td>{row.dispersionSecondsPerCubicMetre === null ? POINT : rcResultNumber(row.dispersionSecondsPerCubicMetre)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {title !== undefined && <h4>{title}</h4>}
+      <dl className="rc-runs__values" aria-label={title ?? "Values of the run"}>
+        {values.map((entry) => (
+          <div key={entry.label}>
+            <dt>{entry.label}</dt>
+            <dd>{entry.value}</dd>
           </div>
-          <RunPager label="Weather trials" noun="Weather trials" total={page.data.total} offset={page.data.offset} size={page.data.size} onChange={setOffset} />
-        </>
-      )}
+        ))}
+      </dl>
     </div>
   );
 }
 
-function RunNuclides({ run, row }: { run: RcConsequenceRun; row: RcConsequenceRunDistance }): JSX.Element | null {
-  const [offset, setOffset] = useWorkbookView<number>(`rc.runs.nuclides.${run.id}.${String(row.distanceMetres)}`, 0, COUNT_VIEW, false);
-  const doses = row.nuclideDoses;
-  if (doses === undefined || doses.length === 0) return null;
-  const total = doses.reduce((sum, entry) => sum + entry.doseSv, 0);
-  const start = pageStart(offset, doses.length);
+function TableBlock({ title, heads, rows, kind, picked, onPick, children }: {
+  title: string;
+  heads: string[];
+  rows: ShownRow[];
+  kind?: "trials";
+  picked?: string;
+  onPick?: (key: string) => void;
+  children: ReactNode;
+}): JSX.Element {
   return (
     <div className="rc-runs__block">
-      <div className="rc-runs__bar">
-        <h4>Dose by nuclide</h4>
-      </div>
-      <div className="q-table-wrap">
-        <table className="rc-runs__table" aria-label="Dose by nuclide">
+      <h4>{title}</h4>
+      <div className="rc-runs__scroll">
+        <table className={`rc-runs__table${kind === undefined ? "" : ` rc-runs__table--${kind}`}${onPick === undefined ? "" : " rc-runs__table--picks"}`} aria-label={title}>
           <thead>
             <tr>
-              <th scope="col">Nuclide</th>
-              <th scope="col">Dose ({run.unit})</th>
-              <th scope="col">Share (%)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {doses.slice(start, start + PAGE).map((entry) => (
-              <tr key={entry.nuclide}>
-                <td>{entry.nuclide}</td>
-                <td>{rcResultNumber(entry.doseSv)}</td>
-                <td>{total > 0 ? rcResultNumber((100 * entry.doseSv) / total) : POINT}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <RunPager label="Nuclides" noun="Nuclides" total={doses.length} offset={start} size={PAGE} onChange={setOffset} />
-    </div>
-  );
-}
-
-function RunProfile({ run, distances }: { run: RcConsequenceRun; distances: RcConsequenceRunDistance[] }): JSX.Element {
-  const [offset, setOffset] = useWorkbookView<number>(`rc.runs.profile.${run.id}`, 0, COUNT_VIEW, false);
-  const wanted = run.statistics;
-  const point = run.trialCount === 1;
-  const start = pageStart(offset, distances.length);
-  return (
-    <div className="rc-runs__block">
-      <div className="rc-runs__bar">
-        <h4>Dose by distance</h4>
-      </div>
-      <div className="q-table-wrap">
-        <table className="rc-runs__table" aria-label="Dose by distance">
-          <thead>
-            <tr>
-              <th scope="col">Distance</th>
-              {point && <th scope="col">Dose ({run.unit})</th>}
-              {!point && wanted.mean && <th scope="col">Mean ({run.unit})</th>}
-              {!point &&
-                wanted.percentiles.map((percentile) => (
-                  <th scope="col" key={percentile}>{`${rcOrdinal(percentile)} percentile (${run.unit})`}</th>
-                ))}
-              {!point &&
-                wanted.exceedanceThresholds.map((threshold) => (
-                  <th scope="col" key={threshold}>{`Chance of exceeding ${rcResultNumber(threshold)} ${run.unit}`}</th>
-                ))}
-            </tr>
-          </thead>
-          <tbody>
-            {distances.slice(start, start + PAGE).map((entry) => (
-              <tr key={entry.distanceMetres}>
-                <td>{metresText(entry.distanceMetres)}</td>
-                {point && <td>{rcResultNumber(entry.maximumSv)}</td>}
-                {!point && wanted.mean && <td>{entry.statistics.mean === undefined ? POINT : rcResultNumber(entry.statistics.mean)}</td>}
-                {!point &&
-                  entry.statistics.percentiles.map((value) => (
-                    <td key={value.percentile}>{rcResultNumber(value.value)}</td>
-                  ))}
-                {!point &&
-                  entry.statistics.exceedances.map((value) => (
-                    <td key={value.threshold}>{rcResultChance(value.probability)}</td>
-                  ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <RunPager label="Dose by distance" noun="Distances" total={distances.length} offset={start} size={PAGE} onChange={setOffset} />
-    </div>
-  );
-}
-
-function RcResultProfile({ result }: { result: RcCategoryResult }): JSX.Element | null {
-  const [offset, setOffset] = useWorkbookView<number>(`rc.results.profile.${result.id}`, 0, COUNT_VIEW, false);
-  const profile = result.profile;
-  if (profile === undefined || profile.length === 0) return null;
-  const point = result.calculation?.trialCount === 1;
-  const start = pageStart(offset, profile.length);
-  return (
-    <>
-      <div className="q-table-wrap">
-        <table aria-label={`Dose by distance of ${result.reference}`}>
-          <thead>
-            <tr>
-              <th scope="col">Distance (m)</th>
-              {rcResultStatisticsColumns(profile[0].statistics, result.unit, point).map((column) => (
-                <th scope="col" key={column.label}>
-                  {column.label}
+              {heads.map((head) => (
+                <th scope="col" key={head}>
+                  {head}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {profile.slice(start, start + PAGE).map((row) => (
-              <tr key={row.distanceMetres}>
-                <td>{metresNumber(row.distanceMetres)}</td>
-                {rcResultStatisticsColumns(row.statistics, result.unit, point).map((column) => (
-                  <td key={column.label}>{column.value}</td>
+            {rows.map((row) => (
+              <tr key={row.key} className={row.key === picked ? "is-picked" : undefined} onClick={onPick === undefined ? undefined : () => onPick(row.key)}>
+                {row.cells.map((cell, index) => (
+                  <td key={heads[index]}>
+                    {index === 0 && onPick !== undefined ? (
+                      <button type="button" className="rc-runs__distance" aria-pressed={row.key === picked}>
+                        {cell}
+                      </button>
+                    ) : (
+                      cell
+                    )}
+                  </td>
                 ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <RunPager label={`Dose by distance of ${result.reference}`} noun="Distances" total={profile.length} offset={start} size={PAGE} onChange={setOffset} />
-    </>
-  );
-}
-
-function RunResult({ run, actions, distanceIndex, onDistance }: { run: RcConsequenceRun; actions: RcConsequenceRunActions; distanceIndex: number; onDistance: (index: number) => void }): JSX.Element {
-  const details = useRunData(run.id, `${run.id}/${run.status}`, () => actions.read(run.id));
-  const result = details.data?.result ?? null;
-  if (details.error !== undefined) {
-    return (
-      <p className="q-error" role="alert">
-        {details.error}
-      </p>
-    );
-  }
-  if (result === null) return <></>;
-  const row = result.distances[Math.min(distanceIndex, result.distances.length - 1)];
-  const profile = run.receptorKind === "DISTANCE_PROFILE";
-  const point = run.trialCount === 1;
-  const spread = !point && !profile;
-  const deposition = row.groundDepositionBqPerSquareMetre;
-  const facts = !point || !profile || deposition !== undefined;
-  return (
-    <>
-      {profile && <RunProfile run={run} distances={result.distances} />}
-      <div className="rc-runs__block">
-        <div className="rc-runs__bar">
-          <h4>{profile ? "Dose at one distance" : "Dose at the receptor"}</h4>
-          {profile && (
-            <label className="rc-runs__inline">
-              Receptor distance
-              <select className="posfield__select" aria-label="Receptor distance of the run" value={String(Math.min(distanceIndex, result.distances.length - 1))} onChange={(event) => onDistance(Number(event.target.value))}>
-                {result.distances.map((entry, index) => (
-                  <option key={entry.distanceMetres} value={String(index)}>
-                    {metresText(entry.distanceMetres)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-        {facts && (
-          <dl className="rc-runs__values" aria-label="Run statistics">
-            {point && !profile && (
-              <div>
-                <dt>Dose</dt>
-                <dd>{doseText(row.maximumSv, run.unit)}</dd>
-              </div>
-            )}
-            {spread && row.statistics.mean !== undefined && (
-              <div>
-                <dt>Mean</dt>
-                <dd>{doseText(row.statistics.mean, run.unit)}</dd>
-              </div>
-            )}
-            {spread &&
-              row.statistics.percentiles.map((value) => (
-                <div key={value.percentile}>
-                  <dt>{`${rcOrdinal(value.percentile)} percentile`}</dt>
-                  <dd>{doseText(value.value, run.unit)}</dd>
-                </div>
-              ))}
-            {spread &&
-              row.statistics.exceedances.map((value) => (
-                <div key={value.threshold}>
-                  <dt>{`Chance of exceeding ${rcMetricThresholdText({ quantity: "INDIVIDUAL_DOSE" }, value.threshold)}`}</dt>
-                  <dd>{rcResultChance(value.probability)}</dd>
-                </div>
-              ))}
-            {!point && (
-              <div>
-                <dt>Lowest and highest dose</dt>
-                <dd>{`${rcResultNumber(row.minimumSv)} to ${doseText(row.maximumSv, run.unit)}`}</dd>
-              </div>
-            )}
-            {deposition !== undefined && (
-              <div>
-                <dt>Ground deposition</dt>
-                <dd>{`${rcResultNumber(deposition)} Bq/m²`}</dd>
-              </div>
-            )}
-          </dl>
-        )}
-      </div>
-      <RunTrials run={run} distanceIndex={Math.min(distanceIndex, result.distances.length - 1)} actions={actions} />
-      <RunNuclides run={run} row={row} />
-    </>
-  );
-}
-
-function useRcRunSnapshotPick(categoryId: string): (snapshotId: string) => void {
-  const slot = useWorkbookViewSlot<Composer>(`rc.runs.composer.${categoryId}`, COMPOSER_VIEW);
-  return useCallback((snapshotId: string) => slot.write({ ...(slot.read() ?? NEW_COMPOSER), snapshotId }), [slot]);
-}
-
-function RcConsequenceRunsTab({ categoryId, feed }: { categoryId: string; feed: RcRunFeed }): JSX.Element {
-  const { rc, editable, consequenceRuns: actions } = useRcWorkbook();
-  const records = rc.consequenceQuantification.caseRecords;
-  const snapshots = (records?.snapshots ?? []).filter((snapshot) => snapshot.categoryId === categoryId);
-  const [composer, setComposer] = useWorkbookView<Composer>(`rc.runs.composer.${categoryId}`, NEW_COMPOSER, COMPOSER_VIEW);
-  const [picked, setPicked] = useWorkbookView<string | null>(`rc.runs.picked.${categoryId}`, null, OPTIONAL_TEXT_VIEW);
-  const [listOffset, setListOffset] = useWorkbookView<number>(`rc.runs.list.${categoryId}`, 0, COUNT_VIEW, false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [startError, setStartError] = useState("");
-  const [notice, setNotice] = useState("");
-  const saving = useRef(false);
-
-  const snapshotId = snapshots.some((snapshot) => snapshot.id === composer.snapshotId) ? composer.snapshotId : (snapshots[snapshots.length - 1]?.id ?? "");
-  const setup = useRunData("setup", actions === undefined ? "" : snapshotId, async () => {
-    if (actions === undefined) throw new Error("OpenRC runs are not available here.");
-    return actions.setup(snapshotId);
-  });
-  const metrics = setup.data?.snapshotId === snapshotId ? setup.data.metrics : [];
-  const metric = metrics.find((entry) => entry.id === composer.metricId && entry.runnable) ?? metrics.find((entry) => entry.runnable);
-  const boundary = rc.protectiveActionParameters.siteAndReceptors?.settings.boundaryDistanceMetres;
-  const siteDistances = setup.data?.snapshotId === snapshotId ? setup.data.distancesMetres : [];
-  const single = metric?.receptorKind !== "DISTANCE_PROFILE";
-  const linked = single
-    ? boundary !== undefined && Number.isFinite(boundary) && boundary > 0
-      ? [boundary]
-      : []
-    : siteDistances.length <= DISTANCE_LIMIT
-      ? siteDistances
-      : [];
-  const source = linked.length > 0 ? composer.source : "typed";
-  const typedText = single ? composer.typedDistance : composer.typedDistances;
-  const typed = typedDistances(typedText);
-  const distances = source === "linked" ? linked : typed !== null && (!single || typed.length === 1) ? typed : [];
-  const siteHeight = setup.data?.snapshotId === snapshotId ? setup.data.heightMetres : null;
-  const heightSource = siteHeight === null ? "typed" : composer.heightSource;
-  const heightText = composer.typedHeight;
-  const height = heightSource === "linked" && siteHeight !== null ? siteHeight : heightText.trim() === "" ? Number.NaN : Number(heightText);
-  const heightValid = Number.isFinite(height) && height >= 0;
-  const distanceFlag = source === "typed" && typedText.trim() !== "" && distances.length === 0 ? (single && typed !== null ? "One distance only" : "Positive numbers only") : "";
-  const canRun = editable && actions !== undefined && !busy && metric !== undefined && distances.length > 0 && heightValid;
-
-  const rows = feed.runs.filter((run) => run.categoryId === categoryId);
-  const run = rows.find((entry) => entry.id === picked) ?? rows[0];
-  const [distanceIndex, setDistanceIndex] = useWorkbookView<number>(`rc.runs.distance.${run?.id ?? "none"}`, 0, COUNT_VIEW);
-  const shownIndex = run === undefined ? 0 : Math.min(distanceIndex, run.distancesMetres.length - 1);
-  const listStart = pageStart(listOffset, rows.length);
-  const recorded = run !== undefined && (records?.results ?? []).some((result) => result.calculation?.runId === run.id);
-  const snapshotKept = run !== undefined && (records?.snapshots ?? []).some((snapshot) => snapshot.id === run.snapshotId);
-
-  useEffect(() => {
-    setError("");
-    setNotice("");
-  }, [run?.id]);
-
-  function change(patch: Partial<Composer>): void {
-    setComposer((current) => ({ ...current, ...patch }));
-    setError("");
-    setStartError("");
-    setNotice("");
-  }
-
-  async function work(task: () => Promise<void>, report: (message: string) => void = setError): Promise<void> {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    setStartError("");
-    setNotice("");
-    try {
-      await task();
-    } catch (failure) {
-      report(failure instanceof Error ? failure.message : "The request did not finish.");
-    } finally {
-      setBusy(false);
-      feed.refresh();
-    }
-  }
-
-  async function download(kind: RcConsequenceRunFileKind): Promise<void> {
-    if (actions === undefined || run === undefined || saving.current) return;
-    saving.current = true;
-    setError("");
-    try {
-      saveRunFile(await actions.readFile(run.id, kind));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The file could not be downloaded.");
-    } finally {
-      saving.current = false;
-    }
-  }
-
-  function start(): void {
-    if (actions === undefined || metric === undefined || !canRun) return;
-    void work(async () => {
-      const started = await actions.start({ snapshotId, metricId: metric.id, distancesMetres: distances, heightMetres: height });
-      setPicked(started.id);
-      setListOffset(0);
-    }, setStartError);
-  }
-
-  return (
-    <div className="rc-runs">
-      <form
-        className="rc-runs__composer"
-        aria-label="OpenRC run"
-        onSubmit={(event) => {
-          event.preventDefault();
-          start();
-        }}
-      >
-        <label className="rc-runs__snapshot">
-          Input snapshot
-          <select className="posfield__select" aria-label="Run input snapshot" value={snapshotId} disabled={busy || snapshots.length === 0} onChange={(event) => change({ snapshotId: event.target.value })}>
-            {snapshots.length === 0 && <option value="">No input snapshot</option>}
-            {snapshots.map((snapshot) => (
-              <option key={snapshot.id} value={snapshot.id}>
-                {`${snapshot.label} · ${plural(snapshot.metrics?.length ?? 0, "metric", "metrics")} · ${plural(snapshot.reviewItems, "review item", "review items")}`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="rc-runs__metric">
-          Consequence metric
-          <select className="posfield__select" aria-label="Run consequence metric" value={metric?.id ?? ""} disabled={busy || metrics.length === 0} onChange={(event) => change({ metricId: event.target.value })}>
-            {metric === undefined && <option value="">{setup.loading || snapshotId === "" ? "" : "No metric OpenRC can run"}</option>}
-            {metrics.map((entry) => (
-              <option key={entry.id} value={entry.id} disabled={!entry.runnable}>
-                {entry.runnable ? entry.name : `${entry.name} (not in OpenRC)`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="rc-runs__source">
-          {single ? "Receptor distance" : "Receptor distances"}
-          <select className="posfield__select" aria-label="Receptor distance source" value={source} disabled={busy || metric === undefined} onChange={(event) => change({ source: event.target.value === "linked" ? "linked" : "typed" })}>
-            {linked.length > 0 && <option value="linked">{single ? `Site boundary distance, ${metresText(linked[0])}` : `Step 02 evaluation distances, ${plural(linked.length, "distance", "distances")}`}</option>}
-            <option value="typed">{single ? "Typed distance" : "Typed distances"}</option>
-          </select>
-        </label>
-        {source === "typed" && (
-          <label className={single ? "rc-runs__typed" : "rc-runs__typed rc-runs__typed--many"}>
-            {single ? "Distance (m)" : "Distances (m), separated by commas"}
-            <input
-              className="posfield__input"
-              aria-label={single ? "Typed receptor distance" : "Typed receptor distances"}
-              aria-invalid={distanceFlag !== ""}
-              value={typedText}
-              disabled={busy || metric === undefined}
-              onChange={(event) => change(single ? { typedDistance: event.target.value } : { typedDistances: event.target.value })}
-            />
-            {distanceFlag !== "" && <span className="rc-runs__flag">{distanceFlag}</span>}
-          </label>
-        )}
-        <label className="rc-runs__source">
-          Receptor height
-          <select className="posfield__select" aria-label="Receptor height source" value={heightSource} disabled={busy || metric === undefined} onChange={(event) => change({ heightSource: event.target.value === "linked" ? "linked" : "typed" })}>
-            {siteHeight !== null && <option value="linked">{`Step 02 receptor height, ${metresText(siteHeight)}`}</option>}
-            <option value="typed">Typed height</option>
-          </select>
-        </label>
-        {heightSource === "typed" && (
-          <label className="rc-runs__typed rc-runs__typed--height">
-            Height (m)
-            <input
-              className="posfield__input"
-              aria-label="Typed receptor height"
-              aria-invalid={heightText.trim() !== "" && !heightValid}
-              value={heightText}
-              disabled={busy || metric === undefined}
-              onChange={(event) => change({ typedHeight: event.target.value })}
-            />
-            {heightText.trim() !== "" && !heightValid && <span className="rc-runs__flag">Zero or more</span>}
-          </label>
-        )}
-        {editable && (
-          <button type="submit" className="posnav__btn posnav__btn--primary" disabled={!canRun}>
-            {busy ? "Starting…" : "Run OpenRC"}
-          </button>
-        )}
-      </form>
-      {startError !== "" && (
-        <p className="q-error" role="alert">
-          {startError}
-        </p>
-      )}
-      {setup.error !== undefined && (
-        <p className="q-error" role="alert">
-          {setup.error}
-        </p>
-      )}
-      {feed.error !== "" && (
-        <p className="q-error" role="alert">
-          {feed.error}
-        </p>
-      )}
-      {rows.length > 0 && (
-        <div>
-          <div className="q-table-wrap">
-            <table className="rc-runs__table rc-runs__list" aria-label="OpenRC runs">
-              <thead>
-                <tr>
-                  <th scope="col">Run</th>
-                  <th scope="col">Metric</th>
-                  <th scope="col">Receptor</th>
-                  <th scope="col">Trials</th>
-                  <th scope="col">Started</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.slice(listStart, listStart + PAGE).map((entry) => (
-                  <tr key={entry.id} className={entry.id === run?.id ? "is-picked" : undefined} onClick={() => setPicked(entry.id)}>
-                    <td>
-                      <button type="button" className="rc-runs__pick" aria-pressed={entry.id === run?.id} onClick={() => setPicked(entry.id)}>
-                        {entry.label}
-                      </button>
-                    </td>
-                    <td>{entry.metricName}</td>
-                    <td>{receptorText(entry)}</td>
-                    <td>{entry.trialCount}</td>
-                    <td>{timeText(entry.requestedAt)}</td>
-                    <td>
-                      {(records?.results ?? []).some((result) => result.calculation?.runId === entry.id) ? `${STATUS_TEXT[entry.status]}, recorded` : STATUS_TEXT[entry.status]}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <RunPager label="OpenRC runs" noun="Runs" total={rows.length} offset={listStart} size={PAGE} onChange={setListOffset} />
-        </div>
-      )}
-      {run !== undefined && actions !== undefined && (
-        <section className="rc-runs__run" aria-label={`${run.label} of ${run.metricName}`}>
-          <div className="rc-runs__head">
-            <h3>{`${run.label} · ${run.snapshotLabel}`}</h3>
-            <div className="q-actions">
-              {editable && run.status === "SUCCEEDED" && (
-                <button
-                  type="button"
-                  className="posnav__btn posnav__btn--sm posnav__btn--primary"
-                  disabled={busy || recorded || !snapshotKept}
-                  onClick={() =>
-                    void work(async () => {
-                      await actions.record(records?.revision ?? 0, run.id, shownIndex);
-                      setNotice(`${run.label} is recorded as the category result.`);
-                    })
-                  }
-                >
-                  {recorded
-                    ? "Recorded as category result"
-                    : run.receptorKind === "DISTANCE_PROFILE"
-                      ? `Record as category result at ${metresText(run.distancesMetres[shownIndex])}`
-                      : "Record as category result"}
-                </button>
-              )}
-              {editable && runActive(run) && (
-                <button type="button" className="posnav__btn posnav__btn--sm" disabled={busy} onClick={() => void work(async () => { await actions.cancel(run.id); })}>
-                  Cancel run
-                </button>
-              )}
-              {editable && !runActive(run) && (
-                <button type="button" className="posnav__btn posnav__btn--sm" disabled={busy} onClick={() => void work(async () => { await actions.remove(run.id); setPicked(null); })}>
-                  Remove run
-                </button>
-              )}
-            </div>
-          </div>
-          {runActive(run) && (
-            <p className="rc-runs__status" role="status">
-              {runProgressText(run)}
-            </p>
-          )}
-          {run.failure !== null && (
-            <p className="q-error" role="alert">
-              {run.failure.message}
-            </p>
-          )}
-          {run.status === "SUCCEEDED" && <RunResult run={run} actions={actions} distanceIndex={shownIndex} onDistance={setDistanceIndex} />}
-          <div className="q-actions rc-runs__files">
-            <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => void download("input")}>
-              Download engine input
-            </button>
-            {run.status === "SUCCEEDED" && (
-              <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => void download("output")}>
-                Download engine output
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-      {error !== "" && (
-        <p className="q-error" role="alert">
-          {error}
-        </p>
-      )}
-      {notice !== "" && (
-        <p className="q-note" role="status">
-          {notice}
-        </p>
-      )}
+      {children}
     </div>
   );
 }
 
-export { RcConsequenceRunsTab, RcResultProfile, RcRunJobs, RunPager, useRcConsequenceRuns, useRcRunSnapshotPick };
-export type { RcRunFeed };
+function RunDistances({ run, distances, index, onIndex }: { run: RcConsequenceRun; distances: RcConsequenceRunDistance[]; index: number; onIndex: (index: number) => void }): JSX.Element {
+  const [offset, setOffset] = useWorkbookView<number>(`rc.runs.profile.${run.id}`, pageOf(index), COUNT_VIEW, false);
+  const start = pageStart(offset, distances.length);
+  const oneTrial = run.trialCount === 1;
+  const deposition = oneTrial && distances.some((row) => row.groundDepositionBqPerSquareMetre !== undefined);
+  const dispersion = oneTrial && distances.some((row) => row.dispersionSecondsPerCubicMetre !== undefined);
+  const heads = oneTrial
+    ? [`Dose (${run.unit})`, ...(deposition ? ["Ground deposition (Bq/m²)"] : []), ...(dispersion ? ["χ/Q (s/m³)"] : [])]
+    : rcResultStatisticsColumns(distances[0].statistics, run.unit).map((column) => column.label);
+  const cells = (row: RcConsequenceRunDistance): string[] =>
+    oneTrial
+      ? [rcResultNumber(row.maximumSv), ...(deposition ? [optionalNumber(row.groundDepositionBqPerSquareMetre)] : []), ...(dispersion ? [optionalNumber(row.dispersionSecondsPerCubicMetre)] : [])]
+      : rcResultStatisticsColumns(row.statistics, run.unit).map((column) => column.value);
+  return (
+    <TableBlock
+      title="Dose by distance"
+      heads={["Distance", ...heads]}
+      rows={distances.slice(start, start + PAGE).map((row, at) => ({ key: String(start + at), cells: [metresText(row.distanceMetres), ...cells(row)] }))}
+      picked={String(index)}
+      onPick={(key) => onIndex(Number(key))}
+    >
+      <RunPager noun="Distances" total={distances.length} offset={start} onChange={setOffset} />
+    </TableBlock>
+  );
+}
+
+function RunTrials({ run, index, byDistance, actions }: { run: RcConsequenceRun; index: number; byDistance: boolean; actions: RcConsequenceRunActions }): JSX.Element | null {
+  const [offset, setOffset] = useWorkbookView<number>(`rc.runs.trials.${run.id}.${String(index)}`, 0, COUNT_VIEW, false);
+  const page = useRcRunData(run.id, `${run.id}/${String(index)}/${String(offset)}`, () => actions.readTrials(run.id, index, offset));
+  if (page.error !== undefined) {
+    return (
+      <p className="rc-quantification__error" role="alert">
+        {page.error}
+      </p>
+    );
+  }
+  if (page.data === undefined) return null;
+  return (
+    <TableBlock
+      title={`Dose by weather trial${byDistance ? ` at ${metresText(page.data.distanceMetres)}` : ""}`}
+      kind="trials"
+      heads={["Trial", "Stability", "Wind (m/s)", "Mixing height (m)", `Dose (${run.unit})`, "χ/Q (s/m³)"]}
+      rows={page.data.rows.map((row) => ({
+        key: row.trialId,
+        cells: [row.trialId, row.stabilityClass, rcResultNumber(row.windSpeedMetresPerSecond), rcResultNumber(row.mixingHeightMetres), rcResultNumber(row.doseSv), optionalNumber(row.dispersionSecondsPerCubicMetre)],
+      }))}
+    >
+      <RunPager noun="Weather trials" total={page.data.total} offset={page.data.offset} size={page.data.size} onChange={setOffset} />
+    </TableBlock>
+  );
+}
+
+function RunNuclides({ run, row, title }: { run: RcConsequenceRun; row: RcConsequenceRunDistance; title: string }): JSX.Element | null {
+  const [offset, setOffset] = useWorkbookView<number>(`rc.runs.nuclides.${run.id}.${String(row.distanceMetres)}`, 0, COUNT_VIEW, false);
+  const doses = row.nuclideDoses ?? [];
+  if (doses.length === 0) return null;
+  const total = doses.reduce((sum, entry) => sum + entry.doseSv, 0);
+  const start = pageStart(offset, doses.length);
+  return (
+    <TableBlock
+      title={title}
+      heads={["Nuclide", `Dose (${run.unit})`, "Share (%)"]}
+      rows={doses.slice(start, start + PAGE).map((entry) => ({
+        key: entry.nuclide,
+        cells: [entry.nuclide, rcResultNumber(entry.doseSv), total > 0 ? rcResultNumber((100 * entry.doseSv) / total) : NO_VALUE],
+      }))}
+    >
+      <RunPager noun="Nuclides" total={doses.length} offset={start} onChange={setOffset} />
+    </TableBlock>
+  );
+}
+
+function RunValues({ run, result, index, onIndex, actions }: { run: RcConsequenceRun; result: RcConsequenceRunResult; index: number; onIndex: (index: number) => void; actions: RcConsequenceRunActions }): JSX.Element {
+  const byDistance = run.receptorKind === "DISTANCE_PROFILE";
+  const oneTrial = run.trialCount === 1;
+  const row = result.distances[index];
+  const place = metresText(row.distanceMetres);
+  const leftOut = result.nuclidesNotInDose ?? [];
+  const values = [
+    ...(byDistance ? [] : oneTrial ? oneTrialValues(row, run.unit) : statisticValues(row.statistics, run.unit)),
+    ...(leftOut.length === 0 ? [] : [{ label: "Nuclides not in the dose", value: leftOut.join(", ") }]),
+  ];
+  return (
+    <>
+      {byDistance && <RunDistances run={run} distances={result.distances} index={index} onIndex={onIndex} />}
+      {values.length > 0 && <ValueBlock title={byDistance ? undefined : `Dose at ${place}`} values={values} />}
+      {!oneTrial && <RunTrials run={run} index={index} byDistance={byDistance} actions={actions} />}
+      <RunNuclides run={run} row={row} title={byDistance ? `Dose by nuclide at ${place}` : "Dose by nuclide"} />
+    </>
+  );
+}
+
+function ResultDistances({ resultId, profile, unit, oneTrial }: { resultId: string; profile: RcResultProfileRow[]; unit: string; oneTrial: boolean }): JSX.Element {
+  const [offset, setOffset] = useWorkbookView<number>(`rc.results.profile.${resultId}`, 0, COUNT_VIEW, false);
+  const start = pageStart(offset, profile.length);
+  return (
+    <TableBlock
+      title="Dose by distance"
+      heads={["Distance", ...(oneTrial ? [`Dose (${unit})`] : rcResultStatisticsColumns(profile[0].statistics, unit).map((column) => column.label))]}
+      rows={profile.slice(start, start + PAGE).map((row) => ({
+        key: String(row.distanceMetres),
+        cells: [metresText(row.distanceMetres), ...(oneTrial ? [optionalNumber(oneTrialDose(row.statistics))] : rcResultStatisticsColumns(row.statistics, unit).map((column) => column.value))],
+      }))}
+    >
+      <RunPager noun="Distances" total={profile.length} offset={start} onChange={setOffset} />
+    </TableBlock>
+  );
+}
+
+function Downloads({ files }: { files: FileDownload[] }): JSX.Element {
+  const [error, setError] = useState("");
+  const reading = useRef(false);
+  const download = async (file: FileDownload): Promise<void> => {
+    if (reading.current) return;
+    reading.current = true;
+    setError("");
+    try {
+      saveFile(await file.read());
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The file could not be downloaded.");
+    } finally {
+      reading.current = false;
+    }
+  };
+  return (
+    <>
+      <div className="rc-runs__files">
+        {files.map((file) => (
+          <button key={file.label} type="button" className="posnav__btn posnav__btn--sm" onClick={() => void download(file)}>
+            {file.label}
+          </button>
+        ))}
+      </div>
+      {error !== "" && (
+        <p className="rc-quantification__error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+function ValuesCard({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }): JSX.Element {
+  return (
+    <div className="poscard rc-handoff__wide-card">
+      <section className="rc-quantification" aria-label={title}>
+        <div className="rc-runs__head">
+          <h3>{title}</h3>
+          {action}
+        </div>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+function RecordedButton(): JSX.Element {
+  return (
+    <button type="button" className="posnav__btn posnav__btn--sm" disabled>
+      {OF_RECORD}
+    </button>
+  );
+}
+
+function RcRunCard({ row, editable, actions }: { row: RcRunRow; editable: boolean; actions: RcConsequenceRunActions }): JSX.Element {
+  const { run, result: recorded } = row;
+  const finished = run.status === "SUCCEEDED";
+  const details = useRcRunData(run.id, finished ? run.id : "", () => actions.read(run.id));
+  const recordedIndex = recorded?.calculation === undefined ? -1 : run.distancesMetres.indexOf(recorded.calculation.distanceMetres);
+  const [pickedIndex, setPickedIndex] = useWorkbookView<number>(`rc.runs.distance.${run.id}`, Math.max(0, recordedIndex), COUNT_VIEW);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const index = Math.min(pickedIndex, run.distancesMetres.length - 1);
+  const byDistance = run.receptorKind === "DISTANCE_PROFILE";
+  const ofRecord = recorded !== undefined && (!byDistance || recordedIndex === index);
+  const result = details.data?.result ?? null;
+
+  const record = async (): Promise<void> => {
+    setBusy(true);
+    setError("");
+    try {
+      await actions.record(run.id, index);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The values of record could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const action = !editable ? null : ofRecord ? (
+    <RecordedButton />
+  ) : row.recordable ? (
+    <button type="button" className="posnav__btn posnav__btn--sm" disabled={busy} onClick={() => void record()}>
+      {byDistance ? `Use as values of record at ${metresText(run.distancesMetres[index])}` : "Use as values of record"}
+    </button>
+  ) : null;
+  const failures = [error, details.error ?? "", run.failure?.message ?? ""].filter((text) => text !== "");
+  return (
+    <ValuesCard title={run.label} action={action}>
+      {failures.map((text) => (
+        <p key={text} className="rc-quantification__error" role="alert">
+          {text}
+        </p>
+      ))}
+      {result !== null && <RunValues run={run} result={result} index={index} onIndex={setPickedIndex} actions={actions} />}
+      <Downloads
+        files={[
+          { label: "Download engine input", read: () => actions.readFile(run.id, "input") },
+          ...(finished ? [{ label: "Download engine output", read: () => actions.readFile(run.id, "output") }] : []),
+        ]}
+      />
+    </ValuesCard>
+  );
+}
+
+function RcResultCard({ row, editable, actions }: { row: RcResultRow; editable: boolean; actions: RcCaseActions | undefined }): JSX.Element {
+  const { result } = row;
+  const calculation = result.calculation;
+  const oneTrial = calculation?.trialCount === 1;
+  const dose = oneTrialDose(result.statistics);
+  const values = oneTrial && dose !== undefined ? [{ label: "Dose", value: withUnit(dose, result.unit) }] : statisticValues(result.statistics, result.unit);
+  return (
+    <ValuesCard title={calculation?.runLabel ?? result.categoryId} action={editable ? <RecordedButton /> : null}>
+      <ValueBlock title={calculation === undefined ? row.metricName : `Dose at ${metresText(calculation.distanceMetres)}`} values={values} />
+      {result.profile !== undefined && result.profile.length > 0 && <ResultDistances resultId={result.id} profile={result.profile} unit={result.unit} oneTrial={oneTrial} />}
+      {actions !== undefined && <Downloads files={[{ label: "Download output", read: () => actions.readOutput(result.id) }]} />}
+    </ValuesCard>
+  );
+}
+
+function RcTypedCard({ row, editable, familyName }: { row: RcTypedRow; editable: boolean; familyName: string }): JSX.Element {
+  const { entry, result } = row.typed;
+  const source = entry.overrideReason?.trim() ?? "";
+  const values = [
+    ...statisticValues(typedStatistics(row.typed), result.unit ?? ""),
+    { label: "Event sequence family", value: familyName },
+    ...(source === "" ? [] : [{ label: "Source", value: source }]),
+  ];
+  return (
+    <ValuesCard title={row.categoryId === "" ? entry.eventSequenceFamily : row.categoryId} action={editable ? <RecordedButton /> : null}>
+      <ValueBlock title={row.metricName} values={values} />
+    </ValuesCard>
+  );
+}
+
+export { PAGE, RcResultCard, RcRunCard, RcTypedCard, RunPager, pageOf, pageStart };

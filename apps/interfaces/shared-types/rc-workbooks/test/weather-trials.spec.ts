@@ -1,50 +1,70 @@
-import type { RcWeatherData, RcWeatherInputs, RcWeatherRecord } from "interfaces-mef-types/rc/weather";
-import { generateWeatherTrials, weatherBinDefinitions } from "../weather-trials";
+import type { RcWeatherData, RcWeatherInputs, RcWeatherModel, RcWeatherRecord } from "interfaces-mef-types/rc/weather";
+import { defaultWeatherModel, generateWeatherTrials, weatherSeasonalRuleNames, weatherTreatmentNames } from "../weather-trials";
 
-const annualRecords = (rain = 0): RcWeatherRecord[] => Array.from({ length: 365 * 24 }, (_, index) => ({
-  day: Math.floor(index / 24) + 1, period: index % 24 + 1, windSector: index % 16 + 1,
-  windSpeedMetresPerSecond: 2, stabilityClass: "D", rainCode: rain ? Math.round(rain / .254) : 0,
-  rainMillimetresPerHour: rain, mixingHeightMetres: 500, original: String(index),
-}));
-const data = (records: RcWeatherRecord[]): RcWeatherData => ({ recordCount: records.length, dayCount: new Set(records.map(record => record.day)).size,
-  first: { day: records[0].day, period: records[0].period }, last: { day: records.at(-1)!.day, period: records.at(-1)!.period }, intervalMinutes: 60,
-  windSectors: 16, mixingHeightMode: "per_record", gaps: 0, missingPeriods: 0, maxWindSector: 16, classGRecords: 0, traceRainRecords: 0 });
-const input = (records: RcWeatherRecord[]): RcWeatherInputs => ({ revision: 1, settings: { latitude: 35, longitude: -90, year: 2020, windSectors: 16 }, data: data(records),
-  model: { mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 1, period: 1 }, boundary: { enabled: false } } });
+const classes = ["A", "B", "C", "D", "E", "F"] as const;
+const annualRecords = (heights = true): RcWeatherRecord[] => Array.from({ length: 365 * 24 }, (_, index) => {
+  const day = Math.floor(index / 24) + 1, period = index % 24 + 1;
+  return { day, period, windSpeedMetresPerSecond: period / 2, stabilityClass: classes[(period - 1) % 6], mixingHeightMetres: heights ? 500 + day : undefined };
+});
+const file = { documentId: "00000000-0000-4000-8000-000000000003", filename: "weather.MET", sha256: "c".repeat(64), size: 1, uploadedAt: "2026-01-01T00:00:00.000Z" };
+const year: RcWeatherData = { recordCount: 8760, dayCount: 365, first: { day: 1, period: 1 }, last: { day: 365, period: 24 }, intervalMinutes: 60, mixingHeightMode: "per_record", gaps: 0 };
+const seasonal: RcWeatherData = { ...year, mixingHeightMode: "seasonal", seasonalHeightsMetres: [590, 530, 430, 500, 1120, 1800, 1830, 1010] };
+const input = (model: RcWeatherModel, data: RcWeatherData = year, latitude?: number): RcWeatherInputs => ({ revision: 1, settings: { latitude }, data, weatherFile: file, model });
+const random = (randomSeed: number, samplesPerDay: number): RcWeatherInputs => input({ mode: "stratified", sampling: { randomSeed, samplesPerDay } });
 
 describe("weather trial generation", () => {
-  it("builds fixed, constant and supplied-sequence trials from their actual inputs", () => {
-    const records = annualRecords(), weather = input(records);
-    expect(generateWeatherTrials(weather, records).trials[0]).toMatchObject({ id: "D001P01", probability: 1, mixingHeightMetres: 500 });
-    weather.model = { mode: "supplied_sequence", mixingHeight: "file", suppliedSequenceStart: { day: 365, period: 1 }, boundary: { enabled: false } };
-    expect(generateWeatherTrials(weather, records).trials[0].id).toBe("D365P01");
-    weather.model = { mode: "constant", constant: { windSpeedMetresPerSecond: 3, windDirection: "uniform", stabilityClass: "D", rainMillimetresPerHour: 0, mixingHeightMetres: 700 }, boundary: { enabled: false } };
-    const constant = generateWeatherTrials(weather, []);
-    expect(constant.trials).toHaveLength(16); expect(constant.trials[0].probability).toBeCloseTo(1 / 16); expect(constant.summary.windRose).toHaveLength(16);
+  it("names the three trial selections and the two seasonal mixing height rules", () => {
+    expect(weatherTreatmentNames).toEqual({ constant: "Constant weather", fixed_start: "One record of the weather file", stratified: "Random records of each day" });
+    expect(weatherSeasonalRuleNames).toEqual({ seasonal_day_only: "Seasonal afternoon value", seasonal_day_night: "Seasonal morning and afternoon values" });
   });
 
-  it("samples fixed MACCS dry bins deterministically and preserves bin probability", () => {
-    const records = annualRecords(), weather = input(records);
-    weather.model = { mode: "uniform_bin", mixingHeight: "file", sampling: { randomSeed: 17, samplesPerBin: 3, rainRateBreakpointsMmPerHour: [.5, 2.5], rainDistanceEndpointsKm: [10, 16, 24, 32] }, boundary: { enabled: false } };
-    const first = generateWeatherTrials(weather, records), second = generateWeatherTrials(weather, records);
-    expect(first.trials.map(trial => trial.id)).toEqual(second.trials.map(trial => trial.id));
-    expect(first.trials).toHaveLength(3); expect(first.summary.bins).toEqual([{ id: "W04", label: "C/D; 1 < u ≤ 2 m/s", population: 8760, selected: 3, probability: 1 }]);
-    expect(first.trials.reduce((sum, trial) => sum + trial.probability, 0)).toBeCloseTo(1);
+  it("starts a new weather file at its first record", () => {
+    expect(defaultWeatherModel({ ...year, first: { day: 32, period: 5 } })).toEqual({ mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 32, period: 5 } });
+    expect(defaultWeatherModel(seasonal).mixingHeight).toBe("seasonal_day_only");
   });
 
-  it("uses rain intensity and first-rain distance bins and weighted sample counts", () => {
-    const records = annualRecords(1), weather = input(records), sampling = { randomSeed: 9, rainRateBreakpointsMmPerHour: [.5, 2.5], rainDistanceEndpointsKm: [10, 16, 24, 32] };
-    weather.model = { mode: "weighted_bin", mixingHeight: "file", sampling: { ...sampling, binSamples: { R02D01: 2 } }, boundary: { enabled: false } };
-    const generated = generateWeatherTrials(weather, records);
-    expect(generated.trials).toHaveLength(2); expect(generated.summary.bins[0]).toMatchObject({ id: "R02D01", population: 8760, selected: 2, probability: 1 });
-    expect(weatherBinDefinitions(sampling)).toHaveLength(28);
+  it("makes one trial from constant weather with no weather file", () => {
+    const weather: RcWeatherInputs = { revision: 1, settings: {}, model: { mode: "constant", constant: { windSpeedMetresPerSecond: 3, stabilityClass: "D", mixingHeightMetres: 700 } } };
+    expect(generateWeatherTrials(weather, [])).toEqual([{ id: "1", windSpeedMetresPerSecond: 3, stabilityClass: "D", mixingHeightMetres: 700 }]);
+    weather.model = { mode: "constant", constant: { stabilityClass: "D", mixingHeightMetres: 700 } };
+    expect(() => generateWeatherTrials(weather, [])).toThrow("Enter the wind speed.");
   });
 
-  it("selects an equal number of deterministic strata from every day", () => {
-    const records = annualRecords(), weather = input(records);
-    weather.model = { mode: "stratified", mixingHeight: "file", sampling: { randomSeed: 4, samplesPerDay: 4 }, boundary: { enabled: false } };
-    const generated = generateWeatherTrials(weather, records);
-    expect(generated.trials).toHaveLength(1460); expect(generated.summary.bins).toHaveLength(365);
-    expect(new Set(generated.trials.map(trial => trial.probability))).toEqual(new Set([1 / 1460]));
+  it("makes one trial from the selected record of the weather file", () => {
+    const records = annualRecords();
+    expect(generateWeatherTrials(input({ mode: "fixed_start", fixedStart: { day: 365, period: 24 } }), records)).toEqual([{ id: "1", day: 365, period: 24, windSpeedMetresPerSecond: 12, stabilityClass: "F", mixingHeightMetres: 865 }]);
+    expect(() => generateWeatherTrials(input({ mode: "fixed_start", fixedStart: { day: 1, period: 25 } }), records)).toThrow("The weather file holds no record for this day and period.");
+    expect(() => generateWeatherTrials(input({ mode: "fixed_start", fixedStart: { day: 1, period: 1 } }), [])).toThrow("Import the weather file.");
+  });
+
+  it("selects the same random records of each day for the same seed", () => {
+    const records = annualRecords();
+    const one = generateWeatherTrials(random(1, 1), records);
+    expect(one).toHaveLength(365);
+    expect(one[0]).toEqual({ id: "1", day: 1, period: 7, windSpeedMetresPerSecond: 3.5, stabilityClass: "A", mixingHeightMetres: 501 });
+    expect(one.slice(0, 8).map(trial => [trial.id, trial.day, trial.period])).toEqual([["1", 1, 7], ["2", 2, 18], ["3", 3, 18], ["4", 4, 17], ["5", 5, 23], ["6", 6, 1], ["7", 7, 13], ["8", 8, 5]]);
+    expect(one.slice(360).map(trial => [trial.id, trial.day, trial.period])).toEqual([["361", 361, 12], ["362", 362, 10], ["363", 363, 24], ["364", 364, 18], ["365", 365, 9]]);
+    expect(generateWeatherTrials(random(1, 1), records)).toEqual(one);
+    expect(generateWeatherTrials(random(2, 1), records).slice(0, 3).map(trial => trial.period)).toEqual([18, 7, 16]);
+  });
+
+  it("selects one random record from each equal part of the day", () => {
+    const records = annualRecords();
+    const two = generateWeatherTrials(random(1, 2), records);
+    expect(two).toHaveLength(730);
+    expect(two.slice(0, 8).map(trial => [trial.day, trial.period])).toEqual([[1, 4], [1, 13], [2, 9], [2, 13], [3, 9], [3, 16], [4, 9], [4, 22]]);
+    const four = generateWeatherTrials(random(4, 4), records);
+    expect(four).toHaveLength(1460);
+    expect(four.map(trial => trial.id)).toEqual(Array.from({ length: 1460 }, (_, index) => String(index + 1)));
+    expect(four.every((trial, index) => trial.day === Math.floor(index / 4) + 1 && Math.ceil((trial.period ?? 0) / 6) === index % 4 + 1)).toBe(true);
+  });
+
+  it("takes the mixing height from the season when the weather file holds seasonal values", () => {
+    const records = annualRecords(false);
+    const height = (day: number, period: number, mixingHeight: RcWeatherModel["mixingHeight"], latitude?: number): number =>
+      generateWeatherTrials(input({ mode: "fixed_start", mixingHeight, fixedStart: { day, period } }, seasonal, latitude), records)[0].mixingHeightMetres;
+    expect([15, 120, 200, 300].map(day => height(day, 1, "seasonal_day_only"))).toEqual([1120, 1800, 1830, 1010]);
+    expect([height(1, 7, "seasonal_day_night", 35.2989), height(4, 17, "seasonal_day_night", 35.2989), height(7, 13, "seasonal_day_night", 35.2989), height(2, 18, "seasonal_day_night", 35.2989)]).toEqual([590, 1120, 1120, 590]);
+    expect(() => height(1, 7, "seasonal_day_night")).toThrow("Enter the latitude.");
   });
 });

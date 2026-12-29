@@ -1,6 +1,6 @@
 import request from "supertest";
 import { createHash } from "crypto";
-import type { ReleaseCategoryInputs, RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
+import type { ReleaseCategoryInputs, RadiologicalConsequenceAnalysis, RcSourceTermImport } from "interfaces-mef-types/rc/radiological-consequence-analysis";
 import { RcMefAdapter } from "../rc-mef-adapter";
 import { createSourceTermTestApp, sourceFixture } from "./source-term-test-app";
 
@@ -11,12 +11,13 @@ describe("RC Step 01 source-term HTTP and storage", () => {
   afterAll(async () => { await testApp?.close(); });
   beforeEach(async () => { await testApp.reset(); });
   const http = () => testApp.app.getHttpServer();
-  const importSource = async (path = sourceUrl, revision = 0): Promise<ReleaseCategoryInputs> =>
+  const importWithTransport = async (path = sourceUrl, revision = 0): Promise<RcSourceTermImport> =>
     (await request(http()).post(`${path}/import`).field("baseRevision", String(revision)).attach("file", sourceFixture, "source.inp").expect(200)).body;
+  const importSource = async (path = sourceUrl, revision = 0): Promise<ReleaseCategoryInputs> => (await importWithTransport(path, revision)).category;
   const mef = async (): Promise<RadiologicalConsequenceAnalysis> => (await request(http()).get(url).expect(200)).body.mef;
 
   it("imports into the selected category, saves original bytes, and keeps existing narrative and the other category", async () => {
-    const before = await mef(), category = await importSource();
+    const before = await mef(), imported = await importWithTransport(), category = imported.category;
     const source = category.sourceTerm!;
     expect(source.values.inventory).toHaveLength(69);
     expect(source.originalFile!.sha256).toBe(createHash("sha256").update(sourceFixture).digest("hex"));
@@ -26,7 +27,8 @@ describe("RC Step 01 source-term HTTP and storage", () => {
     const after = await mef();
     expect(after.releaseCategoryToConsequence.releaseCategoryInputs[1]).toEqual(before.releaseCategoryToConsequence.releaseCategoryInputs[1]);
     expect(after.scope).toEqual(before.scope);
-    expect(after.atmosphericTransportAndDispersion).toEqual(before.atmosphericTransportAndDispersion);
+    expect(imported.transportInputs?.categories.map((entry) => [entry.categoryId, entry.deposition?.file.documentId])).toEqual([["RC-1", source.originalFile!.documentId]]);
+    expect(after.atmosphericTransportAndDispersion).toEqual({ ...before.atmosphericTransportAndDispersion, transportInputs: imported.transportInputs });
     await request(http()).get(`${url}/documents/${source.originalFile!.documentId}/download`).expect(200);
     expect((await request(http()).get(`${url}/documents`).expect(200)).body).toEqual([]);
     await request(http()).delete(`${url}/documents/${source.originalFile!.documentId}`).expect(403);

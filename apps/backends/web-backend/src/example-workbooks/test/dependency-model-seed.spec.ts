@@ -172,7 +172,7 @@ describe("dependency example models", () => {
     });
   });
 
-  it.each(variants)("links $name end states, family frequencies, consequence results, and integrated risk", ({ es, esq, rc, ri }) => {
+  it.each(variants)("links $name end states, family frequencies and integrated risk, and no result while RC holds none", ({ es, esq, rc, ri }) => {
     const reconciled = reconcileExampleRiskResultReferences(
       EventSequenceAnalysisSchema.parse(structuredClone(es)),
       "real-es-workbook",
@@ -181,7 +181,6 @@ describe("dependency example models", () => {
       RadiologicalConsequenceAnalysisSchema.parse(structuredClone(rc)),
       "real-rc-workbook",
       RiskIntegrationSchema.parse(structuredClone(ri)),
-      "real-ri-workbook",
     );
     const consequence = RadiologicalConsequenceAnalysisSchema.parse(reconciled.radiologicalConsequence);
     const integration = RiskIntegrationSchema.parse(reconciled.riskIntegration);
@@ -201,7 +200,7 @@ describe("dependency example models", () => {
         (sum, entry) => sum + (typeof entry.meanFrequency === "number" ? entry.meanFrequency : entry.meanFrequency.value),
         0,
       ), 14);
-      expect(input.consequenceResultReference?.workbookId).toBe("real-rc-workbook");
+      expect(input.consequenceResultReference).toBeUndefined();
     }
 
     for (const metric of integration.integratedRiskResults.metrics) {
@@ -211,10 +210,6 @@ describe("dependency example models", () => {
       }, 0);
       expect(metric.value).toBeCloseTo(expected, 14);
     }
-    expect(consequence.riskIntegrationFeedback?.integratedRiskResultReference).toEqual({
-      referenceType: "INTEGRATED_RISK_RESULT",
-      workbookId: "real-ri-workbook",
-      entityId: integration.integratedRiskResults.uuid,
-    });
+    expect(consequence.consequenceQuantification.eventSequenceConsequences).toEqual([]);
   });
 });

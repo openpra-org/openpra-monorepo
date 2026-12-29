@@ -498,7 +498,6 @@ export class WorkbooksService {
         consequence.mef as RadiologicalConsequenceAnalysis,
         rcEntry.workbookId,
         integration.mef as RiskIntegration,
-        riEntry.workbookId,
       );
       await esqAdapter.save(esqEntry.workbookId, reconciledRisk.eventSequenceQuantification, resolvedEsq.revision);
       await rcAdapter.save(rcEntry.workbookId, reconciledRisk.radiologicalConsequence, consequence.revision);

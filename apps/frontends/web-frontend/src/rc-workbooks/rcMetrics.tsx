@@ -33,7 +33,6 @@ function RcMetricRow({ metric }: { metric: RcConsequenceMetric }): JSX.Element {
   const remove = (): void => mutateRc((draft) => ({ ...draft, scope: { ...draft.scope, metrics: (draft.scope.metrics ?? []).filter((item) => item.id !== metric.id) } }));
   const unitSeconds = rcMetricWindowUnits.find((item) => item.id === windowUnit)?.seconds ?? 86400;
   const label = metric.name.trim() || "Unnamed metric";
-  const receptorKind = metric.receptor.kind;
   const pickReceptor = (value: string): void => {
     const kind = rcMetricOpenRcReceptors.find((item) => item === value);
     if (kind !== undefined) patch({ receptor: { kind } });
@@ -49,8 +48,7 @@ function RcMetricRow({ metric }: { metric: RcConsequenceMetric }): JSX.Element {
           onChange={(event) => patch({ name: event.target.value })} />
       </td>
       <td data-label="Receptors">
-        <select className="posfield__select" aria-label={`Receptors of ${label}`} value={receptorKind} disabled={!editable} onChange={(event) => pickReceptor(event.target.value)}>
-          {!rcMetricOpenRcReceptors.some((kind) => kind === receptorKind) && <option value={receptorKind}>{rcMetricReceptorLabels[receptorKind]}</option>}
+        <select className="posfield__select" aria-label={`Receptors of ${label}`} value={metric.receptor.kind} disabled={!editable} onChange={(event) => pickReceptor(event.target.value)}>
           {rcMetricOpenRcReceptors.map((kind) => <option key={kind} value={kind}>{rcMetricReceptorLabels[kind]}</option>)}
         </select>
       </td>
@@ -93,10 +91,12 @@ export function RcMetricsCard(): JSX.Element {
   const presetTaken = (key: string): boolean => metrics.some((metric) => metric.name === rcMetricOpenRcPresets.find((preset) => preset.key === key)?.metric.name);
   const picked = choice !== CUSTOM && presetTaken(choice) ? rcMetricOpenRcPresets.find((preset) => !presetTaken(preset.key))?.key ?? CUSTOM : choice;
   const add = (): void => {
-    const id = nextRcMetricId(metrics);
     const preset = rcMetricOpenRcPresets.find((item) => item.key === picked);
-    const metric: RcConsequenceMetric = { id, ...structuredClone(preset?.metric ?? blankRcMetric) };
-    mutateRc((draft) => ({ ...draft, scope: { ...draft.scope, metrics: [...(draft.scope.metrics ?? []), metric] } }));
+    mutateRc((draft) => {
+      const stored = draft.scope.metrics ?? [];
+      const metric: RcConsequenceMetric = { id: nextRcMetricId(stored), ...structuredClone(preset?.metric ?? blankRcMetric) };
+      return { ...draft, scope: { ...draft.scope, metrics: [...stored, metric] } };
+    });
   };
   return (
     <div className="poscard rc-handoff__wide-card rc-metrics">

@@ -136,6 +136,10 @@ export function rcMetricOpenRcSupport(metric: RcConsequenceMetric): RcMetricEngi
   return { status: "NO", reason: "OpenRC reports dose at receptors, not population averages." };
 }
 
+export function rcMetricRunsInOpenRc(metric: RcConsequenceMetric): boolean {
+  return rcMetricOpenRcSupport(metric).status === "YES";
+}
+
 export function rcMetricIssues(metric: RcConsequenceMetric): string[] {
   const issues: string[] = [];
   if (!metric.name.trim()) issues.push("Name the metric.");
@@ -148,40 +152,12 @@ export function rcMetricIssues(metric: RcConsequenceMetric): string[] {
   return issues;
 }
 
-export const RC_METRIC_DEFAULT_EXCLUSION = "No selected metric needs it.";
-
 export function rcMetricAspects(metric: RcConsequenceMetric): RcEvaluationSubElement[] {
-  if (metric.quantity === "CUSTOM") return [];
-  const aspects: RcEvaluationSubElement[] = ["RCPA", "RCME", "RCAD", "RCDO", "RCQ"];
-  if (metric.quantity === "INDIVIDUAL_EARLY_FATALITY_RISK" || metric.quantity === "INDIVIDUAL_LATENT_CANCER_FATALITY_RISK") aspects.push("RCHE");
-  if (metric.quantity === "ECONOMIC_COST") aspects.push("RCEC");
-  return aspects;
+  return metric.quantity === "CUSTOM" ? [] : ["RCPA", "RCME", "RCAD", "RCQ"];
 }
 
-function metricsKnown(metrics: readonly RcConsequenceMetric[]): boolean {
-  return metrics.length > 0 && metrics.every((metric) => metric.quantity !== "CUSTOM");
-}
-
-export interface RcAspectDecision {
-  included: boolean | undefined;
-  neededBy: RcConsequenceMetric[];
-  exclusionReason?: string;
-}
-
-export function rcAspectDecision(scope: Pick<RcScope, "metrics">, aspect: RcEvaluationSubElement): RcAspectDecision {
-  const metrics = scope.metrics ?? [];
-  const neededBy = metrics.filter((metric) => rcMetricAspects(metric).includes(aspect));
-  if (neededBy.length) return { included: true, neededBy };
-  if (metricsKnown(metrics)) return { included: false, neededBy, exclusionReason: RC_METRIC_DEFAULT_EXCLUSION };
-  return { included: undefined, neededBy };
-}
-
-export function rcMetricsCreditingProtectiveActions(metrics: readonly RcConsequenceMetric[] | undefined): RcConsequenceMetric[] {
-  return (metrics ?? []).filter((metric) => metric.quantity !== "CUSTOM" && metric.protectiveActionsCredited);
-}
-
-export function rcProtectiveActionsNeeded(metrics: readonly RcConsequenceMetric[] | undefined): boolean {
-  return !metricsKnown(metrics ?? []) || rcMetricsCreditingProtectiveActions(metrics).length > 0;
+export function rcAspectMetrics(scope: Pick<RcScope, "metrics">, aspect: RcEvaluationSubElement): RcConsequenceMetric[] {
+  return (scope.metrics ?? []).filter((metric) => rcMetricAspects(metric).includes(aspect));
 }
 
 export function nextRcMetricId(metrics: readonly RcConsequenceMetric[]): string {
@@ -265,4 +241,4 @@ export const rcMetricPresets: { key: string; label: string; metric: Omit<RcConse
   },
 ];
 
-export const rcMetricOpenRcPresets = rcMetricPresets.filter((preset) => rcMetricOpenRcSupport({ id: "", ...preset.metric }).status === "YES");
+export const rcMetricOpenRcPresets = rcMetricPresets.filter((preset) => rcMetricRunsInOpenRc({ id: "", ...preset.metric }));

@@ -1,49 +1,88 @@
 import request from "supertest";
+import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { createSourceTermTestApp } from "./source-term-test-app";
 
 const fixture = (name: string) => readFileSync(resolve(__dirname, "../../../../../interfaces/shared-types/rc-workbooks/test/fixtures", name));
-const secpop = fixture("SecPop-Noah-published-site-excerpt.txt"), grid = fixture("AERMAP_NAD27_DEM.REC");
-describe("Site and receptor persistence", () => {
+const secpop = fixture("SecPop-Noah-published-site-excerpt.txt"), grid = fixture("AERMAP_NAD27_DEM.REC"), points = fixture("ANCH_MIXED_CrossZone.ROU");
+const secpopMetres = [746, 1609.3, 2355.3, 3218.7, 8046.7, 11265.4, 16093.4, 24140.2, 32186.9, 40233.6, 48280.3, 64373.8, 80467.2, 160934.4];
+const unknownFile = "Import a SecPop site file or one AERMAP polar grid";
+const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+describe("Receptor persistence", () => {
   let t: Awaited<ReturnType<typeof createSourceTermTestApp>>;
+  const root = "/rc-workbooks/rc-test", url = `${root}/site-receptors`, http = () => t.app.getHttpServer();
   beforeAll(async () => { t = await createSourceTermTestApp(); }, 60000);
   afterAll(async () => { await t.close(); });
   beforeEach(async () => { await t.reset(); });
-  const upload = (revision = 0, bytes = secpop, user = "preparer", kind = "geometry") => request(t.app.getHttpServer()).post(`/rc-workbooks/rc-test/site-receptors/import/${kind}`).set("x-test-user", user).field("baseRevision", String(revision)).attach("file", bytes, "input.txt");
-  it("retains original bytes and persists settings with an evaluated 896-cell output", async () => {
-    const imported = await upload().expect(200), site = imported.body;
-    expect(site.settings).toEqual({ latitude: 35.310276, longitude: -93.23194 });
-    const original = await request(t.app.getHttpServer()).get(`/rc-workbooks/rc-test/site-receptors/files/${site.geometryFile.documentId}`).expect(200);
-    expect(original.body.text).toBe(secpop.toString("utf8"));
-    expect((await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test/documents").expect(200)).body).toEqual([]);
-    await request(t.app.getHttpServer()).delete(`/rc-workbooks/rc-test/documents/${site.geometryFile.documentId}`).expect(403);
-    const saved = await request(t.app.getHttpServer()).patch("/rc-workbooks/rc-test/site-receptors").send({ baseRevision: site.revision, settings: { ...site.settings, cellPoint: "mid", receptorHeightMetres: 1.5 } }).expect(200);
-    const points = await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test/site-receptors/points?offset=457&limit=1").expect(200);
-    expect(points.body).toMatchObject({ total: 896, revision: saved.body.revision, points: [{ id: "S33R10", distanceMetres: 36210.25, heightMetres: 1.5 }] });
-    const reloaded = await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test").expect(200);
-    expect(reloaded.body.mef.protectiveActionParameters.siteAndReceptors).toEqual(saved.body);
-  });
-  it("rejects stale updates, forged file metadata, malformed files, and unprivileged writes", async () => {
-    await upload(0, secpop, "reviewer").expect(403); await upload(0, secpop, "outsider").expect(403);
-    await upload(0, Buffer.from("not geometry")).expect(400); expect(t.storage.size).toBe(0);
+  const upload = (revision = 0, bytes = secpop, user = "preparer") => request(http()).post(`${url}/import`).set("x-test-user", user).field("baseRevision", String(revision)).attach("file", bytes, "input.txt");
+  const save = (body: object, user = "preparer") => request(http()).patch(url).set("x-test-user", user).send(body);
+  const stored = async () => (await request(http()).get(root).expect(200)).body.mef.protectiveActionParameters.siteAndReceptors;
+  const original = (documentId: string, user = "preparer") => request(http()).get(`${url}/files/${documentId}`).set("x-test-user", user);
+  it("retains the original bytes of a site file and takes only its receptor distances", async () => {
     const site = (await upload().expect(200)).body;
-    await upload(0, grid).expect(409);
-    await request(t.app.getHttpServer()).patch("/rc-workbooks/rc-test/site-receptors").send({ baseRevision: site.revision, settings: {}, geometryFile: site.geometryFile }).expect(400);
-    await request(t.app.getHttpServer()).patch("/rc-workbooks/rc-test").send({ operations: [{ op: "remove", path: ["protectiveActionParameters", "siteAndReceptors"] }] }).expect(409);
-    await t.workbooks.updateOne({ workbookId: "rc-test" }, { $set: { "mef.workflowState": "IN_REVIEW" } });
-    await upload(site.revision, grid).expect(403);
+    expect(site).toEqual({ revision: expect.any(Number), settings: {}, distancesMetres: secpopMetres,
+      siteFile: { documentId: expect.any(String), filename: "input.txt", size: secpop.length, uploadedAt: expect.any(String), sha256: sha(secpop) } });
+    expect(await stored()).toEqual(site);
+    expect((await original(site.siteFile.documentId).expect(200)).body.text).toBe(secpop.toString("utf8"));
+    expect((await original(site.siteFile.documentId, "reviewer").expect(200)).body.text).toBe(secpop.toString("utf8"));
+    await original(site.siteFile.documentId, "outsider").expect(403);
+    await original("00000000-0000-4000-8000-000000000000").expect(404);
+    expect((await request(http()).get(`${root}/documents`).expect(200)).body).toEqual([]);
+    await request(http()).delete(`${root}/documents/${site.siteFile.documentId}`).expect(403);
   });
-  it("requires explicit missing heights, keeps manual location, and restores originals after example loading", async () => {
+  it("saves the typed EAB distance, receptor height and distances and keeps the site file", async () => {
+    const typed = (await save({ baseRevision: 0, settings: { boundaryDistanceMetres: 400 }, distancesMetres: [] }).expect(200)).body;
+    expect(typed).toEqual({ revision: expect.any(Number), settings: { boundaryDistanceMetres: 400 }, distancesMetres: [] });
+    const site = (await upload(typed.revision).expect(200)).body;
+    expect(site.settings).toEqual({ boundaryDistanceMetres: 400 }); expect(site.distancesMetres).toEqual(secpopMetres);
+    const settings = { boundaryDistanceMetres: 425, receptorHeightMetres: 0 }, distancesMetres = [425, 2034.344, 80000];
+    const saved = (await save({ baseRevision: site.revision, settings, distancesMetres }).expect(200)).body;
+    expect(saved).toEqual({ revision: expect.any(Number), settings, distancesMetres, siteFile: site.siteFile });
+    expect(saved.revision).toBeGreaterThan(site.revision); expect(await stored()).toEqual(saved);
+    const cleared = (await save({ baseRevision: saved.revision, settings: {}, distancesMetres: [] }).expect(200)).body;
+    expect(cleared).toEqual({ revision: expect.any(Number), settings: {}, distancesMetres: [], siteFile: site.siteFile });
+    expect((await original(site.siteFile.documentId).expect(200)).body.text).toBe(secpop.toString("utf8"));
+  });
+  it("rejects unprivileged, malformed, stale, forged and review-locked writes without a stored file or a changed site", async () => {
+    for (const user of ["reviewer", "viewer", "outsider"]) await upload(0, secpop, user).expect(403);
+    expect((await upload(0, Buffer.from("not a site file")).expect(400)).body.message).toBe(unknownFile);
+    expect((await upload(0, points).expect(400)).body.message).toBe(unknownFile);
+    expect((await upload(0, Buffer.from(secpop.toString("utf8").replace("KILOMETERS", "MILES"))).expect(400)).body.message).toBe("The SecPop site file must give its spatial distances in kilometers");
+    expect((await upload(0, Buffer.from([0, 1, 2])).expect(400)).body.message).toBe("Import a readable scientific text file.");
+    expect((await request(http()).post(`${url}/import`).attach("file", secpop, "input.txt").expect(400)).body.message).toBe("Provide the site file and its base revision");
+    await request(http()).post(`${url}/import`).field("baseRevision", "-1").attach("file", secpop, "input.txt").expect(400);
+    await request(http()).post(`${url}/import`).field("baseRevision", "0").expect(400);
+    expect(t.storage.size).toBe(0); expect(await stored()).toBeUndefined();
+    const site = (await upload().expect(200)).body, good = { baseRevision: site.revision, settings: {}, distancesMetres: secpopMetres };
+    await upload(0, grid).expect(409); expect(t.storage.size).toBe(1);
+    await save({ ...good, siteFile: site.siteFile }).expect(400);
+    await save({ baseRevision: site.revision, settings: {} }).expect(400);
+    await save({ ...good, settings: { receptorHeightMetres: -1 } }).expect(400);
+    await save({ ...good, settings: { boundaryDistanceMetres: 0 } }).expect(400);
+    await save({ ...good, distancesMetres: [100, 0] }).expect(400);
+    await save({ ...good, distancesMetres: Array.from({ length: 101 }, (_, index) => index + 1) }).expect(400);
+    await save({ ...good, baseRevision: 0 }).expect(409);
+    for (const user of ["reviewer", "viewer", "outsider"]) await save(good, user).expect(403);
+    await request(http()).patch(root).send({ operations: [{ op: "remove", path: ["protectiveActionParameters", "siteAndReceptors"] }] }).expect(409);
+    await request(http()).patch(root).send({ operations: [{ op: "replace", path: ["protectiveActionParameters", "siteAndReceptors", "distancesMetres"], value: [1] }] }).expect(409);
+    expect(await stored()).toEqual(site);
+    await t.workbooks.updateOne({ workbookId: "rc-test" }, { $set: { "mef.workflowState": "IN_REVIEW" } });
+    await upload(site.revision, grid).expect(403); await save(good).expect(403);
+    expect(t.storage.size).toBe(1);
+  });
+  it("replaces the receptors with those of a new file, keeps the typed values and restores all after an example load", async () => {
     const imported = (await upload().expect(200)).body;
-    const saved = (await request(t.app.getHttpServer()).patch("/rc-workbooks/rc-test/site-receptors").send({ baseRevision: imported.revision, settings: { latitude: 36, longitude: -90 } }).expect(200)).body;
-    const next = (await upload(saved.revision, grid).expect(200)).body;
-    expect(next.settings).toEqual({ latitude: 36, longitude: -90 }); expect(next.geometry.points[0].heightMetres).toBeUndefined();
-    await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test/site-receptors/points").expect(400);
-    await request(t.app.getHttpServer()).post("/rc-workbooks/rc-test/load-example").send({}).expect(200);
-    await request(t.app.getHttpServer()).post("/rc-workbooks/rc-test/unload-example").send({}).expect(200);
-    const restored = (await request(t.app.getHttpServer()).get("/rc-workbooks/rc-test").expect(200)).body.mef.protectiveActionParameters.siteAndReceptors;
+    const settings = { boundaryDistanceMetres: 425, receptorHeightMetres: 1.5 };
+    const typed = (await save({ baseRevision: imported.revision, settings, distancesMetres: [...secpopMetres, 200000] }).expect(200)).body;
+    const next = (await upload(typed.revision, grid).expect(200)).body;
+    expect(next.settings).toEqual(settings); expect(next.distancesMetres).toEqual([100, 200, 300, 500, 1000]);
+    expect(next.siteFile).toMatchObject({ filename: "input.txt", size: grid.length, sha256: sha(grid) });
+    expect(next.siteFile.documentId).not.toBe(imported.siteFile.documentId);
+    await request(http()).post(`${root}/load-example`).send({}).expect(200);
+    await request(http()).post(`${root}/unload-example`).send({}).expect(200);
+    const restored = await stored();
     expect(restored).toEqual(next);
-    expect((await request(t.app.getHttpServer()).get(`/rc-workbooks/rc-test/site-receptors/files/${restored.geometryFile.documentId}`).expect(200)).body.text).toBe(grid.toString("utf8"));
+    expect((await original(restored.siteFile.documentId).expect(200)).body.text).toBe(grid.toString("utf8"));
   });
 });

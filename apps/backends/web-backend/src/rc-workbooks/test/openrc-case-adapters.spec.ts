@@ -271,7 +271,7 @@ function nuclideByNuclide(caseData: RcCaseData, distance: number, height: number
   const source = caseData.source?.values;
   const settings = caseData.transport?.categories.find((category) => category.categoryId === caseData.categoryId)?.settings;
   if (source === undefined || settings === undefined) throw new Error("The case is incomplete");
-  const weatherText = `${trials.map((entry) => `${entry.stabilityClass},${entry.windSpeedMetresPerSecond.toFixed(3)},${((entry.windTowardDegrees + 180) % 360).toFixed(3)},,${entry.mixingHeightMetres.toFixed(1)}`).join("\n")}\n`;
+  const weatherText = `${trials.map((entry) => `${entry.stabilityClass},${entry.windSpeedMetresPerSecond.toFixed(3)},,,${entry.mixingHeightMetres.toFixed(1)}`).join("\n")}\n`;
   const doses = trials.map(() => 0);
   for (const nuclide of source.inventory) {
     const position = source.groups.findIndex((group) => group.id === nuclide.group);
@@ -421,7 +421,7 @@ describe("adaptRcCaseRequests", () => {
       request: {
         methodType: "RADIOLOGICAL_CONSEQUENCE",
         configText: EXAMPLE_CONFIG,
-        metFileText: "stability_class,wind_speed_m_s,wind_dir_deg,u_star_m_s,mixing_height_m\nD,3,270,,1000\n",
+        metFileText: "stability_class,wind_speed_m_s,wind_dir_deg,u_star_m_s,mixing_height_m\nD,3,,,1000\n",
       },
     });
     expect(adapted.trialIds).toEqual(["CONST"]);
@@ -527,31 +527,26 @@ describe("adaptRcCaseRequests", () => {
     expect(singleOf(resultOf(run(ingrowth))).tede_sv).toBeGreaterThan(0);
   });
 
-  it("writes one weather row per trial with the direction the wind comes from", () => {
-    const trials = [
-      trial("D001P01", "E", 2.2, 84.375, 140, 0.25),
-      trial("D001P10", "F", 0.5, 22.5, 100, 0.25),
-      trial("D001P22", "C", 4.5, 0, 758, 0.25),
-      trial("D001P24", "A", 3.7, 348.75, 843.5, 0.25),
-    ];
+  it("writes one weather row per trial with no wind direction", () => {
+    const trials = [trial("1", "E", 2.2, 140), trial("2", "F", 0.5, 100), trial("3", "C", 4.5, 758), trial("4", "A", 3.7, 843.5)];
     const adapted = adapt(caseOf(), trials);
     expect(adapted.requests[0].request.metFileText).toBe(
-      ["stability_class,wind_speed_m_s,wind_dir_deg,u_star_m_s,mixing_height_m", "E,2.2,264.375,,140", "F,0.5,202.5,,100", "C,4.5,180,,758", "A,3.7,168.75,,843.5", ""].join("\n"),
+      ["stability_class,wind_speed_m_s,wind_dir_deg,u_star_m_s,mixing_height_m", "E,2.2,,,140", "F,0.5,,,100", "C,4.5,,,758", "A,3.7,,,843.5", ""].join("\n"),
     );
-    expect(adapted.trialIds).toEqual(["D001P01", "D001P10", "D001P22", "D001P24"]);
+    expect(adapted.trialIds).toEqual(["1", "2", "3", "4"]);
     expect(adapted.notes).toEqual([]);
     const summary = seriesOf(resultOf(run(adapted.requests[0])));
     expect(summary.n_realizations).toBe(4);
     expect(summary.realizations.map((entry) => [entry.index, entry.stability_class, entry.wind_speed_m_s, entry.wind_dir_deg])).toEqual([
-      [0, "E", 2.2, 264.375],
-      [1, "F", 0.5, 202.5],
-      [2, "C", 4.5, 180],
-      [3, "A", 3.7, 168.75],
+      [0, "E", 2.2, null],
+      [1, "F", 0.5, null],
+      [2, "C", 4.5, null],
+      [3, "A", 3.7, null],
     ]);
   });
 
   it("gives each weather trial the dose of the same weather written by hand", () => {
-    const trials = [trial("T1", "E", 2.2, 84.375, 140, 0.5), trial("T2", "B", 1.4, 286.875, 177, 0.5)];
+    const trials = [trial("T1", "E", 2.2, 140), trial("T2", "B", 1.4, 177)];
     const adapted = seriesOf(resultOf(run(adapt(caseOf(), trials).requests[0])));
     const written = trials.map((entry) =>
       singleOf(
@@ -572,7 +567,7 @@ describe("adaptRcCaseRequests", () => {
     source.inventory.push({ name: "Te-132", activityBq: 0, group: 4 }, { name: "Rb-88", activityBq: 0, group: 4 });
     source.releases[0].fractions.push(0.5);
     const settings = exampleSettings();
-    settings.groupVelocities.push({ groupId: 4, name: "Tellurium", velocity: 0.01, basis: "analyst" });
+    settings.groupVelocities.push({ groupId: 4, name: "Tellurium", velocity: 0.01 });
     const adapted = adapt(caseOf(source, settings));
     expect(adapted.requests).toHaveLength(1);
     expect(adapted.requests[0].request.configText).toBe(EXAMPLE_CONFIG);
@@ -605,39 +600,24 @@ describe("adaptRcCaseRequests", () => {
     expect(withExtras.tede_sv).toBe(singleOf(resultOf(handAnswer(EXAMPLE_HAND_DECK))).tede_sv);
   });
 
-  it("notes rain and boundary weather that the engine does not model", () => {
-    const trials = [trial("T1", "D", 3, 90, 1000, 0.25, 2.5), trial("T2", "D", 3, 90, 1000, 0.25), trial("T3", "D", 3, 90, 1000, 0.25, 0.1), trial("T4", "D", 3, 90, 1000, 0.25)];
-    const boundary = { enabled: true, startBand: 3, windSpeedMetresPerSecond: 2, stabilityClass: "D" as const, rainMillimetresPerHour: 0, mixingHeightMetres: 1000 };
-    const caseData: RcCaseData = { ...caseOf(), weather: { revision: 1, settings: {}, model: { mode: "constant", boundary } } };
-    expect(adapt(caseData, trials).notes).toEqual([
-      { code: "RAIN_NOT_MODELLED", message: "OpenRC has no wet deposition, so the rain in 2 of 4 weather trials is not used", details: { trials: 2, of: 4 } },
-      { code: "BOUNDARY_WEATHER_NOT_MODELLED", message: "OpenRC holds the weather of a trial at every distance, so the boundary weather is not used", details: {} },
-    ]);
-    expect(adapt({ ...caseOf(), weather: { revision: 1, settings: {}, model: { mode: "constant", boundary: { enabled: false } } } }).notes).toEqual([]);
-  });
-
   it("lists every note of one case in one fixed order and leaves the request as it would be without them", () => {
     const source = exampleSource();
     source.inventory.push({ name: "H-3", activityBq: 5e13, group: 1 });
     const settings = exampleSettings();
-    settings.groupVelocities[0] = { groupId: 1, name: "Noble gases", velocity: 0.001, basis: "analyst" };
-    const boundary = { enabled: true, startBand: 3, windSpeedMetresPerSecond: 2, stabilityClass: "D" as const, rainMillimetresPerHour: 0, mixingHeightMetres: 1000 };
+    settings.groupVelocities[0] = { groupId: 1, name: "Noble gases", velocity: 0.001 };
     const caseData: RcCaseData = {
       ...caseOf(source, settings),
       metrics: [{ ...LMP, window: { seconds: 2592000, start: "PLUME_ARRIVAL" } }],
-      weather: { revision: 1, settings: {}, model: { mode: "constant", boundary } },
     };
-    const adapted = adapt(caseData, [trial("T1", "G", 3, 90, 1000, 0.75, 2.5), trial("T2", "D", 3, 90, 1000, 0.25)]);
+    const trials = [trial("T1", "G", 3, 1000), trial("T2", "D", 3, 1000)];
+    const adapted = adapt(caseData, trials);
     expect(adapted.notes.map((note) => note.code)).toEqual([
       "NUCLIDES_WITHOUT_CHEMICAL_GROUP",
       "NOBLE_GAS_VELOCITY_NOT_USED",
       "WINDOW_COUNTED_FROM_RELEASE_ONSET",
       "STABILITY_CLASS_G_RUN_AS_D",
-      "TRIAL_PROBABILITIES_NOT_USED",
-      "RAIN_NOT_MODELLED",
-      "BOUNDARY_WEATHER_NOT_MODELLED",
     ]);
-    const plain = adapt(caseOf(), [trial("T1", "G", 3, 90, 1000, 0.5), trial("T2", "D", 3, 90, 1000, 0.5)]);
+    const plain = adapt(caseOf(), trials);
     expect(adapted.requests).toEqual(plain.requests);
     expect(plain.notes.map((note) => note.code)).toEqual(["STABILITY_CLASS_G_RUN_AS_D"]);
     expect(check(adapted.requests[0]).result?.["valid"]).toBe(true);
@@ -678,13 +658,8 @@ describe("adaptRcCaseRequests", () => {
     source.inventory.push({ name: "Rb-88", activityBq: 4e12, group: 4 });
     source.releases[0].fractions.push(1);
     const settings = exampleSettings();
-    settings.groupVelocities.push({ groupId: 4, name: "Rubidium", velocity: 0.003, basis: "analyst" });
+    settings.groupVelocities.push({ groupId: 4, name: "Rubidium", velocity: 0.003 });
     expect(adapt(caseOf(source, settings)).requests).toHaveLength(1);
-  });
-
-  it("brings any wind direction into the range from 0 to 360 degrees", () => {
-    const trials = [trial("T1", "D", 3, -90, 1000, 0.25), trial("T2", "D", 3, 540, 1000, 0.25), trial("T3", "D", 3, 180, 1000, 0.25), trial("T4", "D", 3, 359.5, 1000, 0.25)];
-    expect(adapt(caseOf(), trials).requests[0].request.metFileText.split("\n").slice(1, 5)).toEqual(["D,3,90,,1000", "D,3,0,,1000", "D,3,0,,1000", "D,3,179.5,,1000"]);
   });
 
   it("writes requests that the engine accepts and that add up nuclide by nuclide for 60 random source terms", () => {
@@ -727,12 +702,12 @@ describe("adaptRcCaseRequests", () => {
         decayMode: "parent",
         groupVelocities: groups.map((group) =>
           group.name.startsWith("Group noble")
-            ? { groupId: group.id, name: group.name, velocity: 0, basis: "noble_gas" }
-            : { groupId: group.id, name: group.name, velocity: pick([0, 0.001, 0.003, 0.01]), basis: "analyst" },
+            ? { groupId: group.id, name: group.name, velocity: 0 }
+            : { groupId: group.id, name: group.name, velocity: pick([0, 0.001, 0.003, 0.01]) },
         ),
       };
       const count = 1 + Math.floor(next() * 3);
-      const trials = Array.from({ length: count }, (_unused, index) => trial(`T${index}`, pick(classes), pick([0.5, 1.4, 3, 7.5]), pick([0, 90, 222.5]), pick([100, 500, 1800]), 1 / count));
+      const trials = Array.from({ length: count }, (_unused, index) => trial(`T${index}`, pick(classes), pick([0.5, 1.4, 3, 7.5]), pick([100, 500, 1800])));
       const receptor = { distanceMetres: pick([200, 746, 5000, 20000]), heightMetres: pick([0, 1.5]) };
       const caseData = caseOf(source, settings);
       const kept = source.inventory.filter((entry) => entry.activityBq > 0 && openRcChemicalGroup(entry.name) !== undefined).map((entry) => entry.name);
@@ -757,7 +732,7 @@ describe("adaptRcCaseRequests", () => {
   }, 120000);
 
   it("doubles every dose when every inventory doubles", () => {
-    const trials = [trial("T1", "E", 2.2, 84.375, 140, 0.5), trial("T2", "B", 1.4, 286.875, 177, 0.5)];
+    const trials = [trial("T1", "E", 2.2, 140), trial("T2", "B", 1.4, 177)];
     const doubled = exampleSource();
     doubled.inventory = doubled.inventory.map((entry) => ({ ...entry, activityBq: entry.activityBq * 2 }));
     const once = adaptOpenRcTrialDoses(results(adapt(caseOf(), trials)), 2);
@@ -810,18 +785,20 @@ describe("adaptRcCaseRequests", () => {
     ]);
   });
 
-  it("refuses a case without a source term or without saved transport settings", () => {
+  it("refuses a case without a source term or without the deposition velocities of its release category", () => {
     const { source: _source, ...sourceless } = caseOf();
     const missingSource = refusal(() => adapt(sourceless));
     expect(missingSource.code).toBe("RC_SOURCE_TERM_MISSING");
     expect(missingSource.message).toBe("Release category 'RC-1' has no source term");
     const { transport: _transport, ...untransported } = caseOf();
-    expect(refusal(() => adapt(untransported)).code).toBe("RC_TRANSPORT_SETTINGS_MISSING");
     const other = caseOf();
-    const elsewhere: RcCaseData = { ...other, transport: { revision: 1, decayFiles: [], categories: [{ categoryId: "RC-2", settings: exampleSettings() }] } };
-    const missingSettings = refusal(() => adapt(elsewhere));
-    expect(missingSettings.code).toBe("RC_TRANSPORT_SETTINGS_MISSING");
-    expect(missingSettings.message).toBe("Release category 'RC-1' has no saved deposition velocities and decay mode");
+    const elsewhere: RcCaseData = { ...other, transport: { revision: 1, categories: [{ categoryId: "RC-2", settings: exampleSettings() }] } };
+    for (const caseData of [untransported, elsewhere]) {
+      const missingVelocities = refusal(() => adapt(caseData));
+      expect(missingVelocities.code).toBe("RC_DEPOSITION_VELOCITY_MISSING");
+      expect(missingVelocities.message).toBe("No deposition velocity is saved for the chemical groups Alkali metals, Halogens");
+      expect(missingVelocities.details).toEqual({ groups: ["Alkali metals", "Halogens"] });
+    }
   });
 
   it.each([
@@ -876,7 +853,7 @@ describe("adaptRcCaseRequests", () => {
 
   it("names the chemical groups that have no saved deposition velocity", () => {
     const settings = exampleSettings();
-    settings.groupVelocities = [settings.groupVelocities[0], { groupId: 2, name: "Renamed", velocity: 0.003, basis: "analyst" }, { groupId: 3, name: "Halogens", velocity: Number.NaN, basis: "analyst" }];
+    settings.groupVelocities = [settings.groupVelocities[0], { groupId: 2, name: "Renamed", velocity: 0.003 }, { groupId: 3, name: "Halogens", velocity: Number.NaN }];
     const error = refusal(() => adapt(caseOf(exampleSource(), settings)));
     expect(error.code).toBe("RC_DEPOSITION_VELOCITY_MISSING");
     expect(error.message).toBe("No deposition velocity is saved for the chemical groups Alkali metals, Halogens");
@@ -893,7 +870,7 @@ describe("adaptRcCaseRequests", () => {
 
   it("leaves a noble gas undeposited, as the engine does, and says so when the case gives it a velocity", () => {
     const settings = exampleSettings();
-    settings.groupVelocities[0] = { groupId: 1, name: "Noble gases", velocity: 0.001, basis: "analyst" };
+    settings.groupVelocities[0] = { groupId: 1, name: "Noble gases", velocity: 0.001 };
     const adapted = adapt(caseOf(exampleSource(), settings));
     expect(adapted.requests).toEqual(adapt().requests);
     expect(adapted.notes).toEqual([
@@ -918,7 +895,7 @@ describe("adaptRcCaseRequests", () => {
     source.inventory.push({ name: "Rb-88", activityBq: 4e12, group: 4 });
     source.releases[0].fractions.push(1);
     const settings: RcTransportSettings = { ...exampleSettings(), decayMode: "ingrowth" };
-    settings.groupVelocities = [...settings.groupVelocities, { groupId: 4, name: "Rubidium", velocity: 0.01, basis: "analyst" }];
+    settings.groupVelocities = [...settings.groupVelocities, { groupId: 4, name: "Rubidium", velocity: 0.01 }];
     const error = refusal(() => adapt(caseOf(source, settings)));
     expect(error.code).toBe("RC_INGROWTH_VELOCITY_AMBIGUOUS");
     expect(error.details).toEqual({ group: 2, nuclides: ["Cs-137", "Rb-88"] });
@@ -942,25 +919,24 @@ describe("adaptRcCaseRequests", () => {
   it("refuses a case without weather trials and a trial the engine cannot run", () => {
     expect(refusal(() => adapt(caseOf(), [])).code).toBe("RC_WEATHER_TRIALS_MISSING");
     const broken: RcWeatherTrial[] = [
-      trial("calm", "D", 0, 90, 1000, 1),
-      trial("backwards", "D", -3, 90, 1000, 1),
-      trial("no speed", "D", Number.NaN, 90, 1000, 1),
-      trial("no direction", "D", 3, Number.NaN, 1000, 1),
-      trial("no lid", "D", 3, 90, 0, 1),
-      trial("no lid value", "D", 3, 90, Number.NaN, 1),
+      trial("calm", "D", 0, 1000),
+      trial("backwards", "D", -3, 1000),
+      trial("no speed", "D", Number.NaN, 1000),
+      trial("no lid", "D", 3, 0),
+      trial("no lid value", "D", 3, Number.NaN),
     ];
     for (const entry of broken) {
       const error = refusal(() => adapt(caseOf(), [ONE_TRIAL[0], entry]));
       expect(error.code).toBe("RC_WEATHER_TRIAL_INVALID");
-      expect(error.message).toBe(`Weather trial '${entry.id}' needs a positive wind speed, a wind direction and a positive mixing height`);
+      expect(error.message).toBe(`Weather trial '${entry.id}' needs a positive wind speed and a positive mixing height`);
       expect(error.details).toEqual({ trial: entry.id });
     }
   });
 
   it("passes stability class G on, which the engine runs as class D, and says so", () => {
-    const trials = [trial("D200P04", "D", 3, 90, 1000, 0.5), trial("D200P05", "G", 3, 90, 1000, 0.5)];
+    const trials = [trial("1", "D", 3, 1000), trial("2", "G", 3, 1000)];
     const adapted = adapt(caseOf(), trials);
-    expect(adapted.requests[0].request.metFileText.split("\n").slice(1, 3)).toEqual(["D,3,270,,1000", "G,3,270,,1000"]);
+    expect(adapted.requests[0].request.metFileText.split("\n").slice(1, 3)).toEqual(["D,3,,,1000", "G,3,,,1000"]);
     expect(adapted.notes).toEqual([
       {
         code: "STABILITY_CLASS_G_RUN_AS_D",
@@ -972,27 +948,18 @@ describe("adaptRcCaseRequests", () => {
     expect(summary.realizations.map((entry) => entry.stability_class)).toEqual(["D", "G"]);
     expect(summary.realizations[1].tede_msv).toBe(summary.realizations[0].tede_msv);
     const deck: HandDeck = { ...EXAMPLE_HAND_DECK, meteorology: ["met_file = hours.met", "mixing_height_m = none"] };
-    const asG = singleOf(resultOf(handAnswer(deck, "G,3.0,270,,1000\n")));
-    const asD = singleOf(resultOf(handAnswer(deck, "D,3.0,270,,1000\n")));
-    const asF = singleOf(resultOf(handAnswer(deck, "F,3.0,270,,1000\n")));
+    const asG = singleOf(resultOf(handAnswer(deck, "G,3.0,,,1000\n")));
+    const asD = singleOf(resultOf(handAnswer(deck, "D,3.0,,,1000\n")));
+    const asF = singleOf(resultOf(handAnswer(deck, "F,3.0,,,1000\n")));
     expect(asG.tede_sv).toBe(asD.tede_sv);
     expect(asG.tede_sv).not.toBe(asF.tede_sv);
   });
 
-  it("treats every weather trial as equally likely, as the engine does, and says so when the probabilities differ", () => {
-    const trials = [trial("W01", "D", 3, 90, 1000, 0.5), trial("W02", "E", 2, 90, 500, 0.3), trial("W03", "F", 1, 90, 100, 0.2)];
+  it("treats every weather trial as equally likely, as the engine does", () => {
+    const trials = [trial("1", "D", 3, 1000), trial("2", "E", 2, 500), trial("3", "F", 1, 100)];
     const adapted = adapt(caseOf(), trials);
-    expect(adapted.trialIds).toEqual(["W01", "W02", "W03"]);
-    expect(adapted.notes).toEqual([
-      {
-        code: "TRIAL_PROBABILITIES_NOT_USED",
-        message: "OpenRC treats every weather trial as equally likely, so the different probabilities of the 3 weather trials are not used",
-        details: { trials: 3 },
-      },
-    ]);
-    const alike = trials.map((entry) => ({ ...entry, probability: 1 / 3 }));
-    expect(adapt(caseOf(), alike).requests).toEqual(adapted.requests);
-    expect(adapt(caseOf(), alike).notes).toEqual([]);
+    expect(adapted.trialIds).toEqual(["1", "2", "3"]);
+    expect(adapted.notes).toEqual([]);
     const summary = seriesOf(resultOf(run(adapted.requests[0])));
     const statistics = adaptOpenRcStatistics(adaptOpenRcTrialDoses([resultOf(run(adapted.requests[0]))], 3), { mean: true, percentiles: [5, 50, 95], exceedanceThresholds: [] });
     const engine = [summary.tede_msv.p05, summary.tede_msv.p50, summary.tede_msv.p95];
@@ -1121,13 +1088,13 @@ describe("OpenRC results", () => {
 
   it("gives the engine's own percentiles for any number of trials", () => {
     const rows = [
-      trial("N1", "A", 3.7, 348.75, 843.5, 0.4),
-      trial("N2", "B", 1.4, 286.875, 177, 0.2),
-      trial("N3", "C", 4.5, 0, 758, 0.1),
-      trial("N4", "D", 3, 90, 1000, 0.1),
-      trial("N5", "E", 2.2, 84.375, 140, 0.1),
-      trial("N6", "F", 0.5, 22.5, 100, 0.05),
-      trial("N7", "G", 1.9, 84.375, 116, 0.05),
+      trial("1", "A", 3.7, 843.5),
+      trial("2", "B", 1.4, 177),
+      trial("3", "C", 4.5, 758),
+      trial("4", "D", 3, 1000),
+      trial("5", "E", 2.2, 140),
+      trial("6", "F", 0.5, 100),
+      trial("7", "G", 1.9, 116),
     ];
     for (const count of [2, 3, 5, 6, 7]) {
       const answer = resultOf(run(adapt(caseOf(), rows.slice(0, count)).requests[0]));
@@ -1247,12 +1214,12 @@ describe("the published source term, site and weather through OpenRC", () => {
 
   it("uses all 24 published weather hours as equally likely trials", () => {
     expect(hourly).toHaveLength(24);
-    expect(hourly.every((entry) => entry.probability === 1 / 24)).toBe(true);
+    expect(hourly.map((entry) => [entry.id, entry.day, entry.period])).toEqual(Array.from({ length: 24 }, (_unused, index) => [String(index + 1), 1, index + 1]));
     expect(adapted.trialIds).toEqual(hourly.map((entry) => entry.id));
     expect(adapted.requests[0].request.metFileText.split("\n").slice(0, 3)).toEqual([
       "stability_class,wind_speed_m_s,wind_dir_deg,u_star_m_s,mixing_height_m",
-      "E,2.2,264.375,,140",
-      "F,1.9,264.375,,116",
+      "E,2.2,,,140",
+      "F,1.9,,,116",
     ]);
   });
 
@@ -1405,14 +1372,23 @@ describe("the HTGR and SFR example workbooks through OpenRC", () => {
     expect(doses[0].every((dose, trialIndex) => dose > doses[1][trialIndex] && doses[1][trialIndex] > doses[2][trialIndex])).toBe(true);
   });
 
-  it("refuses the SFR example, whose deposition velocities are not saved yet", () => {
-    for (const categoryId of categories) {
+  it("refuses the SFR release categories whose deposition velocities are not saved yet and writes the release of a noble gas alone", () => {
+    const withoutVelocity: [string, string[]][] = [
+      ["RC-1", ["I-131", "Cs-137", "Cs-134", "Te-132", "Sr-90", "Ba-140", "Ru-103", "Ru-106", "Ce-144", "La-140", "Pu-239", "Pu-241"]],
+      ["RC-2", ["I-131", "Cs-137", "Cs-134", "Te-132"]],
+    ];
+    for (const [categoryId, groups] of withoutVelocity) {
       const caseData = currentRcCase(RC_ANALYSIS, categoryId);
-      expect(caseData.source?.values.inventory.length).toBeGreaterThan(0);
+      expect(caseData.transport).toBeUndefined();
       const error = refusal(() => adaptRcCaseRequests({ caseData, metricId: "RCM-01", receptor, trials: FOUR_TRIALS }));
-      expect(error.code).toBe("RC_TRANSPORT_SETTINGS_MISSING");
-      expect(error.details).toEqual({ categoryId });
+      expect(error.code).toBe("RC_DEPOSITION_VELOCITY_MISSING");
+      expect(error.details).toEqual({ groups });
     }
+    const nobleGasOnly = currentRcCase(RC_ANALYSIS, "RC-3");
+    expect(nobleGasOnly.source?.values.inventory.map((nuclide) => nuclide.name)).toEqual(["Xe-133"]);
+    const adapted = adaptRcCaseRequests({ caseData: nobleGasOnly, metricId: "RCM-01", receptor, trials: FOUR_TRIALS });
+    expect(adapted.requests).toHaveLength(1);
+    expect(adapted.notes).toEqual([]);
   });
 });
 
@@ -1486,10 +1462,10 @@ describe("the Python reference engine of OpenRC", () => {
     expect(compared).toBe(4);
   });
 
-  it("runs stability class G as class D and takes its percentiles over equally likely trials, whatever their probabilities", () => {
+  it("runs stability class G as class D and takes its percentiles over equally likely trials", () => {
     const entry = reference.cases[7];
-    expect(entry.name).toBe("stability class G and unequal trial probabilities, three weather trials");
-    expect(entry.requests[0].metFileText.split("\n").slice(1, 4)).toEqual(["D,3,270,,1000", "G,3,270,,1000", "F,1,202.5,,100"]);
+    expect(entry.name).toBe("stability class G, three weather trials");
+    expect(entry.requests[0].metFileText.split("\n").slice(1, 4)).toEqual(["D,3,,,1000", "G,3,,,1000", "F,1,,,100"]);
     const doses = entry.doses[0].tede_msv ?? [];
     const percentiles = entry.doses[0].percentiles_msv;
     expect(doses).toHaveLength(3);
@@ -1499,7 +1475,7 @@ describe("the Python reference engine of OpenRC", () => {
     expect(percentiles?.p50).toBe(doses[0]);
     expect(closeTo(percentiles?.p95 ?? Number.NaN, doses[0] + 0.9 * (doses[2] - doses[0]), REFERENCE_TOLERANCE)).toBe(true);
     expect(cases[7].adapted.trialIds).toEqual(["G1", "G2", "G3"]);
-    expect(cases[7].adapted.notes.map((note) => note.code)).toEqual(["STABILITY_CLASS_G_RUN_AS_D", "TRIAL_PROBABILITIES_NOT_USED"]);
+    expect(cases[7].adapted.notes.map((note) => note.code)).toEqual(["STABILITY_CLASS_G_RUN_AS_D"]);
   });
 
   it("reads numbers in exponent form as the adapter writes them", () => {
@@ -1508,7 +1484,7 @@ describe("the Python reference engine of OpenRC", () => {
     expect(lineOf(config.configText, "release_fractions_by_group")).toBe("1, 1e-7, 0, 2.5e-9, 0, 0, 0, 0, 0, 0");
     expect(lineOf(config.configText, "deposition_velocities_by_group")).toBe("0, 1e-7, 0.003, 9.999, 0.003, 0.003, 0.003, 0.003, 0, 0.003");
     expect(sectionOf(config.configText, "release")).toEqual(["integration_time_s = 2592000.5", "plume_segments = 1"]);
-    expect(config.metFileText.split("\n").slice(1, 3)).toEqual(["A,0.05,179.99,,12345.678", "F,29.75,90,,100.25"]);
+    expect(config.metFileText.split("\n").slice(1, 3)).toEqual(["A,0.05,,,12345.678", "F,29.75,,,100.25"]);
     const spelledOut: [string, string][] = [
       ["Cs-137 = 1e+21", "Cs-137 = 1000000000000000000000"],
       ["I-131 = 2.5e+22", "I-131 = 25000000000000000000000.0"],
@@ -1520,7 +1496,7 @@ describe("the Python reference engine of OpenRC", () => {
       expect(text.split(exponent)).toHaveLength(2);
       return text.split(exponent).join(plain);
     }, config.configText);
-    const plain: OpenRcRequestEnvelope = { schemaVersion: "1.0.0", request: { ...config, configText: plainText, metFileText: "A,0.0500,179.9900,,12345.6780\nF,29.7500,90.0000,,100.2500\n" } };
+    const plain: OpenRcRequestEnvelope = { schemaVersion: "1.0.0", request: { ...config, configText: plainText, metFileText: "A,0.0500,,,12345.6780\nF,29.7500,,,100.2500\n" } };
     const adapted = seriesOf(resultOf(run(cases[6].adapted.requests[0])));
     expect(adapted.realizations.map((entry) => entry.tede_msv)).toEqual(seriesOf(resultOf(run(plain))).realizations.map((entry) => entry.tede_msv));
     expect(adapted.realizations.every((entry) => entry.tede_msv > 0)).toBe(true);

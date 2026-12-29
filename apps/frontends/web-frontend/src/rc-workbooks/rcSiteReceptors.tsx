@@ -1,129 +1,274 @@
-import { useEffect, useId, useRef, useState, type JSX } from "react";
-import type { RcSiteSettings } from "interfaces-mef-types/rc/site-receptors";
-import { RcSiteSettingsSchema } from "interfaces-mef-types/zod/rc/site-receptors";
-import { cellDoseDistance, coordinateReference, receptorCount, sitePopulation, siteReceptorIssues } from "interfaces-shared-types/rc-workbooks/site-receptors";
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type JSX } from "react";
+import type { RcSiteReceptors, RcSiteSettings } from "interfaces-mef-types/rc/site-receptors";
+import { RC_RECEPTOR_LIMIT } from "interfaces-mef-types/zod/rc/site-receptors";
 import { WorkbookInput } from "../workbooks/commitOnDeactivateFields";
-import { WorkbookSectionHeading } from "../workbooks/workbookSectionHeading";
 import { useRcWorkbook } from "./rcWorkbookContext";
 import { RCIcon } from "./rcIcons";
-import { RcReceptorCellGrid } from "./rcReceptorCellGrid";
+import { RcSignButton } from "./rcSignButton";
 import "./css/rcSiteReceptors.css";
 
-const scientific = (n: number) => n !== 0 && (Math.abs(n) >= 1e6 || Math.abs(n) < 1e-3);
-const show = (n: number | undefined) => n === undefined || !Number.isFinite(n) ? "—" : scientific(n) ? n.toExponential() : Number(n.toFixed(4)).toString();
-const inputValue = (n: number | undefined) => n === undefined ? "" : scientific(n) ? n.toExponential() : n;
-const failureMessage = (e: unknown) => e instanceof Error ? e.message : "Could not save site inputs";
-type Tab = "location" | "receptors";
-const pageSize = 10;
-export function RcSiteReceptorsPanel({ initialTab = "receptors" }: { initialTab?: "location" | "receptors" }): JSX.Element {
-  const { rc, editable, siteReceptors: actions, siteReceptorDraft, setSiteReceptorDraft } = useRcWorkbook();
-  const draft = editable ? siteReceptorDraft : undefined;
+const PAGE_ROWS = 8;
+
+interface ReceptorRow {
+  key: number;
+  distance: number | undefined;
+}
+
+const shown = (value: number | undefined): string => (value === undefined ? "" : String(value));
+const settingsOf = (site: RcSiteReceptors | undefined): RcSiteSettings => ({ boundaryDistanceMetres: site?.settings.boundaryDistanceMetres, receptorHeightMetres: site?.settings.receptorHeightMetres });
+const distancesOf = (rows: ReceptorRow[]): number[] => rows.flatMap((row) => (row.distance === undefined ? [] : [row.distance]));
+const positive = (value: number | undefined): boolean => value !== undefined && Number.isFinite(value) && value > 0;
+const positiveOrEmpty = (value: number | undefined): boolean => value === undefined || positive(value);
+const zeroOrMoreOrEmpty = (value: number | undefined): boolean => value === undefined || (Number.isFinite(value) && value >= 0);
+
+interface ReceptorNumberProps {
+  label: string;
+  value: number | undefined;
+  disabled: boolean;
+  focusTurn?: number;
+  accepts: (value: number | undefined) => boolean;
+  onCommit: (value: number | undefined) => void;
+}
+
+function ReceptorNumber({ label, value, disabled, focusTurn, accepts, onCommit }: ReceptorNumberProps): JSX.Element {
+  const [text, setText] = useState(() => shown(value));
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setText(shown(value));
+  }, [value]);
+  useEffect(() => {
+    if (focusTurn !== undefined) input.current?.focus();
+  }, [focusTurn]);
+  const leave = (event: FocusEvent<HTMLInputElement>): void => {
+    const typed = event.currentTarget.value.trim();
+    const next = typed === "" ? undefined : Number(typed);
+    if (event.currentTarget.validity.badInput || next === value || !accepts(next)) {
+      setText(shown(value));
+      return;
+    }
+    onCommit(next);
+  };
+  return (
+    <WorkbookInput ref={input} className="posfield__input posmono" type="number" step="any" min={0} aria-label={label} disabled={disabled} value={text}
+      onChange={(event) => setText(event.target.value)} onBlur={leave} />
+  );
+}
+
+export function RcSiteReceptorsPanel(): JSX.Element {
+  const { rc, editable: workbookEditable, siteReceptors: actions } = useRcWorkbook();
   const site = rc.protectiveActionParameters.siteAndReceptors;
-  const settings = draft?.settings ?? site?.settings ?? {};
-  const baseRevision = draft?.baseRevision ?? site?.revision ?? 0;
-  const geometry = site?.geometry, count = receptorCount(geometry), dirty = Boolean(draft);
-  const [tab, setTab] = useState<Tab>(initialTab), [page, setPage] = useState(0), [band, setBand] = useState(0), [sector, setSector] = useState(0);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
-  const [raw, setRaw] = useState<{ documentId: string; text: string }>();
-  const input = useRef<HTMLInputElement>(null), importKind = useRef<"location" | "geometry">("geometry");
-  const tablist = useRef<HTMLDivElement>(null), id = useId();
-  const disabled = !editable || !actions || busy;
-  const issues = siteReceptorIssues(settings, geometry);
-  const settingsValid = RcSiteSettingsSchema.safeParse(settings).success;
-  const conflict = dirty && baseRevision !== (site?.revision ?? 0);
-  const currentBand = geometry?.kind === "cells" ? Math.min(band, geometry.radiiKm.length - 1) : 0;
-  const currentSector = geometry?.kind === "cells" ? Math.min(sector, geometry.sectors - 1) : 0;
-  const totalRows = geometry?.kind === "cells" ? geometry.radiiKm.length : geometry?.points.length ?? 0;
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(totalRows / pageSize) - 1)), offset = currentPage * pageSize;
-  useEffect(() => { setPage(0); setBand(0); setSector(0); setRaw(undefined); }, [site?.geometryFile?.documentId]);
-  const edit = (patch: Partial<RcSiteSettings>) => { setSiteReceptorDraft({ baseRevision, settings: { ...settings, ...patch } }); setError(""); setSaved(false); };
-  const field = (label: string, key: Exclude<keyof RcSiteSettings, "cellPoint">, min?: number, max?: number) => <label>{label}
-    <WorkbookInput className="posfield__input posmono" type="number" step="any" aria-label={label} min={min} max={max} disabled={disabled} value={inputValue(settings[key])}
-      onChange={e => edit({ [key]: e.target.value === "" ? undefined : Number(e.target.value) })} />
-  </label>;
-  const save = async () => {
-    if (!actions || !settingsValid || conflict) return;
-    setBusy(true); setError("");
-    try { await actions.saveSettings(baseRevision, settings); setSiteReceptorDraft(undefined); setSaved(true); }
-    catch (error) { setError(failureMessage(error)); }
-    finally { setBusy(false); }
+  const editable = workbookEditable && actions !== undefined;
+  const nextKey = useRef(0);
+  const rowsOf = useCallback((distances: number[], held: ReceptorRow[]): ReceptorRow[] => distances.map((distance, index) => {
+    const key = held[index]?.key ?? nextKey.current++;
+    return { key, distance };
+  }), []);
+  const [settings, setSettings] = useState<RcSiteSettings>(() => settingsOf(site));
+  const [rows, setRows] = useState<ReceptorRow[]>(() => rowsOf(site?.distancesMetres ?? [], []));
+  const [page, setPage] = useState(0);
+  const [added, setAdded] = useState<{ key: number; turn: number }>();
+  const [pending, setPending] = useState<File>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const picker = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const declined = useRef(false);
+  const turns = useRef(0);
+  const inFlight = useRef(0);
+  const refused = useRef(false);
+  const shownRevision = useRef(site?.revision ?? 0);
+  const latestSite = useRef(site);
+  latestSite.current = site;
+
+  const adopt = useCallback((next: RcSiteReceptors | undefined, keepsNewRows: boolean): void => {
+    shownRevision.current = next?.revision ?? 0;
+    setSettings(settingsOf(next));
+    setRows((held) => {
+      const saved = rowsOf(next?.distancesMetres ?? [], held.filter((row) => row.distance !== undefined));
+      return keepsNewRows ? [...saved, ...held.filter((row) => row.distance === undefined)] : saved;
+    });
+  }, [rowsOf]);
+
+  useEffect(() => {
+    if (inFlight.current > 0 || (site?.revision ?? 0) === shownRevision.current) return;
+    adopt(site, true);
+  }, [site, adopt]);
+
+  useEffect(() => {
+    if (pending || !declined.current) return;
+    declined.current = false;
+    trigger.current?.focus();
+  }, [pending]);
+
+  const send = async (nextSettings: RcSiteSettings, nextRows: ReceptorRow[]): Promise<void> => {
+    if (actions === undefined) return;
+    setError("");
+    inFlight.current += 1;
+    try {
+      const saved = await actions.save(nextSettings, distancesOf(nextRows));
+      shownRevision.current = saved.revision;
+    } catch (failure) {
+      refused.current = true;
+      setError(failure instanceof Error ? failure.message : "Could not save the receptors");
+    } finally {
+      inFlight.current -= 1;
+      if (inFlight.current === 0 && refused.current) {
+        refused.current = false;
+        adopt(latestSite.current, true);
+      }
+    }
   };
-  const fileBox = (kind: "location" | "geometry") => {
-    const file = kind === "location" ? site?.locationFile : site?.geometryFile;
-    return <><div className="sr-file"><div className="sr-file-info"><span className="sr-small">{kind === "location" ? "Site coordinate file" : "Site / receptor file"}</span>
-      <strong>{file?.filename ?? "No file selected"}</strong><span className="sr-small">.inp · .txt · .rec · .rou</span>
-    </div><div className="sr-file-actions">{editable && <button type="button" className="posnav__btn posnav__btn--sm" disabled={disabled || dirty} onClick={() => { importKind.current = kind; input.current?.click(); }}>{file ? <RCIcon.Refresh /> : <RCIcon.Plus />} {file ? "Replace file" : "Import file"}</button>}
-      {file && <button type="button" className="posnav__btn posnav__btn--sm" disabled={!actions || busy} onClick={async () => {
-        if (raw?.documentId === file.documentId) { setRaw(undefined); return; }
-        setBusy(true); setError("");
-        try { setRaw({ documentId: file.documentId, text: await actions!.readOriginal(file.documentId) }); } catch (e) { setError(failureMessage(e)); } finally { setBusy(false); }
-      }}><RCIcon.Eye /> {raw?.documentId === file.documentId ? "Hide file" : "View file"}</button>}
-    </div></div>{raw && raw.documentId === file?.documentId && <div className="sr-raw"><span className="sr-small">Original file</span><pre aria-label="Original site input">{raw.text}</pre></div>}</>;
+
+  const setSetting = (change: Partial<RcSiteSettings>): void => {
+    const next = { ...settings, ...change };
+    setSettings(next);
+    void send(next, rows);
   };
-  const height = () => geometry && (geometry.kind === "cells" || geometry.points.some(p => p.heightMetres === undefined))
-    ? <div>{field("Receptor height above ground (m)", "receptorHeightMetres", 0)}</div>
-    : null;
-  const status = busy ? "Saving…" : dirty ? "Unsaved changes" : saved ? "Site inputs saved." : !site ? "No site data" : issues.length ? undefined : "Site and receptors ready";
-  return <div className="poscard rc-site-input-card"><div className="poscard__head"><WorkbookSectionHeading title="Site and receptors" level={3} /></div>
-    <section className="rc-site-receptors" aria-label="Site and receptors">
-      <div className="sr-tabs" role="tablist" aria-label="Site input review" ref={tablist} onKeyDown={e => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-        e.preventDefault(); const next = e.key === "Home" ? "location" : e.key === "End" ? "receptors" : tab === "location" ? "receptors" : "location";
-        setTab(next); tablist.current?.querySelectorAll<HTMLButtonElement>("button")[next === "location" ? 0 : 1].focus();
-      }}>
-        {(["location", "receptors"] as const).map(t => <button key={t} type="button" id={`${id}-${t}`} role="tab" aria-controls={`${id}-panel`} aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} onClick={() => { setTab(t); setRaw(undefined); }}>
-          {t === "location" ? "Site location" : "Receptors"}{t === "receptors" && !!count && <span className="sr-count"> {count} {geometry?.kind === "cells" ? "cells" : "points"}</span>}
-        </button>)}
+  const setDistance = (key: number, distance: number | undefined): void => {
+    const next = rows.map((row) => (row.key === key ? { ...row, distance } : row));
+    setRows(next);
+    setAdded(undefined);
+    void send(settings, next);
+  };
+  const remove = (key: number): void => {
+    const next = rows.filter((row) => row.key !== key);
+    setRows(next);
+    setAdded(undefined);
+    if (distancesOf(next).length !== distancesOf(rows).length) void send(settings, next);
+  };
+  const focusRow = (key: number): void => {
+    turns.current += 1;
+    setAdded({ key, turn: turns.current });
+  };
+  const add = (): void => {
+    const open = rows.findIndex((row) => row.distance === undefined);
+    if (open >= 0) {
+      setPage(Math.floor(open / PAGE_ROWS));
+      focusRow(rows[open].key);
+      return;
+    }
+    if (rows.length >= RC_RECEPTOR_LIMIT) {
+      setError(`A workbook holds at most ${RC_RECEPTOR_LIMIT} receptors`);
+      return;
+    }
+    const key = nextKey.current++;
+    setError("");
+    setRows([...rows, { key, distance: undefined }]);
+    setPage(Math.floor(rows.length / PAGE_ROWS));
+    focusRow(key);
+  };
+  const load = async (file: File): Promise<void> => {
+    if (actions === undefined) return;
+    setPending(undefined);
+    setBusy(true);
+    setError("");
+    try {
+      adopt(await actions.importFile(file), false);
+      setPage(0);
+      setAdded(undefined);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not load the site file");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const view = async (documentId: string): Promise<void> => {
+    if (actions === undefined) return;
+    setError("");
+    try {
+      await actions.viewFile(documentId);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not open the site file");
+    }
+  };
+
+  const file = site?.siteFile;
+  const count = rows.length;
+  const pageCount = Math.max(1, Math.ceil(count / PAGE_ROWS));
+  const pageIndex = Math.min(page, pageCount - 1);
+  const offset = pageIndex * PAGE_ROWS;
+  const range = count === 0 ? "0 receptors" : `${offset + 1}–${Math.min(offset + PAGE_ROWS, count)} of ${count} ${count === 1 ? "receptor" : "receptors"}`;
+  const savedCount = distancesOf(rows).length;
+
+  return (
+    <div className="poscard rc-handoff__wide-card rc-receptors">
+      <div className="rc-receptors__fields">
+        <label>
+          EAB distance (m)
+          <ReceptorNumber label="EAB distance (m)" value={settings.boundaryDistanceMetres} disabled={!editable} accepts={positiveOrEmpty} onCommit={(value) => setSetting({ boundaryDistanceMetres: value })} />
+        </label>
+        <label>
+          Receptor height above ground (m)
+          <ReceptorNumber label="Receptor height above ground (m)" value={settings.receptorHeightMetres} disabled={!editable} accepts={zeroOrMoreOrEmpty} onCommit={(value) => setSetting({ receptorHeightMetres: value })} />
+        </label>
       </div>
-      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${tab}`} tabIndex={0}>
-        {tab === "location" ? <>{fileBox("location")}<h3>Release location</h3>
-          <div className="sr-fields">{field("Latitude (°)", "latitude", -90, 90)}{field("Longitude (°)", "longitude", -180, 180)}{field("Site boundary distance (m)", "boundaryDistanceMetres", 0)}</div>
-          {geometry && geometry.kind !== "cells" && <>
-            <div className="sr-section-title"><h3>Release point in the receptor coordinate system</h3>{geometry.kind === "grid" && editable && <button type="button" className="posnav__btn posnav__btn--sm" disabled={disabled} onClick={() => edit({ releaseX: geometry.originX, releaseY: geometry.originY })}>Use grid origin</button>}</div>
-            <p className="sr-small">{coordinateReference(geometry.anchor)}</p><div className="sr-fields">{field("Release X (m)", "releaseX")}{field("Release Y (m)", "releaseY")}</div>
-          </>}
-          <div className="sr-section-title sr-section-actions"><button type="button" className="posnav__btn posnav__btn--sm" onClick={() => setTab("receptors")}>Review receptors</button></div>
-        </> : <>{fileBox("geometry")}{!geometry ? <p className="sr-empty">No receptor geometry.</p> : <>
-          <div className="sr-section-title"><h3>{geometry.kind === "cells" ? "Area grid" : geometry.kind === "grid" ? "Point grid" : "Individual points"}</h3>
-            {geometry.kind !== "cells" && <span className="sr-small">{geometry.kind === "grid" ? `${geometry.radiiMetres.length} radii × ${geometry.bearingsDegrees.length} directions = ${count} points` : `${count} imported receptors`}</span>}
-          </div>
-          {geometry.kind === "cells" ? <>
-            {sitePopulation(geometry) !== undefined && <p className="sr-population-total">Population across all cells: <strong>{sitePopulation(geometry)!.toLocaleString()}</strong></p>}
-            <RcReceptorCellGrid geometry={geometry} settings={settings} band={currentBand} sector={currentSector} onSelect={(b, s) => { setBand(b); setSector(s); setPage(Math.floor(b / pageSize)); }} />
-            <div className="sr-settings"><label>Dose-evaluation point in each cell<select className="posfield__select" aria-label="Dose-evaluation point in each cell" disabled={disabled} value={settings.cellPoint ?? ""} onChange={e => edit({ cellPoint: e.target.value ? e.target.value as "mid" | "outer" : undefined })}>
-              <option value="">Choose a position</option><option value="mid">Mid-radius, sector center</option><option value="outer">Outer edge, sector center</option>
-            </select></label>{height()}</div>
-            <div className="sr-section-title"><h3>Distance bands</h3></div>
-            <table className="sr-bands" aria-label="Distance bands"><thead><tr><th>Band</th><th>Inner (km)</th><th>Outer (km)</th><th>Dose point (m)</th></tr></thead>
-              <tbody>{geometry.radiiKm.slice(offset, offset + pageSize).map((outer, j) => <tr key={offset + j}><td>{offset + j + 1}</td><td>{show(offset + j ? geometry.radiiKm[offset + j - 1] : 0)}</td><td>{show(outer)}</td><td>{show(cellDoseDistance(geometry, settings, offset + j))}</td></tr>)}</tbody></table>
-          </> : <>
-            <div className="sr-meta">{geometry.kind === "grid" ? `Origin X/Y: ${show(geometry.originX)}, ${show(geometry.originY)} m · first bearing ${show(geometry.bearingsDegrees[0])}° from grid north` : coordinateReference(geometry.anchor)}</div>
-            <div className="sr-single-height">{height()}</div>
-            <table className="sr-points" aria-label="Receptor points"><thead><tr><th>Point</th><th>{geometry.kind === "grid" ? "Radius (m)" : "X (m)"}</th><th>{geometry.kind === "grid" ? "Bearing (°)" : "Y (m)"}</th><th>Height (m)</th></tr></thead>
-              <tbody>{geometry.points.slice(offset, offset + pageSize).map(p => <tr key={p.id}><td>{p.id}</td><td>{show(geometry.kind === "grid" ? p.radiusMetres : p.x)}</td><td>{show(geometry.kind === "grid" ? p.bearingDegrees : p.y)}</td><td>{show(p.heightMetres ?? settings.receptorHeightMetres)}</td></tr>)}</tbody></table>
-          </>}
-          <div className="sr-pagination"><span>{offset + 1} to {Math.min(offset + pageSize, totalRows)} of {totalRows} {geometry.kind === "cells" ? "bands" : "points"}</span><div>
-            <button type="button" className="posnav__btn posnav__btn--sm" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>Previous</button><button type="button" className="posnav__btn posnav__btn--sm" disabled={offset + pageSize >= totalRows} onClick={() => setPage(currentPage + 1)}>Next</button>
-          </div></div>
-          {geometry.kind !== "cells" && <>
-            <details><summary>Coordinate reference</summary><p className="sr-note">{coordinateReference(geometry.anchor)}</p><p className="sr-note">Local anchor: {show(geometry.anchor.localX)}, {show(geometry.anchor.localY)} m → UTM: {show(geometry.anchor.utmEasting)}, {show(geometry.anchor.utmNorthing)} m</p></details>
-            {geometry.points.some(p => p.elevationMetres !== undefined || p.hillHeightMetres !== undefined) && <details><summary>Imported terrain data</summary>
-              <table aria-label="Imported terrain data"><thead><tr><th>Point</th><th>Ground elevation (m)</th><th>Hill-height scale (m)</th></tr></thead><tbody>{geometry.points.slice(offset, offset + pageSize).map(p => <tr key={p.id}><td>{p.id}</td><td>{show(p.elevationMetres)}</td><td>{show(p.hillHeightMetres)}</td></tr>)}</tbody></table>
-            </details>}
-          </>}
-        </>}</>}
+      <div className="rc-receptors__file">
+        <div className="rc-receptors__file-info">
+          {file && <><span>Site file</span><strong>{file.filename}</strong></>}
+        </div>
+        <div className="rc-receptors__file-actions">
+          {editable && pending && (
+            <div className="rc-receptors__confirm" role="group" aria-label="Load the file">
+              <span>{`Load the file and replace the ${savedCount} ${savedCount === 1 ? "receptor" : "receptors"}?`}</span>
+              <RcSignButton sign="tick" label="Load the file" onClick={() => { void load(pending); }} />
+              <RcSignButton sign="cross" label="Do not load the file" focused onClick={() => { declined.current = true; setPending(undefined); }} />
+            </div>
+          )}
+          {editable && !pending && (
+            <button ref={trigger} type="button" className="posnav__btn posnav__btn--sm" disabled={busy} onClick={() => picker.current?.click()}>
+              {file ? <RCIcon.Refresh /> : <RCIcon.Plus />} {busy ? "Importing…" : file ? "Replace file" : "Import file"}
+            </button>
+          )}
+          {file && (
+            <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => { void view(file.documentId); }}>
+              <RCIcon.Eye /> View file
+            </button>
+          )}
+          {editable && (
+            <WorkbookInput ref={picker} type="file" hidden accept=".txt,.inp,.dat,.rec,.rou,text/plain" disabled={busy} aria-label="Import site file" onChange={(event) => {
+              const chosen = event.target.files?.[0];
+              event.target.value = "";
+              if (!chosen) return;
+              if (savedCount > 0) { setError(""); setPending(chosen); return; }
+              void load(chosen);
+            }} />
+          )}
+        </div>
       </div>
-      {!!error && <p className="sr-errors" role="alert">{error}</p>}
-      {conflict && <p className="sr-errors" role="alert">Site inputs changed. Discard these edits to load the latest values.</p>}
-      {!!issues.length && (geometry || dirty) && <details className="sr-checks"><summary>{issues.length} items to complete</summary><ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
-      <footer className="sr-footer">{status && <span className="sr-status" role="status">{status}</span>}
-        {editable && <div className="sr-file-actions">{dirty && <button type="button" className="posnav__btn posnav__btn--sm" disabled={busy} onClick={() => { setSiteReceptorDraft(undefined); setError(""); }}>Discard edits</button>}<button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" disabled={disabled || !dirty || !settingsValid || conflict} onClick={() => { void save(); }}>Save site inputs</button></div>}
-      </footer>
-      <WorkbookInput ref={input} type="file" hidden accept=".inp,.txt,.rec,.rou" aria-label="Import site input file" disabled={disabled || dirty} onChange={async e => {
-        const file = e.target.files?.[0]; e.target.value = ""; if (!file || !actions) return;
-        setBusy(true); setError(""); setSaved(false);
-        try { await actions.importFile(importKind.current, baseRevision, file); setRaw(undefined); } catch (e) { setError(failureMessage(e)); } finally { setBusy(false); }
-      }} />
-    </section>
-  </div>;
+      <table className="postable rc-receptors__table" aria-label="Receptors">
+        <thead>
+          <tr>
+            <th>Receptor</th>
+            <th>Distance from the release (m)</th>
+            <th aria-label="Remove" />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.slice(offset, offset + PAGE_ROWS).map((row, index) => {
+            const number = offset + index + 1;
+            return (
+              <tr key={row.key}>
+                <td>{number}</td>
+                <td>
+                  <ReceptorNumber label={`Distance of receptor ${number}`} value={row.distance} disabled={!editable} focusTurn={added?.key === row.key ? added.turn : undefined} accepts={positive} onCommit={(value) => setDistance(row.key, value)} />
+                </td>
+                <td>{editable && <RcSignButton sign="minus" label={`Remove receptor ${number}`} onClick={() => remove(row.key)} />}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="rc-receptors__pager">
+        <div className="rc-receptors__lead">
+          {editable && <RcSignButton sign="plus" label="Add receptor" onClick={add} />}
+          <span>{range}</span>
+        </div>
+        <div>
+          <button type="button" className="posnav__btn posnav__btn--sm" disabled={pageIndex === 0} aria-label="Previous receptors" onClick={() => setPage(pageIndex - 1)}>Previous</button>
+          <button type="button" className="posnav__btn posnav__btn--sm" disabled={pageIndex >= pageCount - 1} aria-label="Next receptors" onClick={() => setPage(pageIndex + 1)}>Next</button>
+        </div>
+      </div>
+      {error && <p className="rc-receptors__error" role="alert">{error}</p>}
+    </div>
+  );
 }

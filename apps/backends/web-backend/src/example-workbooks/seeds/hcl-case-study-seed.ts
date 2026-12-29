@@ -69,7 +69,6 @@ const PLACEHOLDER_SY_WORKBOOK_ID = "example-sy-hcl-case-study";
 const PLACEHOLDER_ESQ_WORKBOOK_ID = "example-esq-hcl-case-study";
 const PLACEHOLDER_ES_WORKBOOK_ID = "example-es-hcl-case-study";
 const PLACEHOLDER_RC_WORKBOOK_ID = "example-rc-hcl-case-study";
-const PLACEHOLDER_RI_WORKBOOK_ID = "example-ri-hcl-case-study";
 
 function id(group: number, index: number): string {
   return `${(0xd15c0000 + group).toString(16).padStart(8, "0")}-cafe-4a10-8b00-${index.toString(16).padStart(12, "0")}`;
@@ -1513,17 +1512,6 @@ const RC_ANALYSIS_HCL: RadiologicalConsequenceAnalysis = {
       consequenceResults: [{ metric: "Reference consequence index", meanValue: entry.consequence, unit: "index per event" }],
       riskSignificance: entry.familyId === "ESF-HCL-CD" ? ImportanceLevel.HIGH : ImportanceLevel.MEDIUM,
     })),
-    outputReview: { performed: true, indicationsFound: [], acceptanceJustifications: ["The three records reconcile one-to-one with the release-bearing ES families."] },
-    resultsConfirmation: { performed: true, description: "The connected regression independently repeats every frequency-consequence product." },
-  },
-  riskIntegrationFeedback: {
-    analysisRef: "RI-RESULTS-HCL",
-    integratedRiskResultReference: {
-      referenceType: "INTEGRATED_RISK_RESULT",
-      workbookId: PLACEHOLDER_RI_WORKBOOK_ID,
-      entityId: "RI-RESULTS-HCL",
-    },
-    generalFeedback: "The consequence records are linked to the temporary integrated-risk result.",
   },
   documentation: {
     ...rcBase.documentation,

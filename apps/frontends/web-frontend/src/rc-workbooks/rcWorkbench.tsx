@@ -11,10 +11,10 @@ import {
 import { ccScore, commentsView, filterConformance, groupBySection, stepsFromMef, type CommentView, type RcStepChecks } from "./rcSelectors";
 import { rcSubElementChecks } from "interfaces-shared-types/rc-workbooks/step-checks";
 import { ScopeScreen, ProtectiveScreen, WeatherScreen, type RcDrawerContext } from "./rcScreens";
-import { DispersionScreen, DosimetryScreen, HealthEffectsScreen, EconomicsScreen } from "./rcScreens2";
-import { QuantifyScreen, DraftScreen, DrawerContent, PlaceholderScreen } from "./rcScreens3";
+import { DispersionScreen } from "./rcScreens2";
+import { QuantifyScreen, DraftScreen, PlaceholderScreen } from "./rcScreens3";
+import { RcCategoryWindow } from "./rcMsSourceTerm";
 import { InternalReviewScreen, ReviewerCommentDock } from "./rcReview";
-import { RcHandoffScreen } from "./rcHandoff";
 import { useRcWorkbook, type RcWorkbookData } from "./rcWorkbookContext";
 import { useAuth } from "../auth/AuthContext";
 import { WorkbookDemoSignCard } from "../workbooks/workbookDemoSignCard";
@@ -32,17 +32,13 @@ interface StepHeader {
 function headersFor(stepId: string): StepHeader {
   switch (stepId) {
     case "scope": return { eyebrow: "Step 01", title: "Scope" };
-    case "protective": return { eyebrow: "Step 02 · RCPA", title: "Site, Population & Response" };
-    case "weather": return { eyebrow: "Step 03 · RCME", title: "Meteorology" };
-    case "dispersion": return { eyebrow: "Step 04 · RCAD", title: "Atmospheric Dispersion" };
-    case "dose": return { eyebrow: "Step 05 · RCDO", title: "Dosimetry" };
-    case "health": return { eyebrow: "Step 06 · RCHE", title: "Health Effects" };
-    case "economics": return { eyebrow: "Step 07 · RCEC", title: "Economic Factors" };
-    case "quantify": return { eyebrow: "Step 08 · RCQ", title: "Quantification" };
-    case "handoff": return { eyebrow: "Step 09", title: "Technical Element Handoff" };
-    case "draft": return { eyebrow: "Step 10 · Draft", title: "Produce the draft" };
-    case "review": return { eyebrow: "Step 11 · Review", title: "Internal technical review" };
-    case "approval": return { eyebrow: "Step 12 · Approval", title: "Approval & sign-off" };
+    case "protective": return { eyebrow: "Step 02", title: "Receptors" };
+    case "weather": return { eyebrow: "Step 03", title: "Meteorology" };
+    case "dispersion": return { eyebrow: "Step 04", title: "Atmospheric Dispersion" };
+    case "quantify": return { eyebrow: "Step 05", title: "Quantification" };
+    case "draft": return { eyebrow: "Step 06 · Draft", title: "Produce the draft" };
+    case "review": return { eyebrow: "Step 07 · Review", title: "Internal technical review" };
+    case "approval": return { eyebrow: "Step 08 · Approval", title: "Approval & sign-off" };
     default: return { eyebrow: "", title: "" };
   }
 }
@@ -132,18 +128,16 @@ function WorkspaceHeader({
   );
 }
 
-function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClose, onShowInputs }: {
+function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClose }: {
   stepId: string;
   setStepId: (id: string) => void;
   persona: RcPersona;
   visibleSteps: RcStep[];
   mobileOpen: boolean;
   onClose: () => void;
-  onShowInputs?: () => void;
 }): JSX.Element {
-  const enabledSteps = visibleSteps.filter((s) => !s.excluded);
-  const idx = Math.max(0, enabledSteps.findIndex((s) => s.id === stepId));
-  const pct = ((idx + 1) / enabledSteps.length) * 100;
+  const idx = Math.max(0, visibleSteps.findIndex((s) => s.id === stepId));
+  const pct = ((idx + 1) / visibleSteps.length) * 100;
   const eyebrow = persona === "reviewer" ? "Reviewer view" : persona === "approver" ? "Approver view" : "Workspace progress";
   return (
     <aside className={`posw__rail${mobileOpen ? " posw__rail--mobile-open" : ""}`} aria-label="RC analysis steps">
@@ -153,23 +147,21 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
         </div>
         <div className="posrail__progress">
           <span className="posrail__progress-num">{idx + 1}</span>
-          <span className="posrail__progress-total">/ {enabledSteps.length} steps</span>
+          <span className="posrail__progress-total">/ {visibleSteps.length} steps</span>
         </div>
         <div className="posrail__bar"><div className="posrail__bar-fill" style={{ width: `${pct}%` }} /></div>
       </div>
       <ul className="posrail__list">
         {visibleSteps.map((s) => {
           const active = s.id === stepId;
-          const excluded = s.excluded === true;
-          const complete = !excluded && s.status === "complete";
+          const complete = s.status === "complete";
           const idle = s.status === "idle";
           return (
             <li key={s.id}>
-              <button type="button" className={`posrail__step${active ? " posrail__step--active" : ""}${complete ? " posrail__step--complete" : ""}${idle && s.terminal === true ? " posrail__step--idle" : ""}${excluded ? " posrail__step--excluded" : ""}`} disabled={excluded} onClick={() => setStepId(s.id)}>
+              <button type="button" className={`posrail__step${active ? " posrail__step--active" : ""}${complete ? " posrail__step--complete" : ""}${idle && s.terminal === true ? " posrail__step--idle" : ""}`} onClick={() => setStepId(s.id)}>
                 <span className="posrail__step-num">{complete ? <RCIcon.Check /> : s.num}</span>
                 <span>
                   <span className="posrail__step-label">{s.label}</span>
-                  {excluded && <span className="posrail__step-sub">Excluded</span>}
                 </span>
                 <span className="posrail__step-warn" style={{ background: "transparent" }} />
               </button>
@@ -177,9 +169,6 @@ function StepRail({ stepId, setStepId, persona, visibleSteps, mobileOpen, onClos
           );
         })}
       </ul>
-      {onShowInputs && <div className="posrail__footer">
-        <button type="button" className="posrail__footer-btn" onClick={onShowInputs}><RCIcon.Layers /> Show all inputs</button>
-      </div>}
     </aside>
   );
 }
@@ -191,11 +180,10 @@ function ConformanceDock({ ccId, checks, onChangeCategory, onClose, mobileOpen }
   onClose: () => void;
   mobileOpen: boolean;
 }): JSX.Element {
-  const { rc } = useRcWorkbook();
   const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-  const items = useMemo(() => filterConformance(rc, ccId, checks), [rc, ccId, checks]);
+  const items = useMemo(() => filterConformance(ccId, checks), [ccId, checks]);
   const sections = useMemo(() => groupBySection(items), [items]);
-  const scores = ccScore(rc, ccId, checks);
+  const scores = ccScore(ccId, checks);
   const dashTotal = 99.9;
   const dash = (scores.percent * dashTotal) / 100;
   return (
@@ -221,11 +209,10 @@ function ConformanceDock({ ccId, checks, onChangeCategory, onClose, mobileOpen }
             </svg>
           </div>
           <div className="posdock__gauge-meta">
-            <span className="posdock__gauge-summary">{scores.ready} of {scores.total} ready</span>
+            <span className="posdock__gauge-summary">{scores.met} of {scores.total} ready</span>
             <span className="posdock__gauge-detail">
               {scores.warn > 0 && <>{scores.warn} attention </>}
               {scores.blocked > 0 && <>· {scores.blocked} blocked </>}
-              {scores.na > 0 && <>· {scores.na} N/A</>}
             </span>
           </div>
         </div>
@@ -255,15 +242,12 @@ function ConformanceDock({ ccId, checks, onChangeCategory, onClose, mobileOpen }
 }
 
 function RcDrawer({ context, onClose }: { context: RcDrawerContext; onClose: () => void }): JSX.Element {
-  const modalLabel = ({ category: "Category details", protaction: "Protective action details", cohort: "Cohort details", sourcedoc: "Source document details", phase: "Incident phase details", evacdelay: "Evacuation delay details", protparam: "Protection parameter details", sitedata: "Site details", metbasis: "Meteorology source and period", metquality: "Meteorology quality controls", metdata: "Meteorological data quality", metparams: "Extracted parameters", dispersion: "Dispersion model and sampling", deposition: "Deposition matrix", pathway: "Exposure pathway", dosetreatment: "Dose treatment", healthparams: "Health-effect treatment", riskfactor: "Risk-factor source", costcategory: "Cost category", costparam: "Cost parameter", econreview: "Economic input review", code: "Consequence code", family: "Event sequence family", uncertainty: "Model uncertainty", sensitivity: "Sensitivity study", bounding: "Bounding-site assumption", preop: "Pre-operational assumption", rifeedback: "Risk-integration feedback" } as Record<string, string | undefined>)[context.kind];
-  const centered = modalLabel !== undefined;
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!centered) return;
     const trigger = document.activeElement as HTMLElement | null;
     dialog.current?.focus();
     return () => { trigger?.focus(); };
-  }, [centered]);
+  }, []);
   useEffect(() => {
     function onKey(e: KeyboardEvent): void { if (e.key === "Escape") onClose(); }
     document.addEventListener("keydown", onKey);
@@ -272,17 +256,17 @@ function RcDrawer({ context, onClose }: { context: RcDrawerContext; onClose: () 
     return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
   }, [onClose]);
   return (
-    <div className={centered ? "modal__backdrop" : "posdrawer-backdrop"} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={dialog} className={centered ? `modal ${context.kind === "category" ? "rc-category-modal" : "rc-details-modal"}${context.kind === "dispersion" || context.kind === "deposition" ? " rc-transport-modal" : ""}${context.kind === "pathway" || context.kind === "dosetreatment" ? " rc-dose-modal" : ""}` : "posdrawer"} role="dialog" aria-modal="true" aria-label={modalLabel} tabIndex={centered ? -1 : undefined}
+    <div className="modal__backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={dialog} className="modal rc-category-modal" role="dialog" aria-modal="true" aria-label="Category details" tabIndex={-1}
         onKeyDown={e => {
-          if (!centered || e.key !== "Tab") return;
+          if (e.key !== "Tab") return;
           const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]')).filter(el => el.getClientRects().length > 0);
           const first = controls[0], last = controls[controls.length - 1];
           if (!first) { e.preventDefault(); return; }
           if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) { e.preventDefault(); last.focus(); }
           else if (!e.shiftKey && (document.activeElement === last || document.activeElement === dialog.current)) { e.preventDefault(); first.focus(); }
         }}>
-        <DrawerContent context={context} onClose={onClose} centered={centered} />
+        <RcCategoryWindow key={context.id} id={context.id} onClose={onClose} />
       </div>
     </div>
   );
@@ -321,21 +305,18 @@ function RcWorkbench({
   const { stepLinks } = useRcWorkbook();
   const checks = useMemo(() => rcSubElementChecks(data.rc, stepLinks), [data.rc, stepLinks]);
   const visibleSteps = useMemo(() => stepsFromMef(data.rc, persona, checks), [data.rc, persona, checks]);
-  const enabledSteps = useMemo(() => visibleSteps.filter((step) => !step.excluded), [visibleSteps]);
   const mefCcId = data.rc.capabilityCategory === "CC-I" ? "cc-i" : "cc-ii";
   const [ccId, setCcId] = useState<string>(mefCcId);
   useEffect(() => { setCcId(mefCcId); }, [mefCcId]);
 
-  const [selectedStepId, setStepIdState] = useWorkbookView<string>("rc.step", enabledSteps[0]?.id ?? "scope", TEXT_VIEW);
-  const stepId = enabledSteps.some((step) => step.id === selectedStepId) ? selectedStepId : enabledSteps[0]?.id ?? "scope";
-  const [initialSiteTab, setInitialSiteTab] = useState<"location" | "receptors">("receptors");
+  const [selectedStepId, setStepIdState] = useWorkbookView<string>("rc.step", visibleSteps[0]?.id ?? "scope", TEXT_VIEW);
+  const stepId = visibleSteps.some((step) => step.id === selectedStepId) ? selectedStepId : visibleSteps[0]?.id ?? "scope";
   const [dockOpen, setDockOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(true);
   const [railMobileOpen, setRailMobileOpen] = useState(false);
   const [dockMobileOpen, setDockMobileOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<RcDrawerContext | null>(null);
-  const [caseView, setCaseView] = useState<"default" | "inputs" | "inputs-again">("default");
   const toastTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -343,8 +324,7 @@ function RcWorkbench({
   }, [selectedStepId, stepId]);
 
   function setStepId(id: string): void {
-    if (!enabledSteps.some((step) => step.id === id)) return;
-    if (id !== "quantify") setCaseView("default");
+    if (!visibleSteps.some((step) => step.id === id)) return;
     setStepIdState(id);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "auto" });
   }
@@ -370,7 +350,7 @@ function RcWorkbench({
   const submitted = actions === undefined ? demoSubmittedLocal : (workflowState === "INTERNAL_APPROVAL" || workflowState === "FINAL");
   const approved = actions === undefined ? demoApprovedLocal : workflowState === "FINAL";
   const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-  const scores = ccScore(data.rc, ccId, checks);
+  const scores = ccScore(ccId, checks);
   const openCount = comments.filter((c) => !c.resolved).length;
   const resolvedCount = comments.filter((c) => c.resolved).length;
 
@@ -394,24 +374,20 @@ function RcWorkbench({
     actions.requestRevision("").then(() => flash("Revision requested")).catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not request revision"));
   }
 
-  const idx = Math.max(0, enabledSteps.findIndex((s) => s.id === stepId));
-  const step = enabledSteps[idx] ?? enabledSteps[0];
-  const prev = enabledSteps[idx - 1];
-  const next = enabledSteps[idx + 1];
+  const idx = Math.max(0, visibleSteps.findIndex((s) => s.id === stepId));
+  const step = visibleSteps[idx] ?? visibleSteps[0];
+  const prev = visibleSteps[idx - 1];
+  const next = visibleSteps[idx + 1];
   const h = headersFor(stepId);
 
   function renderScreen(): JSX.Element {
     switch (stepId) {
       case "scope": return <ScopeScreen openDrawer={setDrawer} />;
-      case "protective": return <ProtectiveScreen openDrawer={setDrawer} initialSiteTab={initialSiteTab} />;
-      case "weather": return <WeatherScreen openDrawer={setDrawer} onReviewSite={() => { setInitialSiteTab("location"); setStepId("protective"); }} />;
-      case "dispersion": return <DispersionScreen openDrawer={setDrawer} />;
-      case "dose": return <DosimetryScreen openDrawer={setDrawer} />;
-      case "health": return <HealthEffectsScreen openDrawer={setDrawer} />;
-      case "economics": return <EconomicsScreen openDrawer={setDrawer} />;
-      case "quantify": return <QuantifyScreen key={caseView} openDrawer={setDrawer} onOpenStep={setStepId} initialCaseTab={caseView === "default" ? undefined : "prepared"} />;
-      case "handoff": return <RcHandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} conformance={filterConformance(data.rc, ccId, checks)} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
+      case "protective": return <ProtectiveScreen />;
+      case "weather": return <WeatherScreen />;
+      case "dispersion": return <DispersionScreen />;
+      case "quantify": return <QuantifyScreen onOpenStep={setStepId} />;
+      case "draft": return <DraftScreen cc={cc} scores={scores} conformance={filterConformance(ccId, checks)} onSubmitDraft={() => { handleSubmitToApproval(); setStepId("review"); }} canSubmit={isPreparer && !sharedOnly} documents={renderDocuments?.() ?? null} />;
       case "review":
       case "approval": return (
         <InternalReviewScreen
@@ -452,8 +428,7 @@ function RcWorkbench({
       <WorkspaceHeader persona={persona} setPersona={setPersona} workflowState={data.rc.workflowState} showPersonaPicker={showPersonaPicker} availablePersonas={availablePersonas} onOpenRoles={onOpenRoles} onLoadExample={onLoadExample} onUnloadExample={onUnloadExample} headerMeta={headerMeta} onToggleRail={() => setRailMobileOpen((v) => !v)} onToggleDock={() => { setDockOpen(true); setDockMobileOpen((v) => !v); }} />
 
       <div className={`posw__shell${railOpen ? "" : " posw__shell--rail-closed"}${dockOpen ? "" : " posw__shell--dock-closed"}`}>
-        {(railOpen || railMobileOpen) && <StepRail stepId={stepId} setStepId={(id) => { setStepId(id); setRailMobileOpen(false); }} persona={persona} visibleSteps={visibleSteps} mobileOpen={railMobileOpen} onClose={() => { if (railMobileOpen) setRailMobileOpen(false); else setRailOpen(false); }}
-          onShowInputs={enabledSteps.some((s) => s.id === "quantify") ? () => { setCaseView((view) => view === "inputs" ? "inputs-again" : "inputs"); setStepId("quantify"); setRailMobileOpen(false); } : undefined} />}
+        {(railOpen || railMobileOpen) && <StepRail stepId={stepId} setStepId={(id) => { setStepId(id); setRailMobileOpen(false); }} persona={persona} visibleSteps={visibleSteps} mobileOpen={railMobileOpen} onClose={() => { if (railMobileOpen) setRailMobileOpen(false); else setRailOpen(false); }} />}
 
         <main className="posmain" aria-label="Step content">
           <div className="posmain__head">

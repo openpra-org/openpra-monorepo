@@ -32,22 +32,17 @@ const LMP = preset("lmp-fc", "RCM-01");
 const EPZ = preset("epz", "RCM-02");
 const QHO = preset("qho-early", "RCM-03");
 
-function trial(id: string, stabilityClass: RcWeatherRecord["stabilityClass"], speed: number, toward: number, mixing: number, probability: number, rain = 0): RcWeatherTrial {
+function trial(id: string, stabilityClass: RcWeatherRecord["stabilityClass"], speed: number, mixing: number): RcWeatherTrial {
   return {
     id,
-    source: "constant",
-    selectionGroup: "Fixed direction",
-    probability,
     windSpeedMetresPerSecond: speed,
-    windTowardDegrees: toward,
     stabilityClass,
-    rainMillimetresPerHour: rain,
     mixingHeightMetres: mixing,
   };
 }
 
-const ONE_TRIAL = [trial("CONST", "D", 3, 90, 1000, 1)];
-const FOUR_TRIALS = [trial("T1", "E", 2.2, 84.375, 140, 0.25), trial("T2", "B", 1.4, 286.875, 177, 0.25), trial("T3", "F", 0.5, 22.5, 100, 0.25), trial("T4", "C", 4.5, 0, 758, 0.25)];
+const ONE_TRIAL = [trial("CONST", "D", 3, 1000)];
+const FOUR_TRIALS = [trial("T1", "E", 2.2, 140), trial("T2", "B", 1.4, 177), trial("T3", "F", 0.5, 100), trial("T4", "C", 4.5, 758)];
 const RECEPTOR = { distanceMetres: 1000, heightMetres: 0 };
 
 function exampleSource(): RcSourceTermValues {
@@ -70,9 +65,9 @@ function exampleSettings(): RcTransportSettings {
   return {
     decayMode: "parent",
     groupVelocities: [
-      { groupId: 1, name: "Noble gases", velocity: 0, basis: "noble_gas" },
-      { groupId: 2, name: "Alkali metals", velocity: 0.003, basis: "openrc_default" },
-      { groupId: 3, name: "Halogens", velocity: 0.003, basis: "openrc_default" },
+      { groupId: 1, name: "Noble gases", velocity: 0 },
+      { groupId: 2, name: "Alkali metals", velocity: 0.003 },
+      { groupId: 3, name: "Halogens", velocity: 0.003 },
     ],
   };
 }
@@ -83,7 +78,7 @@ function caseOf(source: RcSourceTermValues = exampleSource(), settings: RcTransp
     categoryId,
     metrics: [LMP, EPZ, QHO],
     source: { revision: 1, values: source },
-    transport: { revision: 1, decayFiles: [], categories: [{ categoryId, savedForSourceRevision: 1, settings }] },
+    transport: { revision: 1, categories: [{ categoryId, settings }] },
   };
 }
 
@@ -106,7 +101,7 @@ function splitSource(): RcSourceTermValues {
 
 function splitSettings(): RcTransportSettings {
   const settings = exampleSettings();
-  settings.groupVelocities.push({ groupId: 4, name: "Rubidium", velocity: 0.01, basis: "analyst" });
+  settings.groupVelocities.push({ groupId: 4, name: "Rubidium", velocity: 0.01 });
   return settings;
 }
 
@@ -130,32 +125,36 @@ function exponentSettings(): RcTransportSettings {
   return {
     decayMode: "parent",
     groupVelocities: [
-      { groupId: 1, name: "Noble gases", velocity: 0, basis: "noble_gas" },
-      { groupId: 2, name: "Alkali metals", velocity: 1e-7, basis: "analyst" },
-      { groupId: 3, name: "Halogens", velocity: 9.999, basis: "analyst" },
+      { groupId: 1, name: "Noble gases", velocity: 0 },
+      { groupId: 2, name: "Alkali metals", velocity: 1e-7 },
+      { groupId: 3, name: "Halogens", velocity: 9.999 },
     ],
   };
 }
 
-const EXPONENT_TRIALS = [trial("X1", "A", 0.05, 359.99, 12345.678, 0.5), trial("X2", "F", 29.75, -90, 100.25, 0.5)];
+const EXPONENT_TRIALS = [trial("X1", "A", 0.05, 12345.678), trial("X2", "F", 29.75, 100.25)];
 const EXPONENT_RECEPTOR = { distanceMetres: 123456.789, heightMetres: 2.5 };
-const CLASS_G_TRIALS = [trial("G1", "D", 3, 90, 1000, 0.5), trial("G2", "G", 3, 90, 1000, 0.3), trial("G3", "F", 1, 22.5, 100, 0.2)];
+const CLASS_G_TRIALS = [trial("G1", "D", 3, 1000), trial("G2", "G", 3, 1000), trial("G3", "F", 1, 100)];
 
 function publishedCase(): PublishedOpenRcCase {
   const saved = currentRcCase(createPublishedRcSeed(), RC_PUBLISHED_CATEGORY);
   const records = parseRcWeather(decodeRcText(readRcPublishedFile("MacMetGen-Noah-published-day.MET"))).records;
   const weather = saved.weather;
   if (weather?.model === undefined) throw new Error("The published case has no weather model");
+  const model = weather.model;
   return {
     saved,
-    firstHour: generateWeatherTrials(weather, records).trials,
-    hourly: generateWeatherTrials({ ...weather, model: { ...weather.model, mode: "stratified", sampling: { randomSeed: 1, samplesPerDay: 24 } } }, records).trials,
+    firstHour: generateWeatherTrials(weather, records),
+    hourly: records.map((record, index) => ({
+      ...generateWeatherTrials({ ...weather, model: { ...model, mode: "fixed_start", fixedStart: { day: record.day, period: record.period } } }, records)[0],
+      id: String(index + 1),
+    })),
   };
 }
 
 function openRcReferenceCases(published: PublishedOpenRcCase): OpenRcReferenceCase[] {
   const delayedSettings = exampleSettings();
-  delayedSettings.groupVelocities[1] = { groupId: 2, name: "Alkali metals", velocity: 0.015603372126679999, basis: "source_file" };
+  delayedSettings.groupVelocities[1] = { groupId: 2, name: "Alkali metals", velocity: 0.015603372126679999 };
   const withUngrouped = splitSource();
   withUngrouped.inventory.push({ name: "Co-60", activityBq: 2e11, group: 2 });
   return [
@@ -193,7 +192,7 @@ function openRcReferenceCases(published: PublishedOpenRcCase): OpenRcReferenceCa
       adapted: adaptRcCaseRequests({ caseData: caseOf(exponentSource(), exponentSettings()), metricId: "RCM-01", receptor: EXPONENT_RECEPTOR, trials: EXPONENT_TRIALS }),
     },
     {
-      name: "stability class G and unequal trial probabilities, three weather trials",
+      name: "stability class G, three weather trials",
       adapted: adaptRcCaseRequests({ caseData: caseOf(), metricId: "RCM-01", receptor: RECEPTOR, trials: CLASS_G_TRIALS }),
     },
   ];

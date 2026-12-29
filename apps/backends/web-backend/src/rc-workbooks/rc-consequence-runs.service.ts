@@ -12,29 +12,30 @@ import { InjectModel } from "@nestjs/mongoose";
 import { randomUUID } from "crypto";
 import type { Model } from "mongoose";
 import { z } from "zod";
-import type { RcCaseData, RcCaseRecords } from "interfaces-mef-types/rc/case-records";
+import type { RcCaseRecords, RcResultStatistics } from "interfaces-mef-types/rc/case-records";
 import type {
   RcConsequenceRun,
   RcConsequenceRunDetails,
   RcConsequenceRunDistance,
   RcConsequenceRunFailure,
   RcConsequenceRunFile,
+  RcConsequenceRunNote,
   RcConsequenceRunNuclideDose,
   RcConsequenceRunProgress,
-  RcConsequenceRunReceptorKind,
   RcConsequenceRunRecordRequest,
+  RcConsequenceRunRemoval,
   RcConsequenceRunRequest,
   RcConsequenceRunResult,
-  RcConsequenceRunSetup,
+  RcConsequenceRunStart,
   RcConsequenceRunStatus,
   RcConsequenceRunTrialPage,
 } from "interfaces-mef-types/rc/consequence-runs";
 import type { RcConsequenceMetric, RcMetricStatistics } from "interfaces-mef-types/rc/metrics";
 import type { RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
+import type { RcWeatherTrial } from "interfaces-mef-types/rc/weather";
 import { praetorJobFinished } from "interfaces-shared-types/execution/praetor-job";
 import { stringifyJson } from "interfaces-shared-types/json";
-import { rcMetricOpenRcSupport, rcMetricUnit } from "interfaces-shared-types/rc-workbooks/metrics";
-import { cellDoseDistance, evaluatedReceptor, receptorCount, siteReceptorIssues } from "interfaces-shared-types/rc-workbooks/site-receptors";
+import { rcMetricUnit, rcOrdinal } from "interfaces-shared-types/rc-workbooks/metrics";
 import type { NativeJson, NativeStructuredError } from "openrc-node/protocol";
 import { ProjectsService } from "../projects/projects.service";
 import { WorkbookRolesService } from "../workbooks/workbook-roles.service";
@@ -45,16 +46,18 @@ import {
   adaptOpenRcTrialDoses,
   adaptRcCaseRequests,
   type AdaptedOpenRcCase,
+  type OpenRcCaseNote,
   type OpenRcJsonObject,
 } from "./openrc-case-adapters";
 import { PraetorConsequenceClient } from "./praetor-consequence.client";
-import { RcCaseRecordsService } from "./rc-case-records.service";
+import { RcCaseRecordsService, type RcRunInputs } from "./rc-case-records.service";
 import {
   RcConsequenceRunRecord,
   type RcConsequenceRunDocument,
   type RcConsequenceRunDoses,
   type RcConsequenceRunJob,
   type RcConsequenceRunOutput,
+  type StoredConsequenceRunResult,
 } from "./rc-consequence-run.schema";
 import { RcWorkbook, type RcWorkbookDocument } from "./rc-workbook.schema";
 
@@ -77,12 +80,12 @@ interface FollowedRun {
   distancesMetres: number[];
   trialCount: number;
   statistics: RcMetricStatistics;
+  nuclidesWithoutGroup: string[];
 }
 
 interface RunTrialQuery {
   distance?: string;
   offset?: string;
-  order?: string;
 }
 
 type RunHeader = Pick<
@@ -91,7 +94,6 @@ type RunHeader = Pick<
   | "sequence"
   | "categoryId"
   | "snapshotId"
-  | "snapshotLabel"
   | "metricId"
   | "metricName"
   | "unit"
@@ -121,12 +123,12 @@ const TRACK_HEARTBEAT_MS = 10_000;
 const ORPHAN_SWEEP_MS = 30_000;
 const ORPHAN_AFTER_MS = 120_000;
 const RUN_LIMIT = 200;
-const DISTANCE_LIMIT = 100;
 const TRIAL_PAGE = 10;
 const SEQUENCE_ATTEMPTS = 5;
 const DUPLICATE_KEY = 11000;
 const FINGERPRINT_PREFIX = "sha256:";
 const ENGINE_SEPARATOR = ", ";
+const NO_GROUP_NOTE: OpenRcCaseNote["code"] = "NUCLIDES_WITHOUT_CHEMICAL_GROUP";
 const ACTIVE: RcConsequenceRunStatus[] = ["QUEUED", "RUNNING"];
 const HEADER_FIELDS = { _id: 0, trials: 0, input: 0, output: 0, doses: 0, result: 0 } as const;
 const DETAIL_FIELDS = { _id: 0, trials: 0, input: 0, output: 0, doses: 0 } as const;
@@ -134,22 +136,12 @@ const FILE_FIELDS = { _id: 0, trials: 0, doses: 0 } as const;
 
 const startSchema: z.ZodType<RcConsequenceRunRequest> = z
   .object({
-    snapshotId: z.string().uuid("Choose an input snapshot"),
-    metricId: z.string().min(1, "Choose a consequence metric").max(40, "Choose a consequence metric"),
-    distancesMetres: z
-      .array(z.number("Receptor distances must be numbers in metres").finite().positive("Receptor distances must be greater than 0 m"))
-      .min(1, "Give at least one receptor distance")
-      .max(DISTANCE_LIMIT, `A run takes at most ${DISTANCE_LIMIT} receptor distances`),
-    heightMetres: z.number("Give the receptor height in metres").finite().nonnegative("The receptor height cannot be negative"),
+    categoryId: z.string("Choose a release category").min(1, "Choose a release category").max(255, "Choose a release category"),
+    metricId: z.string("Choose a consequence metric").min(1, "Choose a consequence metric").max(40, "Choose a consequence metric"),
   })
   .strict();
 
-const recordSchema: z.ZodType<RcConsequenceRunRecordRequest> = z
-  .object({
-    baseRevision: z.number().int().nonnegative(),
-    distanceIndex: z.number().int().nonnegative(),
-  })
-  .strict();
+const recordSchema: z.ZodType<RcConsequenceRunRecordRequest> = z.object({ distanceIndex: z.number().int().nonnegative() }).strict();
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -178,34 +170,26 @@ const objectOf = (value: NativeJson | undefined): OpenRcJsonObject | undefined =
 
 const finiteOrNull = (value: NativeJson | undefined): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
-const receptorKindOf = (metric: RcConsequenceMetric): RcConsequenceRunReceptorKind | null =>
-  metric.receptor.kind === "EAB_MAXIMUM" || metric.receptor.kind === "DISTANCE_PROFILE" ? metric.receptor.kind : null;
-
-const metricIssue = (metric: RcConsequenceMetric): string => {
-  const support = rcMetricOpenRcSupport(metric);
-  if (support.status !== "YES") return support.reason;
-  if (metric.window === undefined) return "The metric has no exposure window.";
-  return "";
-};
-
 const metricName = (metric: RcConsequenceMetric): string => {
   const name = metric.name.trim();
   return name.length > 0 ? name : metric.id;
 };
 
-const siteDistances = (data: RcCaseData): number[] => {
-  const site = data.site;
-  const geometry = site?.geometry;
-  if (site === undefined || geometry === undefined || siteReceptorIssues(site.settings, geometry).length > 0) return [];
-  const found: (number | undefined)[] =
-    geometry.kind === "cells"
-      ? geometry.radiiKm.map((_radius, band) => cellDoseDistance(geometry, site.settings, band))
-      : Array.from({ length: receptorCount(geometry) }, (_point, index) => evaluatedReceptor(geometry, site.settings, index).distanceMetres);
-  const distances = new Set<number>();
-  for (const distance of found) {
-    if (distance !== undefined && Number.isFinite(distance) && distance > 0) distances.add(Number(distance.toPrecision(12)));
-  }
-  return [...distances].sort((left, right) => left - right);
+const doseJobs = (jobs: readonly RcConsequenceRunJob[]): RcConsequenceRunJob[] => jobs.filter((job) => job.check !== true);
+
+const checkJobs = (jobs: readonly RcConsequenceRunJob[]): RcConsequenceRunJob[] => jobs.filter((job) => job.check === true);
+
+const nameList = (...lists: readonly (readonly string[])[]): string[] => [...new Set(lists.flat())].sort((left, right) => left.localeCompare(right));
+
+const nuclidesWithoutGroup = (notes: readonly OpenRcCaseNote[]): string[] => {
+  const listed = notes.find((note) => note.code === NO_GROUP_NOTE)?.details["nuclides"];
+  return Array.isArray(listed) ? listed.filter((name): name is string => typeof name === "string") : [];
+};
+
+const nuclidesInNote = (notes: readonly RcConsequenceRunNote[]): string[] => {
+  const message = notes.find((note) => note.code === NO_GROUP_NOTE)?.message ?? "";
+  const listed = message.split(" for ").at(1)?.split(" and leaves ").at(0) ?? "";
+  return listed.length === 0 ? [] : listed.split(", ");
 };
 
 const toRun = (record: RunHeader): RcConsequenceRun => ({
@@ -213,7 +197,6 @@ const toRun = (record: RunHeader): RcConsequenceRun => ({
   label: runLabel(record.sequence),
   categoryId: record.categoryId,
   snapshotId: record.snapshotId,
-  snapshotLabel: record.snapshotLabel,
   metricId: record.metricId,
   metricName: record.metricName,
   unit: record.unit,
@@ -223,7 +206,6 @@ const toRun = (record: RunHeader): RcConsequenceRun => ({
   distancesMetres: [...record.distancesMetres],
   heightMetres: record.heightMetres,
   trialCount: record.trialCount,
-  jobCount: record.jobs.length,
   notes: record.notes.map((note) => ({ code: note.code, message: note.message })),
   status: record.status,
   requestedBy: record.requestedBy,
@@ -290,12 +272,29 @@ const distanceResult = (
     distance: {
       distanceMetres,
       statistics: adaptOpenRcStatistics(dosesSv, wanted),
-      minimumSv: dosesSv.reduce((least, dose) => Math.min(least, dose), dosesSv[0]),
       maximumSv: dosesSv.reduce((most, dose) => Math.max(most, dose), dosesSv[0]),
       ...(groundDeposition === undefined ? {} : { groundDepositionBqPerSquareMetre: groundDeposition }),
       ...(nuclideDoses === undefined ? {} : { nuclideDoses }),
     },
     doses: { dosesSv, dispersion: dispersionOf(summaries[0], trialCount) },
+  };
+};
+
+const shownResult = (stored: StoredConsequenceRunResult, notes: readonly RcConsequenceRunNote[], doses: readonly RcConsequenceRunDoses[]): RcConsequenceRunResult => {
+  const nuclidesNotInDose = stored.nuclidesNotInDose ?? nameList(nuclidesInNote(notes), stored.missingDoseCoefficients ?? []);
+  return {
+    distances: stored.distances.map((row, index) => {
+      const dispersion = doses[index]?.dispersion[0] ?? null;
+      return {
+        distanceMetres: row.distanceMetres,
+        statistics: row.statistics,
+        maximumSv: row.maximumSv,
+        ...(dispersion === null ? {} : { dispersionSecondsPerCubicMetre: dispersion }),
+        ...(row.groundDepositionBqPerSquareMetre === undefined ? {} : { groundDepositionBqPerSquareMetre: row.groundDepositionBqPerSquareMetre }),
+        ...(row.nuclideDoses === undefined ? {} : { nuclideDoses: row.nuclideDoses }),
+      };
+    }),
+    nuclidesNotInDose,
   };
 };
 
@@ -325,35 +324,36 @@ const resultLines = (resultsText: string): string[] => {
   return rows;
 };
 
-const headLines = (run: RunFiles, title: string): string[] => [
+const headLines = (run: RunHeader, title: string): string[] => [
   `${title} for ${runLabel(run.sequence)}`,
   `Release category: ${run.categoryId}`,
   `Consequence metric: ${run.metricName}`,
-  `Input snapshot: ${run.snapshotLabel}`,
   `Receptor height: ${numberText(run.heightMetres)} m`,
   `Weather trials: ${run.trialCount}`,
 ];
 
 const requestTitle = (run: RunFiles, index: number): string => {
-  const job = run.jobs[index];
-  const parts = run.jobs.filter((candidate) => candidate.distanceIndex === job.distanceIndex).length;
+  const jobs = doseJobs(run.jobs);
+  const job = jobs[index];
+  const parts = jobs.filter((candidate) => candidate.distanceIndex === job.distanceIndex).length;
   const part = parts === 1 ? "" : `, part ${job.part + 1} of ${parts}`;
-  return `===== Request ${index + 1} of ${run.jobs.length}: receptor at ${numberText(run.distancesMetres[job.distanceIndex])} m${part} =====`;
+  return `===== Request ${index + 1} of ${jobs.length}: receptor at ${numberText(run.distancesMetres[job.distanceIndex])} m${part} =====`;
 };
 
 const inputLines = (run: RunFiles): string[] => [
   ...headLines(run, "OpenRC input"),
-  ...run.jobs.flatMap((_job, index) => ["", requestTitle(run, index), ...textLines(run.input.configTexts[index] ?? "")]),
+  ...doseJobs(run.jobs).flatMap((_job, index) => ["", requestTitle(run, index), ...textLines(run.input.configTexts[index] ?? "")]),
   "",
   "===== Weather file of every request =====",
   ...textLines(run.input.metFileText),
 ];
 
+const engineLines = (run: RunHeader): string[] => [`Engine: ${run.engineVersion ?? "not reported"}`, ...run.notes.map((note) => `Note: ${note.message}`)];
+
 const outputLines = (run: RunFiles): string[] => [
   ...headLines(run, "OpenRC output"),
-  `Engine: ${run.engineVersion ?? "not reported"}`,
-  ...run.notes.map((note) => `Note: ${note.message}`),
-  ...run.jobs.flatMap((_job, index) => {
+  ...engineLines(run),
+  ...doseJobs(run.jobs).flatMap((_job, index) => {
     const output = run.output[index];
     if (output === undefined) return [];
     return [
@@ -366,6 +366,27 @@ const outputLines = (run: RunFiles): string[] => [
       ...resultLines(output.resultsText),
     ];
   }),
+];
+
+const statisticNames = (statistics: RcMetricStatistics, unit: string): string[] => [
+  ...(statistics.mean ? [`Mean (${unit})`] : []),
+  ...statistics.percentiles.map((percentile) => `${rcOrdinal(percentile)} percentile (${unit})`),
+  ...statistics.exceedanceThresholds.map((threshold) => `Chance of exceeding ${numberText(threshold)} ${unit}`),
+];
+
+const statisticValues = (statistics: RcResultStatistics): string[] =>
+  [
+    ...(statistics.mean === undefined ? [] : [statistics.mean]),
+    ...statistics.percentiles.map((entry) => entry.value),
+    ...statistics.exceedances.map((entry) => entry.probability),
+  ].map(numberText);
+
+const valueLines = (run: RunHeader, result: RcConsequenceRunResult): string[] => [
+  ...headLines(run, "OpenRC values"),
+  ...engineLines(run),
+  "",
+  ["Distance (m)", ...statisticNames(run.statistics, run.unit)].join(", "),
+  ...result.distances.map((row) => [numberText(row.distanceMetres), ...statisticValues(row.statistics)].join(", ")),
 ];
 
 const engineList = (versions: Iterable<string | null>): string | null => {
@@ -383,6 +404,23 @@ const versionText = (engineVersion: string | null): string => {
     return digits.slice(0, 12);
   });
   return `OpenRC ${builds.join(ENGINE_SEPARATOR)}`;
+};
+
+const adaptedCases = (inputs: RcRunInputs, distancesMetres: readonly number[], trials: readonly RcWeatherTrial[]): AdaptedOpenRcCase[] =>
+  distancesMetres.map((distanceMetres) =>
+    adaptRcCaseRequests({ caseData: inputs.data, metricId: inputs.metric.id, receptor: { distanceMetres, heightMetres: inputs.heightMetres }, trials }),
+  );
+
+const runRequests = (inputs: RcRunInputs): { doses: AdaptedOpenRcCase[]; checks: AdaptedOpenRcCase[] } => {
+  try {
+    return {
+      doses: adaptedCases(inputs, inputs.distancesMetres, inputs.trials),
+      checks: inputs.trials.length === 1 ? [] : adaptedCases(inputs, inputs.distancesMetres.slice(0, 1), inputs.trials.slice(0, 1)),
+    };
+  } catch (error) {
+    if (error instanceof WorkbookOpenRcAdapterError) throw new BadRequestException(error.message);
+    throw error;
+  }
 };
 
 @Injectable()
@@ -532,7 +570,8 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
       const now = Date.now();
       const beats = now - beat >= TRACK_HEARTBEAT_MS;
       if (beats) beat = now;
-      const progress: RcConsequenceRunProgress = { completed: run.jobs.length - pending.size, total: run.jobs.length, queuedJobs, workers };
+      const doses = doseJobs(run.jobs);
+      const progress: RcConsequenceRunProgress = { completed: doses.filter((job) => !pending.has(job.jobId)).length, total: doses.length, queuedJobs, workers };
       const kept = await this.runs
         .updateOne({ id: run.id, status: { $in: ACTIVE } }, { $set: { progress, ...(beats ? { trackedAt: new Date(now) } : {}) } })
         .exec();
@@ -550,10 +589,13 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
 
   private async complete(run: FollowedRun, results: ReadonlyMap<string, OpenRcJsonObject>, engines: ReadonlyMap<string, string | null>): Promise<void> {
     const engineVersion = engineList(engines.values());
-    const ordered = run.jobs.flatMap((job) => {
-      const result = results.get(job.jobId);
-      return result === undefined ? [] : [{ job, result }];
-    });
+    const answered = (jobs: readonly RcConsequenceRunJob[]): { job: RcConsequenceRunJob; result: OpenRcJsonObject }[] =>
+      jobs.flatMap((job) => {
+        const result = results.get(job.jobId);
+        return result === undefined ? [] : [{ job, result }];
+      });
+    const ordered = answered(doseJobs(run.jobs));
+    const checked = answered(checkJobs(run.jobs));
     try {
       const computed = run.distancesMetres.map((distanceMetres, distanceIndex) =>
         distanceResult(
@@ -563,14 +605,14 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
           run.statistics,
         ),
       );
-      const missing = adaptOpenRcMissingDoseCoefficients(ordered.map((entry) => entry.result));
+      const missing = adaptOpenRcMissingDoseCoefficients((checked.length === 0 ? ordered : checked).map((entry) => entry.result));
       await this.finish(run.id, {
         status: "SUCCEEDED",
         engineVersion,
         failure: null,
         result: {
           distances: computed.map((entry) => entry.distance),
-          ...(missing === undefined ? {} : { missingDoseCoefficients: missing }),
+          nuclidesNotInDose: nameList(run.nuclidesWithoutGroup, missing ?? []),
         },
         doses: computed.map((entry) => entry.doses),
         output: ordered.map(({ job, result }) => ({
@@ -590,21 +632,6 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
     return (last?.sequence ?? 0) + 1;
   }
 
-  async setup(workbookId: string, snapshotId: string, actor: Actor): Promise<RcConsequenceRunSetup> {
-    await this.authorize(workbookId, actor, false);
-    const { summary, data, trials } = await this.cases.runCase(workbookId, snapshotId, actor);
-    return {
-      snapshotId: summary.id,
-      trialCount: trials.length,
-      heightMetres: data.site?.settings.receptorHeightMetres ?? null,
-      distancesMetres: siteDistances(data),
-      metrics: (data.metrics ?? []).map((metric) => {
-        const reason = metricIssue(metric);
-        return { id: metric.id, name: metricName(metric), receptorKind: receptorKindOf(metric), runnable: reason.length === 0, reason };
-      }),
-    };
-  }
-
   async list(workbookId: string, actor: Actor): Promise<{ runs: RcConsequenceRun[] }> {
     await this.authorize(workbookId, actor, false);
     const runs = await this.runs.find({ workbookId }).select(HEADER_FIELDS).sort({ sequence: -1 }).lean().exec();
@@ -615,69 +642,47 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
     await this.authorize(workbookId, actor, false);
     const run = await this.runs.findOne({ id: runId, workbookId }).select(DETAIL_FIELDS).lean().exec();
     if (run === null) throw new NotFoundException("OpenRC run not found");
-    return { run: toRun(run), result: run.status === "SUCCEEDED" ? run.result : null };
+    if (run.status !== "SUCCEEDED" || run.result === null) return { run: toRun(run), result: null };
+    const stored = run.trialCount === 1 ? await this.runs.findOne({ id: runId, workbookId }).select({ _id: 0, id: 1, doses: 1 }).lean().exec() : null;
+    return { run: toRun(run), result: shownResult(run.result, run.notes, stored?.doses ?? []) };
   }
 
-  async start(workbookId: string, body: RcConsequenceRunRequest, actor: Actor): Promise<RcConsequenceRun> {
+  async start(workbookId: string, body: RcConsequenceRunRequest, actor: Actor): Promise<RcConsequenceRunStart> {
     const parsed = startSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(issueText(parsed.error));
     await this.authorize(workbookId, actor, true);
-    const distancesMetres = [...parsed.data.distancesMetres].sort((left, right) => left - right);
-    if (new Set(distancesMetres).size !== distancesMetres.length) throw new BadRequestException("Give each receptor distance once");
     if ((await this.runs.countDocuments({ workbookId }).exec()) >= RUN_LIMIT) {
       throw new BadRequestException(`This workbook already holds ${RUN_LIMIT} OpenRC runs. Remove the runs you no longer need`);
     }
-    const { summary, data, trials, trialIssue } = await this.cases.runCase(workbookId, parsed.data.snapshotId, actor);
-    if (trialIssue.length > 0) throw new BadRequestException(`The weather trials of this snapshot could not be generated: ${trialIssue}`);
-    const metric = (data.metrics ?? []).find((candidate) => candidate.id === parsed.data.metricId);
-    if (metric === undefined) throw new BadRequestException("Choose a consequence metric from the selected input snapshot");
-    const receptorKind = receptorKindOf(metric);
-    const reason = metricIssue(metric);
-    if (reason.length > 0 || receptorKind === null || metric.window === undefined) {
-      throw new BadRequestException(`OpenRC cannot quantify the metric '${metricName(metric)}': ${reason}`);
-    }
-    if (receptorKind === "EAB_MAXIMUM" && distancesMetres.length !== 1) {
-      throw new BadRequestException("A dose at the EAB takes one receptor distance");
-    }
-    let adapted: AdaptedOpenRcCase[];
-    try {
-      adapted = distancesMetres.map((distanceMetres) =>
-        adaptRcCaseRequests({
-          caseData: data,
-          metricId: metric.id,
-          receptor: { distanceMetres, heightMetres: parsed.data.heightMetres },
-          trials,
-        }),
-      );
-    } catch (error) {
-      if (error instanceof WorkbookOpenRcAdapterError) throw new BadRequestException(error.message);
-      throw error;
-    }
+    const inputs = await this.cases.runInputs(workbookId, parsed.data.categoryId, parsed.data.metricId, actor);
+    const { doses, checks } = runRequests(inputs);
+    const { records, snapshotId } = await this.cases.keepRunInputs(workbookId, inputs.data, actor);
+    const { metric, distancesMetres, trials } = inputs;
     const id = randomUUID();
-    const requests = adapted.flatMap((entry, distanceIndex) => entry.requests.map((request, part) => ({ request, distanceIndex, part })));
-    const jobs: RcConsequenceRunJob[] = requests.map((entry, index) => ({
-      jobId: `${id}-${index + 1}`,
-      distanceIndex: entry.distanceIndex,
-      part: entry.part,
-    }));
+    const requests = [
+      ...doses.flatMap((entry, distanceIndex) => entry.requests.map((request, part) => ({ request, distanceIndex, part, check: false }))),
+      ...checks.flatMap((entry, distanceIndex) => entry.requests.map((request, part) => ({ request, distanceIndex, part, check: true }))),
+    ];
+    const jobs = requests.map(
+      (entry, index): RcConsequenceRunJob => ({ jobId: `${id}-${index + 1}`, distanceIndex: entry.distanceIndex, part: entry.part, ...(entry.check ? { check: true } : {}) }),
+    );
     const requestedAt = new Date();
     const record: Omit<RcConsequenceRunRecord, "sequence"> = {
       id,
       workbookId,
-      categoryId: summary.categoryId,
-      snapshotId: summary.id,
-      snapshotLabel: summary.label,
+      categoryId: parsed.data.categoryId,
+      snapshotId,
       metricId: metric.id,
       metricName: metricName(metric),
       unit: rcMetricUnit(metric),
-      receptorKind,
-      windowSeconds: metric.window.seconds,
+      receptorKind: metric.receptor.kind === "EAB_MAXIMUM" ? "EAB_MAXIMUM" : "DISTANCE_PROFILE",
+      windowSeconds: inputs.windowSeconds,
       statistics: metric.statistics,
       distancesMetres,
-      heightMetres: parsed.data.heightMetres,
+      heightMetres: inputs.heightMetres,
       trialCount: trials.length,
       jobs,
-      notes: adapted[0].notes.map((note) => ({ code: note.code, message: note.message })),
+      notes: doses[0].notes.map((note) => ({ code: note.code, message: note.message })),
       status: "QUEUED",
       requestedBy: actor.username,
       requestedAt,
@@ -686,10 +691,13 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
       trackedAt: requestedAt,
       engineVersion: null,
       failure: null,
-      progress: { completed: 0, total: jobs.length, queuedJobs: null, workers: null },
+      progress: { completed: 0, total: doseJobs(jobs).length, queuedJobs: null, workers: null },
       result: null,
-      trials: [...trials],
-      input: { metFileText: adapted[0].requests[0].request.metFileText, configTexts: requests.map((entry) => entry.request.request.configText) },
+      trials,
+      input: {
+        metFileText: doses[0].requests[0].request.metFileText,
+        configTexts: requests.filter((entry) => !entry.check).map((entry) => entry.request.request.configText),
+      },
       output: [],
       doses: [],
     };
@@ -714,38 +722,28 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
         engineVersion: null,
         failure: { kind: "TRANSPORT", code: "PRAETOR_UNAVAILABLE", message: error instanceof Error ? error.message : String(error) },
       });
-      return toRun(await this.header(workbookId, id));
+      return { run: toRun(await this.header(workbookId, id)), records };
     }
     const queued = toRun(await this.header(workbookId, id));
-    this.track({ id, jobs, distancesMetres, trialCount: trials.length, statistics: metric.statistics });
-    return queued;
+    this.track({ id, jobs, distancesMetres, trialCount: trials.length, statistics: metric.statistics, nuclidesWithoutGroup: nuclidesWithoutGroup(doses[0].notes) });
+    return { run: queued, records };
   }
 
-  async cancel(workbookId: string, runId: string, actor: Actor): Promise<RcConsequenceRun> {
+  async remove(workbookId: string, runId: string, actor: Actor): Promise<RcConsequenceRunRemoval> {
     await this.authorize(workbookId, actor, true);
     const run = await this.header(workbookId, runId);
-    if (active(run.status)) {
-      await this.stopJobs(run.jobs.map((job) => job.jobId));
-      await this.finish(runId, { status: "CANCELLED", engineVersion: null, failure: null });
-    }
-    return toRun(await this.header(workbookId, runId));
-  }
-
-  async remove(workbookId: string, runId: string, actor: Actor): Promise<{ removed: string }> {
-    await this.authorize(workbookId, actor, true);
-    const run = await this.header(workbookId, runId);
-    if (active(run.status)) throw new ConflictException("Cancel the run before removing it");
+    if (active(run.status)) await this.stopJobs(run.jobs.map((job) => job.jobId));
     await this.runs.deleteOne({ id: runId, workbookId }).exec();
-    return { removed: runId };
+    const shared = (await this.runs.countDocuments({ workbookId, snapshotId: run.snapshotId }).exec()) > 0;
+    const records = await this.cases.dropRun(workbookId, runId, shared ? undefined : run.snapshotId, actor);
+    return records === undefined ? {} : { records };
   }
 
   async trials(workbookId: string, runId: string, query: RunTrialQuery, actor: Actor): Promise<RcConsequenceRunTrialPage> {
     await this.authorize(workbookId, actor, false);
     const distanceIndex = Number(query.distance ?? "0");
     const offset = Number(query.offset ?? "0");
-    const order = query.order ?? "trial";
     if (!Number.isSafeInteger(offset) || offset < 0) throw new BadRequestException("Use a nonnegative page offset");
-    if (order !== "trial" && order !== "dose") throw new BadRequestException("Order the trials by trial or by dose");
     const run = await this.runs
       .findOne({ id: runId, workbookId })
       .select({ _id: 0, id: 1, status: 1, distancesMetres: 1, trials: 1, doses: 1 })
@@ -755,8 +753,7 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
     if (run.status !== "SUCCEEDED") throw new ConflictException("This run has no doses");
     const doses = Number.isSafeInteger(distanceIndex) ? run.doses[distanceIndex] : undefined;
     if (doses === undefined) throw new BadRequestException("Choose a receptor distance of this run");
-    const indices = run.trials.map((_trial, index) => index);
-    if (order === "dose") indices.sort((left, right) => doses.dosesSv[right] - doses.dosesSv[left] || left - right);
+    const indices = run.trials.map((_trial, index) => index).sort((left, right) => doses.dosesSv[right] - doses.dosesSv[left] || left - right);
     return {
       distanceMetres: run.distancesMetres[distanceIndex],
       total: indices.length,
@@ -766,11 +763,8 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
         const trial = run.trials[index];
         return {
           trialId: trial.id,
-          start: trial.source === "constant" ? "Constant" : `Day ${trial.day}, period ${trial.period}`,
-          selectionGroup: trial.selectionGroup,
           stabilityClass: trial.stabilityClass,
           windSpeedMetresPerSecond: trial.windSpeedMetresPerSecond,
-          windTowardDegrees: trial.windTowardDegrees,
           mixingHeightMetres: trial.mixingHeightMetres,
           doseSv: doses.dosesSv[index],
           dispersionSecondsPerCubicMetre: doses.dispersion[index] ?? null,
@@ -791,20 +785,21 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
 
   async record(workbookId: string, runId: string, body: RcConsequenceRunRecordRequest, actor: Actor): Promise<RcCaseRecords> {
     const parsed = recordSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException("Give the case record revision and the receptor distance to record");
+    if (!parsed.success) throw new BadRequestException("Choose a receptor distance of this run");
     await this.authorize(workbookId, actor, true);
-    const run = await this.runs.findOne({ id: runId, workbookId }).select(FILE_FIELDS).lean().exec();
+    const run = await this.runs.findOne({ id: runId, workbookId }).select(DETAIL_FIELDS).lean().exec();
     if (run === null) throw new NotFoundException("OpenRC run not found");
-    if (run.status !== "SUCCEEDED" || run.result === null) throw new ConflictException("Only a finished run can be recorded");
+    if (run.status !== "SUCCEEDED" || run.result === null) throw new ConflictException("Only a finished run gives values of record");
     const row = run.result.distances[parsed.data.distanceIndex];
     if (row === undefined) throw new BadRequestException("Choose a receptor distance of this run");
     const label = runLabel(run.sequence);
-    return this.cases.saveCalculatedResult(
+    return this.cases.recordRun(
       workbookId,
       {
-        baseRevision: parsed.data.baseRevision,
         snapshotId: run.snapshotId,
+        categoryId: run.categoryId,
         metricId: run.metricId,
+        unit: run.unit,
         statistics: row.statistics,
         ...(run.receptorKind === "DISTANCE_PROFILE"
           ? { profile: run.result.distances.map((entry) => ({ distanceMetres: entry.distanceMetres, statistics: entry.statistics })) }
@@ -820,8 +815,8 @@ class RcConsequenceRunsService implements OnModuleInit, OnModuleDestroy {
         },
         version: versionText(run.engineVersion),
         reference: label,
-        filename: `OpenRC-${label.split(" ").join("-")}-output.txt`,
-        outputText: `${[...inputLines(run), "", ...outputLines(run)].join("\n")}\n`,
+        filename: `OpenRC-${label.split(" ").join("-")}-values.txt`,
+        outputText: `${valueLines(run, run.result).join("\n")}\n`,
       },
       actor,
     );

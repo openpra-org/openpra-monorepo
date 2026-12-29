@@ -4,6 +4,7 @@ import type { RcSourceTermValues } from "interfaces-mef-types/rc/source-term";
 import type { RcTransportSettings } from "interfaces-mef-types/rc/transport";
 import type { RcWeatherTrial } from "interfaces-mef-types/rc/weather";
 import { rcMetricOpenRcSupport } from "interfaces-shared-types/rc-workbooks/metrics";
+import { transportSettings } from "interfaces-shared-types/rc-workbooks/transport";
 import type { NativeJson } from "openrc-node/protocol";
 
 type OpenRcJsonObject = { [key: string]: NativeJson };
@@ -33,10 +34,7 @@ type OpenRcCaseNoteCode =
   | "NUCLIDES_WITHOUT_CHEMICAL_GROUP"
   | "NOBLE_GAS_VELOCITY_NOT_USED"
   | "WINDOW_COUNTED_FROM_RELEASE_ONSET"
-  | "STABILITY_CLASS_G_RUN_AS_D"
-  | "TRIAL_PROBABILITIES_NOT_USED"
-  | "RAIN_NOT_MODELLED"
-  | "BOUNDARY_WEATHER_NOT_MODELLED";
+  | "STABILITY_CLASS_G_RUN_AS_D";
 
 interface OpenRcCaseNote {
   code: OpenRcCaseNoteCode;
@@ -59,7 +57,6 @@ type WorkbookOpenRcAdapterErrorCode =
   | "RC_SOURCE_TERM_INVALID"
   | "RC_SOURCE_TERM_NOT_RELEASED"
   | "RC_RELEASE_SEGMENT_INCOMPLETE"
-  | "RC_TRANSPORT_SETTINGS_MISSING"
   | "RC_DEPOSITION_VELOCITY_MISSING"
   | "RC_INGROWTH_VELOCITY_AMBIGUOUS"
   | "RC_RECEPTOR_INVALID"
@@ -254,17 +251,8 @@ const segmentsOf = (source: RcSourceTermValues): ReleaseSegment[] => {
   }));
 };
 
-const transportOf = (caseData: RcCaseData): RcTransportSettings => {
-  const settings = caseData.transport?.categories.find((category) => category.categoryId === caseData.categoryId)?.settings;
-  if (settings === undefined) {
-    throw fail(
-      "RC_TRANSPORT_SETTINGS_MISSING",
-      `Release category '${caseData.categoryId}' has no saved deposition velocities and decay mode`,
-      { categoryId: caseData.categoryId },
-    );
-  }
-  return settings;
-};
+const transportOf = (caseData: RcCaseData): RcTransportSettings =>
+  transportSettings(caseData.transport?.categories.find((category) => category.categoryId === caseData.categoryId));
 
 const assertReceptor = (receptor: OpenRcReceptor): void => {
   const valid =
@@ -335,30 +323,22 @@ const groupClasses = (nuclides: readonly SourceNuclide[]): GroupClass[][] => {
 
 const weatherRows = (trials: readonly RcWeatherTrial[]): string[] => {
   if (trials.length === 0) {
-    throw fail("RC_WEATHER_TRIALS_MISSING", "The case has no generated weather trials");
+    throw fail("RC_WEATHER_TRIALS_MISSING", "The case has no weather trials");
   }
   return trials.map((trial) => {
     const valid =
       Number.isFinite(trial.windSpeedMetresPerSecond) &&
       trial.windSpeedMetresPerSecond > 0 &&
-      Number.isFinite(trial.windTowardDegrees) &&
       Number.isFinite(trial.mixingHeightMetres) &&
       trial.mixingHeightMetres > 0;
     if (!valid) {
       throw fail(
         "RC_WEATHER_TRIAL_INVALID",
-        `Weather trial '${trial.id}' needs a positive wind speed, a wind direction and a positive mixing height`,
+        `Weather trial '${trial.id}' needs a positive wind speed and a positive mixing height`,
         { trial: trial.id },
       );
     }
-    const windFromDegrees = (((trial.windTowardDegrees + 180) % 360) + 360) % 360;
-    return [
-      trial.stabilityClass,
-      numberText(trial.windSpeedMetresPerSecond),
-      numberText(windFromDegrees),
-      "",
-      numberText(trial.mixingHeightMetres),
-    ].join(",");
+    return [trial.stabilityClass, numberText(trial.windSpeedMetresPerSecond), "", "", numberText(trial.mixingHeightMetres)].join(",");
   });
 };
 
@@ -370,7 +350,6 @@ const caseNoteList = (
   nobleWithVelocity: readonly string[],
   metric: RcConsequenceMetric,
   trials: readonly RcWeatherTrial[],
-  caseData: RcCaseData,
 ): OpenRcCaseNote[] => {
   const notes: OpenRcCaseNote[] = [];
   if (withoutGroup.length > 0) {
@@ -400,28 +379,6 @@ const caseNoteList = (
       code: "STABILITY_CLASS_G_RUN_AS_D",
       message: `OpenRC knows the stability classes A to F and runs class G as class D, as in ${runAsD} of ${trials.length} weather trials`,
       details: { trials: runAsD, of: trials.length },
-    });
-  }
-  if (trials.some((trial) => trial.probability !== trials[0].probability)) {
-    notes.push({
-      code: "TRIAL_PROBABILITIES_NOT_USED",
-      message: `OpenRC treats every weather trial as equally likely, so the different probabilities of the ${trials.length} weather trials are not used`,
-      details: { trials: trials.length },
-    });
-  }
-  const rainy = trials.filter((trial) => trial.rainMillimetresPerHour > 0).length;
-  if (rainy > 0) {
-    notes.push({
-      code: "RAIN_NOT_MODELLED",
-      message: `OpenRC has no wet deposition, so the rain in ${rainy} of ${trials.length} weather trials is not used`,
-      details: { trials: rainy, of: trials.length },
-    });
-  }
-  if (caseData.weather?.model?.boundary?.enabled === true || caseData.weather?.trialSet?.boundary?.enabled === true) {
-    notes.push({
-      code: "BOUNDARY_WEATHER_NOT_MODELLED",
-      message: "OpenRC holds the weather of a trial at every distance, so the boundary weather is not used",
-      details: {},
     });
   }
   return notes;
@@ -551,7 +508,7 @@ const adaptRcCaseRequests = (input: OpenRcCaseInput): AdaptedOpenRcCase => {
   return {
     requests,
     trialIds: trials.map((trial) => trial.id),
-    notes: caseNoteList(withoutGroup, nobleWithVelocity, metric, trials, caseData),
+    notes: caseNoteList(withoutGroup, nobleWithVelocity, metric, trials),
   };
 };
 

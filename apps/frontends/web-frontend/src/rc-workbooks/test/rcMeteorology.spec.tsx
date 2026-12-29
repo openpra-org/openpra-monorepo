@@ -1,202 +1,294 @@
 import { useMemo, useState } from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { RcWeatherInputs, RcWeatherModel, RcWeatherPage, RcWeatherRecord, RcWeatherSettings, RcWeatherTrial, RcWeatherTrialPage, RcWeatherTrialSet } from "interfaces-mef-types/rc/weather";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { RcWeatherData, RcWeatherInputs, RcWeatherModel, RcWeatherSettings, RcWeatherTrial, RcWeatherTrialPage } from "interfaces-mef-types/rc/weather";
 import { createPublishedRcSeed } from "../../../../../backends/web-backend/src/example-workbooks/seeds/rc-published-inputs-seed";
 import { RcMeteorologyPanel } from "../rcMeteorology";
 import { RcWorkbookProvider, type RcWeatherActions, type RcWorkbookData } from "../rcWorkbookContext";
 
-const trial = (id: string, selectionGroup: string, probability: number, windTowardDegrees: number): RcWeatherTrial => ({ id, source: "file", day: 1, period: 1, selectionGroup, probability,
-  windSpeedMetresPerSecond: 2.2, windTowardDegrees, stabilityClass: "E", rainMillimetresPerHour: 0, mixingHeightMetres: 500 });
-const manyTrials = (count: number) => Array.from({ length: count }, (_trial, index) => trial(`T${String(index + 1).padStart(2, "0")}`, "W05", 1 / count, 84.375));
-const sampled = (trialCount: number): RcWeatherTrialSet => ({ generatedAt: "2026-09-27T00:00:00.000Z", mode: "uniform_bin", trialCount, probabilityTotal: 1, bins: [], windRose: [] });
+const YEAR_FILE = { documentId: "5f0c1b9e-3d0a-4f55-9b0e-1c2d3e4f5a6b", filename: "weather-year.MET", sha256: "a".repeat(64), size: 245441, uploadedAt: "2026-12-22T00:00:00.000Z" };
+const YEAR: RcWeatherData = { recordCount: 8760, dayCount: 365, first: { day: 1, period: 1 }, last: { day: 365, period: 24 }, intervalMinutes: 60, mixingHeightMode: "per_record", gaps: 0 };
+const SEASONAL_YEAR: RcWeatherData = { ...YEAR, mixingHeightMode: "seasonal", seasonalHeightsMetres: [590, 530, 430, 500, 1120, 1800, 1830, 1010] };
+const FIRST_RECORD: RcWeatherModel = { mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 1, period: 1 } };
+const yearWeather = (data: RcWeatherData, model: RcWeatherModel): RcWeatherInputs => ({ revision: 4, settings: {}, model, data, weatherFile: YEAR_FILE });
+const trial = (index: number): RcWeatherTrial => ({ id: String(index + 1), day: index + 1, period: ((index * 7) % 24) + 1, windSpeedMetresPerSecond: 2.2, stabilityClass: "E", mixingHeightMetres: 140 });
 
-interface Options { trials?: RcWeatherTrial[]; trialSet?: RcWeatherTrialSet; editable?: boolean; open?: RegExp }
+interface Options { weather?: RcWeatherInputs | null; trials?: RcWeatherTrial[]; editable?: boolean }
 
 function setup(options: Options = {}) {
-  const rc = createPublishedRcSeed(), seeded = rc.meteorologicalData.weatherInputs!;
-  const state: { weather: RcWeatherInputs; trials: RcWeatherTrial[] } = { weather: { ...seeded, trialSet: options.trialSet ?? seeded.trialSet }, trials: options.trials ?? [trial("D001P01", "Fixed start", 1, 84.375)] };
+  const rc = createPublishedRcSeed();
+  const state: { weather: RcWeatherInputs | undefined; trials: RcWeatherTrial[] } = {
+    weather: options.weather === null ? undefined : options.weather ?? rc.meteorologicalData.weatherInputs,
+    trials: options.trials ?? [trial(0)],
+  };
   rc.meteorologicalData.weatherInputs = state.weather;
-  const records = Array.from({ length: seeded.data?.recordCount ?? 0 }, (_record, index): RcWeatherRecord => ({ day: 1, period: index + 1, windSector: 16, windSpeedMetresPerSecond: 2.2,
-    stabilityClass: "E", rainCode: 0, rainMillimetresPerHour: 0, mixingHeightMetres: 140, original: `record ${index + 1}` }));
-  const trialPage = (offset: number, limit: number): RcWeatherTrialPage => ({ revision: state.weather.revision, total: state.trials.length, offset, trials: state.trials.slice(offset, offset + limit) });
-  const recordPage = (offset: number, limit: number): RcWeatherPage => ({ revision: state.weather.revision, total: records.length, offset, records: records.slice(offset, offset + limit) });
-  const readTrials = jest.fn(async (offset: number, limit: number) => trialPage(offset, limit));
-  const readRecords = jest.fn(async (offset: number, limit: number) => recordPage(offset, limit));
-  const saveSettings = jest.fn(async (revision: number, settings: RcWeatherSettings, model: RcWeatherModel, _confirm: boolean): Promise<RcWeatherInputs> => ({ ...state.weather, revision: revision + 1, settings, model }));
+  const readTrials = jest.fn(async (offset: number, limit: number): Promise<RcWeatherTrialPage> => ({ revision: state.weather?.revision ?? 0, total: state.trials.length, offset, trials: state.trials.slice(offset, offset + limit) }));
+  const save = jest.fn(async (settings: RcWeatherSettings, model: RcWeatherModel): Promise<RcWeatherInputs> => ({ ...state.weather, revision: (state.weather?.revision ?? 0) + 1, settings, model }));
+  const importFile = jest.fn(async (_file: File): Promise<RcWeatherInputs> => yearWeather(YEAR, FIRST_RECORD));
+  const viewFile = jest.fn(async (_documentId: string): Promise<void> => undefined);
   function Harness() {
     const [data, setData] = useState(() => ({ rc, cc: {}, nms: [] }) as unknown as RcWorkbookData);
-    const weather = useMemo(() => ({
-      readRecords, readTrials,
-      saveSettings: async (revision: number, settings: RcWeatherSettings, model: RcWeatherModel, confirm: boolean) => {
-        const next = await saveSettings(revision, settings, model, confirm);
+    const weather = useMemo<RcWeatherActions>(() => {
+      const adopt = (next: RcWeatherInputs): RcWeatherInputs => {
         state.weather = next;
-        setData(current => ({ ...current, rc: { ...current.rc, meteorologicalData: { ...current.rc.meteorologicalData, weatherInputs: next } } }));
+        setData((current) => ({ ...current, rc: { ...current.rc, meteorologicalData: { ...current.rc.meteorologicalData, weatherInputs: next } } }));
         return next;
-      },
-    }) as unknown as RcWeatherActions, []);
-    return <RcWorkbookProvider data={data} editable={options.editable ?? false} mutateRc={jest.fn()} weather={weather}><RcMeteorologyPanel /></RcWorkbookProvider>;
+      };
+      return { importFile: async (file) => adopt(await importFile(file)), save: async (settings, model) => adopt(await save(settings, model)), readTrials, viewFile };
+    }, []);
+    return <RcWorkbookProvider data={data} editable={options.editable ?? true} mutateRc={jest.fn()} weather={weather}><RcMeteorologyPanel /></RcWorkbookProvider>;
   }
   render(<Harness />);
-  if (options.open) fireEvent.click(screen.getByRole("tab", { name: options.open }));
-  return { state, readTrials, readRecords, saveSettings, trialPage, recordPage };
+  return { state, readTrials, save, importFile, viewFile };
 }
 
-const sections = () => within(screen.getByRole("tabpanel")).getAllByRole("heading").map(heading => heading.textContent);
-const firstCells = (name: string) => within(screen.getByRole("table", { name })).getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell")[0].textContent);
+const choice = (name: string): HTMLElement => screen.getByRole("combobox", { name });
+const field = (name: string): HTMLElement => screen.getByRole("spinbutton", { name });
+const optionTexts = (name: string): (string | null)[] => within(choice(name)).getAllByRole("option").map((option) => option.textContent);
+const cells = (name: string): (string | null)[][] => Array.from(screen.getByRole("table", { name }).querySelectorAll("tr")).map((row) => Array.from(row.children).map((cell) => cell.textContent));
+const firstCells = (name: string): (string | null)[] => cells(name).slice(1).map((row) => row[0]);
+const fileRow = (): (string | null)[] => Array.from(document.querySelectorAll(".rc-meteorology__file-info > *")).map((part) => part.textContent);
+function type(name: string, value: string): void {
+  fireEvent.change(field(name), { target: { value } });
+  fireEvent.blur(field(name));
+}
+function showTrials(): void {
+  fireEvent.click(screen.getByRole("button", { name: "Show trials" }));
+}
 
-describe("Step 03 weather tabs", () => {
-  it("offers three tabs in the order of the work and opens the weather data", async () => {
-    setup();
-    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Weather data 24", "Weather trials 1", "Data quality"]);
-    expect(screen.getByRole("tab", { name: /Weather data/ })).toHaveAttribute("aria-selected", "true");
-    await screen.findByRole("table", { name: "Weather records" });
+describe("Step 03 meteorology", () => {
+  it("shows the trial selection and the weather file on one card with no tabs, and the trials only after a press of the button", async () => {
+    const { readTrials } = setup();
+    expect(choice("Trial selection")).toHaveValue("fixed_start");
+    expect(optionTexts("Trial selection")).toEqual(["Constant weather", "One record of the weather file", "Random records of each day"]);
+    expect(field("Day")).toHaveValue(1);
+    expect(field("Period")).toHaveValue(1);
+    expect(fileRow()).toEqual(["Weather file", "MacMetGen-Noah-published-day.MET", "1 day · 24 records"]);
+    expect(screen.getByRole("button", { name: "Replace file" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "View file" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Show trials" })).toBeEnabled();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(readTrials).not.toHaveBeenCalled();
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    expect(cells("Weather trials")).toEqual([["Trial", "Day", "Period", "Wind speed (m/s)", "Stability class", "Mixing height (m)"], ["1", "1", "1", "2.2", "E", "140"]]);
+    expect(readTrials).toHaveBeenCalledWith(0, 8);
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+    expect(screen.queryAllByRole("tab")).toEqual([]);
+    expect(screen.queryAllByRole("heading")).toEqual([]);
+    expect(screen.queryByRole("combobox", { name: "Mixing height" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next trials" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("moves between the tabs with the arrow, Home and End keys", async () => {
-    setup();
-    await screen.findByRole("table", { name: "Weather records" });
-    const data = screen.getByRole("tab", { name: /Weather data/ });
-    data.focus();
-    fireEvent.keyDown(data, { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: /Weather trials/ })).toHaveFocus();
-    expect(screen.getByRole("tab", { name: /Weather trials/ })).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(screen.getByRole("tab", { name: /Weather trials/ }), { key: "End" });
-    expect(screen.getByRole("tab", { name: "Data quality" })).toHaveFocus();
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Data quality" }), { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: /Weather data/ })).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(screen.getByRole("tab", { name: /Weather data/ }), { key: "ArrowLeft" });
-    expect(screen.getByRole("tab", { name: "Data quality" })).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Data quality" }), { key: "Home" });
-    expect(screen.getByRole("tab", { name: /Weather data/ })).toHaveFocus();
-    await screen.findByRole("table", { name: "Weather records" });
-  });
-});
-
-describe("Step 03 weather data", () => {
-  it("shows both imported files, the records and the extracted settings in one tab", async () => {
-    const { readRecords } = setup();
-    await screen.findByRole("table", { name: "Weather records" });
-    expect(readRecords).toHaveBeenCalledWith(0, 10);
-    expect(firstCells("Weather records")).toEqual(Array.from({ length: 10 }, (_row, index) => `1 / ${index + 1}`));
-    expect(screen.getByText("1 to 10 of 24 records")).toBeInTheDocument();
-    expect([...document.querySelectorAll(".mw-file")].map(box => [box.querySelector(".mw-small")?.textContent, box.querySelector("strong")?.textContent])).toEqual([
-      ["Imported weather data file", "MacMetGen-Noah-published-day.MET"],
-      ["Imported generation settings file", "MacMetGen-Noah-published-config.inp"],
-    ]);
-    expect(sections()).toEqual(["Imported records", "Extracted settings", "Seasonal mixing heights", "Location comparison"]);
-    expect(within(screen.getByRole("table", { name: "Extracted weather settings" })).getByText("Wind direction sectors")).toBeInTheDocument();
-    expect(firstCells("Seasonal mixing heights")).toEqual(["Winter", "Spring", "Summer", "Autumn"]);
-    expect(within(screen.getByRole("table", { name: "Weather and release locations" })).getByText("Weather station")).toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "Generated weather trials" })).not.toBeInTheDocument();
+  it("saves a typed value when the cursor leaves the field and refuses a value that the file or the range does not allow", async () => {
+    const { save, state } = setup();
+    type("Period", "24");
+    await waitFor(() => expect(state.weather?.model?.fixedStart?.period).toBe(24));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenLastCalledWith({}, { mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 1, period: 24 } });
+    type("Period", "25");
+    expect(screen.getByRole("alert")).toHaveTextContent("The weather file holds no record for this day and period.");
+    expect(field("Period")).toHaveValue(24);
+    type("Day", "366");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a day from 1 to 365.");
+    expect(field("Day")).toHaveValue(1);
+    type("Day", "1.5");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a day from 1 to 365.");
+    expect(save).toHaveBeenCalledTimes(1);
+    type("Period", "3");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(state.weather?.model?.fixedStart?.period).toBe(3));
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith({}, { mode: "fixed_start", mixingHeight: "file", fixedStart: { day: 1, period: 3 } });
   });
 
-  it("keeps the records on screen while the next page loads", async () => {
-    const { readRecords, recordPage } = setup();
-    await screen.findByRole("table", { name: "Weather records" });
-    let deliver = (): void => undefined;
-    readRecords.mockImplementationOnce((offset: number, limit: number) => new Promise<RcWeatherPage>(resolve => { deliver = () => resolve(recordPage(offset, limit)); }));
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(readRecords).toHaveBeenLastCalledWith(10, 10);
-    expect(firstCells("Weather records")[0]).toBe("1 / 1");
-    expect(screen.getByText("1 to 10 of 24 records")).toBeInTheDocument();
-    expect(screen.queryByText("Loading records…")).not.toBeInTheDocument();
-    await act(async () => { deliver(); });
-    expect(await screen.findByText("11 to 20 of 24 records")).toBeInTheDocument();
-    expect(firstCells("Weather records")[0]).toBe("1 / 11");
-    expect(screen.getByText("Record 11 · day 1, period 11")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Inspect weather record 11" })).toHaveAttribute("aria-pressed", "true");
-  });
-});
-
-describe("Step 03 weather trials", () => {
-  it("keeps the trial selection and the generated trials in one tab", async () => {
-    setup({ open: /Weather trials/ });
-    expect(await screen.findByRole("table", { name: "Generated weather trials" })).toHaveTextContent("D001P01");
-    expect(sections()).toEqual(["Trial selection", "Outer-grid weather", "Generated trials"]);
-    expect(screen.getByRole("combobox", { name: "Weather treatment" })).toHaveValue("fixed_start");
-    expect(screen.getByRole("spinbutton", { name: "Starting day" })).toHaveValue(1);
-    expect(screen.queryByRole("table", { name: "Weather records" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Probability total")).not.toBeInTheDocument();
-    expect(screen.queryByText("Active groups")).not.toBeInTheDocument();
+  it("hides the trials when a saved input changes and shows them again after a press of the button", async () => {
+    const { readTrials, state } = setup();
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    type("Period", "25");
+    expect(screen.getByRole("alert")).toHaveTextContent("The weather file holds no record for this day and period.");
+    expect(screen.getByRole("table", { name: "Weather trials" })).toBeInTheDocument();
+    type("Period", "5");
+    await waitFor(() => expect(screen.queryByRole("table")).not.toBeInTheDocument());
+    expect(state.weather?.model?.fixedStart?.period).toBe(5);
+    expect(readTrials).toHaveBeenCalledTimes(1);
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    expect(readTrials).toHaveBeenCalledTimes(2);
+    fireEvent.change(screen.getByLabelText("Import weather file"), { target: { files: [new File(["weather"], "weather-year.MET")] } });
+    expect(await screen.findByText("weather-year.MET")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(readTrials).toHaveBeenCalledTimes(2);
   });
 
-  it("stacks the selection groups and wind rose under the trials when several groups are sampled", async () => {
-    const trialSet: RcWeatherTrialSet = { generatedAt: "2026-09-27T00:00:00.000Z", mode: "uniform_bin", trialCount: 2, probabilityTotal: 1,
-      bins: [{ id: "W05", label: "C/D; 2 < u ≤ 3 m/s", population: 15, selected: 1, probability: .625 }, { id: "W11", label: "E; 2 < u ≤ 3 m/s", population: 9, selected: 1, probability: .375 }],
-      windRose: [{ sector: 15, towardDegrees: 78.75, probability: .625 }, { sector: 16, towardDegrees: 84.375, probability: .375 }] };
-    setup({ trials: [trial("D001P03", "W05", .625, 78.75), trial("D001P20", "W11", .375, 84.375)], trialSet, open: /Weather trials/ });
-    await screen.findByRole("table", { name: "Generated weather trials" });
-    expect(screen.getByRole("tab", { name: /Weather trials/ })).toHaveTextContent("Weather trials 2");
-    expect(sections()).toEqual(["Trial selection", "Outer-grid weather", "Generated trials", "Selection groups", "Wind rose"]);
-    expect(within(screen.getByRole("table", { name: "Weather trial selection groups" })).getAllByRole("row")).toHaveLength(3);
-    expect(screen.getByText("S15 · 78.75°")).toBeInTheDocument();
-    expect(screen.getByText("37.50%")).toBeInTheDocument();
-    expect([...document.querySelectorAll<HTMLElement>(".mw-wind-rose b")].map(bar => bar.style.width)).toEqual(["100%", "60%"]);
+  it("saves a typed value before it shows the trials when the button is pressed from the field", async () => {
+    const { save, readTrials, state } = setup();
+    type("Period", "5");
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    expect(state.weather?.model?.fixedStart?.period).toBe(5);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(readTrials).toHaveBeenCalledTimes(1);
   });
 
-  it("pages the generated trials ten at a time and keeps them on screen while the next page loads", async () => {
-    const { readTrials, trialPage } = setup({ trials: manyTrials(12), trialSet: sampled(12), open: /Weather trials/ });
-    await screen.findByRole("table", { name: "Generated weather trials" });
-    expect(readTrials).toHaveBeenCalledWith(0, 10);
-    expect(firstCells("Generated weather trials")).toEqual(["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]);
-    expect(screen.getByText("1 to 10 of 12 trials")).toBeInTheDocument();
-    let deliver = (): void => undefined;
-    readTrials.mockImplementationOnce((offset: number, limit: number) => new Promise<RcWeatherTrialPage>(resolve => { deliver = () => resolve(trialPage(offset, limit)); }));
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(readTrials).toHaveBeenLastCalledWith(10, 10);
-    expect(firstCells("Generated weather trials")).toHaveLength(10);
-    expect(screen.getByText("1 to 10 of 12 trials")).toBeInTheDocument();
-    expect(screen.queryByText("Loading trials…")).not.toBeInTheDocument();
-    await act(async () => { deliver(); });
-    expect(await screen.findByText("11 to 12 of 12 trials")).toBeInTheDocument();
-    expect(firstCells("Generated weather trials")).toEqual(["T11", "T12"]);
+  it("starts with constant weather, saves the three values and shows no weather file, no button and no table", async () => {
+    const { save, readTrials, state } = setup({ weather: null });
+    expect(choice("Trial selection")).toHaveValue("constant");
+    expect(field("Wind speed (m/s)")).toHaveValue(null);
+    expect(choice("Stability class")).toHaveValue("");
+    expect(optionTexts("Stability class")).toEqual(["", "A", "B", "C", "D", "E", "F"]);
+    expect(field("Mixing height (m)")).toHaveValue(null);
+    expect(screen.queryByText("Weather file")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import file" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show trials" })).not.toBeInTheDocument();
+    type("Wind speed (m/s)", "2.2");
+    await waitFor(() => expect(state.weather?.model?.constant?.windSpeedMetresPerSecond).toBe(2.2));
+    expect(save).toHaveBeenLastCalledWith({}, { mode: "constant", constant: { windSpeedMetresPerSecond: 2.2 } });
+    fireEvent.change(choice("Stability class"), { target: { value: "E" } });
+    await waitFor(() => expect(state.weather?.model?.constant?.stabilityClass).toBe("E"));
+    type("Mixing height (m)", "140");
+    await waitFor(() => expect(state.weather?.model?.constant?.mixingHeightMetres).toBe(140));
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenLastCalledWith({}, { mode: "constant", constant: { windSpeedMetresPerSecond: 2.2, stabilityClass: "E", mixingHeightMetres: 140 } });
+    type("Wind speed (m/s)", "0.2");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a wind speed from 0.5 to 30 m/s.");
+    expect(field("Wind speed (m/s)")).toHaveValue(2.2);
+    type("Mixing height (m)", "50");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a mixing height from 100 to 10000 m.");
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(readTrials).not.toHaveBeenCalled();
   });
 
-  it("hides the generated trials while the selection has unsaved edits and brings them back on discard", async () => {
-    setup({ editable: true, open: /Weather trials/ });
-    await screen.findByRole("table", { name: "Generated weather trials" });
-    expect(screen.getByRole("button", { name: "Confirm weather trials" })).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "Weather treatment" }), { target: { value: "stratified" } });
-    expect(screen.queryByRole("heading", { name: "Generated trials" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "Generated weather trials" })).not.toBeInTheDocument();
-    expect(sections()).toEqual(["Trial selection", "Outer-grid weather"]);
-    expect(screen.getByRole("spinbutton", { name: "Samples per day" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save and generate trials" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Weather trials/ })).toHaveTextContent("Weather trials");
-    fireEvent.click(screen.getByRole("button", { name: "Discard edits" }));
-    expect(await screen.findByRole("table", { name: "Generated weather trials" })).toHaveTextContent("D001P01");
-    expect(screen.getByRole("combobox", { name: "Weather treatment" })).toHaveValue("fixed_start");
+  it("asks for a weather file for a file option and lists the record after the import and a press of the button", async () => {
+    const { save, importFile, readTrials, state } = setup({ weather: null });
+    fireEvent.change(choice("Trial selection"), { target: { value: "fixed_start" } });
+    await waitFor(() => expect(state.weather?.model?.mode).toBe("fixed_start"));
+    expect(save).toHaveBeenLastCalledWith({}, { mode: "fixed_start" });
+    expect(field("Day")).toHaveValue(null);
+    expect(field("Period")).toHaveValue(null);
+    expect(fileRow()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Import file" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "View file" })).not.toBeInTheDocument();
+    showTrials();
+    expect(screen.getByRole("alert")).toHaveTextContent("Import the weather file.");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    const chosen = new File(["weather"], "weather-year.MET");
+    fireEvent.change(screen.getByLabelText("Import weather file"), { target: { files: [chosen] } });
+    expect(await screen.findByRole("button", { name: "Replace file" })).toBeEnabled();
+    expect(importFile).toHaveBeenCalledWith(chosen);
+    expect(fileRow()).toEqual(["Weather file", "weather-year.MET", "365 days · 8,760 records"]);
+    expect(screen.getByRole("button", { name: "View file" })).toBeEnabled();
+    expect(field("Day")).toHaveValue(1);
+    expect(field("Period")).toHaveValue(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(readTrials).not.toHaveBeenCalled();
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    expect(firstCells("Weather trials")).toEqual(["1"]);
   });
 
-  it("saves the selection and lists the new trials under it without leaving the tab", async () => {
-    const { state, saveSettings, readTrials } = setup({ editable: true, open: /Weather trials/ });
-    await screen.findByRole("table", { name: "Generated weather trials" });
-    saveSettings.mockImplementationOnce(async (revision, settings, model) => {
-      state.trials = manyTrials(12);
-      return { ...state.weather, revision: revision + 1, settings, model, trialSet: { ...sampled(12), mode: model.mode, generatedAt: "2026-11-23T00:00:00.000Z" } };
-    });
-    fireEvent.change(screen.getByRole("combobox", { name: "Weather treatment" }), { target: { value: "supplied_sequence" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save and generate trials" }));
-    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
-    expect(saveSettings.mock.calls[0][2].mode).toBe("supplied_sequence");
-    expect(saveSettings.mock.calls[0][3]).toBe(false);
-    expect(await screen.findByText("1 to 10 of 12 trials")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Weather trials/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: /Weather trials/ })).toHaveTextContent("Weather trials 12");
-    expect(sections()).toEqual(["Trial selection", "Outer-grid weather", "Generated trials"]);
-    expect(firstCells("Generated weather trials")).toHaveLength(10);
-    expect(readTrials).toHaveBeenLastCalledWith(0, 10);
-    expect(screen.queryByRole("button", { name: "Save and generate trials" })).not.toBeInTheDocument();
+  it("lists the trials of random records eight at a time", async () => {
+    const { readTrials, save } = setup({ weather: yearWeather(YEAR, { mode: "stratified", mixingHeight: "file", sampling: { randomSeed: 1, samplesPerDay: 1 } }), trials: Array.from({ length: 365 }, (_unused, index) => trial(index)) });
+    expect(choice("Trial selection")).toHaveValue("stratified");
+    expect(field("Records in each day")).toHaveValue(1);
+    expect(field("Random seed")).toHaveValue(1);
+    expect(screen.queryByText("1–8 of 365 trials")).not.toBeInTheDocument();
+    showTrials();
+    expect(await screen.findByText("1–8 of 365 trials")).toBeInTheDocument();
+    expect(readTrials).toHaveBeenLastCalledWith(0, 8);
+    expect(firstCells("Weather trials")).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+    expect(screen.getByRole("button", { name: "Previous trials" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next trials" }));
+    expect(readTrials).toHaveBeenLastCalledWith(8, 8);
+    expect(screen.getByText("9–16 of 365 trials")).toBeInTheDocument();
+    await waitFor(() => expect(firstCells("Weather trials")).toEqual(["9", "10", "11", "12", "13", "14", "15", "16"]));
+    expect(screen.getByRole("button", { name: "Previous trials" })).toBeEnabled();
+    type("Records in each day", "5");
+    expect(screen.getByRole("alert")).toHaveTextContent("Records in each day must divide 24 evenly.");
+    type("Random seed", "256");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a random seed from 0 to 255.");
+    expect(save).not.toHaveBeenCalled();
+    showTrials();
+    expect(readTrials).toHaveBeenLastCalledWith(0, 8);
+    expect(screen.getByText("1–8 of 365 trials")).toBeInTheDocument();
   });
-});
 
-describe("Step 03 data quality", () => {
-  it("lists the quality basis in the last tab", () => {
-    setup({ open: /Data quality/ });
-    expect(sections()).toEqual(["Source and period", "Measurements", "Quality controls"]);
-    expect(screen.getByRole("table", { name: "Source and period" })).toBeInTheDocument();
-    expect(screen.getByRole("table", { name: "Quality controls" })).toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "Weather records" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Weather treatment" })).not.toBeInTheDocument();
+  it("shows the seasonal mixing heights and the mixing height rule only for a seasonal weather file", async () => {
+    const { save, state } = setup({ weather: yearWeather(SEASONAL_YEAR, { ...FIRST_RECORD, mixingHeight: "seasonal_day_only" }) });
+    expect(choice("Mixing height")).toHaveValue("seasonal_day_only");
+    expect(optionTexts("Mixing height")).toEqual(["Seasonal afternoon value", "Seasonal morning and afternoon values"]);
+    expect(cells("Seasonal mixing heights")).toEqual([["Season", "Morning (m)", "Afternoon (m)"], ["Winter", "590", "1120"], ["Spring", "530", "1800"], ["Summer", "430", "1830"], ["Autumn", "500", "1010"]]);
+    expect(screen.queryByRole("spinbutton", { name: "Latitude (°)" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    fireEvent.change(choice("Mixing height"), { target: { value: "seasonal_day_night" } });
+    await waitFor(() => expect(state.weather?.model?.mixingHeight).toBe("seasonal_day_night"));
+    expect(save).toHaveBeenLastCalledWith({}, { mode: "fixed_start", mixingHeight: "seasonal_day_night", fixedStart: { day: 1, period: 1 } });
+    expect(field("Latitude (°)")).toHaveValue(null);
+    await waitFor(() => expect(screen.queryByRole("table", { name: "Weather trials" })).not.toBeInTheDocument());
+    showTrials();
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter the latitude.");
+    type("Latitude (°)", "95");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a latitude from -90 to 90.");
+    expect(save).toHaveBeenCalledTimes(1);
+    type("Latitude (°)", "35.2989");
+    await waitFor(() => expect(state.weather?.settings.latitude).toBe(35.2989));
+    expect(save).toHaveBeenLastCalledWith({ latitude: 35.2989 }, { mode: "fixed_start", mixingHeight: "seasonal_day_night", fixedStart: { day: 1, period: 1 } });
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.queryByRole("table", { name: "Weather trials" })).not.toBeInTheDocument();
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    expect(screen.getAllByRole("table")).toHaveLength(2);
+  });
+
+  it("shows the refusal of the server, takes back the saved value and keeps the trials", async () => {
+    const { save } = setup();
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    save.mockRejectedValueOnce(new Error("Weather inputs changed. Reload before saving"));
+    type("Period", "5");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Weather inputs changed. Reload before saving");
+    await waitFor(() => expect(field("Period")).toHaveValue(1));
+    expect(screen.getByRole("table", { name: "Weather trials" })).toBeInTheDocument();
+  });
+
+  it("keeps the weather file and the trials when the import is refused", async () => {
+    const { importFile } = setup();
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    importFile.mockRejectedValueOnce(new Error("The weather file holds no mixing heights."));
+    fireEvent.change(screen.getByLabelText("Import weather file"), { target: { files: [new File(["weather"], "weather-no-heights.MET")] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("The weather file holds no mixing heights.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Replace file" })).toBeEnabled());
+    expect(fileRow()).toEqual(["Weather file", "MacMetGen-Noah-published-day.MET", "1 day · 24 records"]);
+    expect(screen.getByRole("table", { name: "Weather trials" })).toBeInTheDocument();
+  });
+
+  it("lets a viewer read the values, show the trials and open the weather file and nothing else", async () => {
+    const { viewFile, state } = setup({ editable: false });
+    showTrials();
+    await screen.findByRole("table", { name: "Weather trials" });
+    expect(choice("Trial selection")).toBeDisabled();
+    expect(field("Day")).toBeDisabled();
+    expect(field("Period")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Replace file" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Import weather file")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "View file" }));
+    await waitFor(() => expect(viewFile).toHaveBeenCalledWith(state.weather?.weatherFile?.documentId));
+  });
+
+  it("shows constant weather with empty fields for a stored selection that no longer exists", () => {
+    const stored: RcWeatherInputs = JSON.parse('{"revision":2,"settings":{"year":2024,"windSectors":16},"model":{"mode":"uniform_bin","sampling":{"randomSeed":17,"samplesPerBin":3}},"trialSet":{"trialCount":12}}');
+    setup({ weather: stored });
+    expect(choice("Trial selection")).toHaveValue("constant");
+    expect(field("Wind speed (m/s)")).toHaveValue(null);
+    expect(choice("Stability class")).toHaveValue("");
+    expect(field("Mixing height (m)")).toHaveValue(null);
+    expect(screen.queryByText("Weather file")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 });

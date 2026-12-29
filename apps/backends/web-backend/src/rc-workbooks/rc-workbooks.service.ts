@@ -1,5 +1,4 @@
 import { RcPublishedExampleService } from "./rc-published-example.service";
-import { RC_PUBLISHED_SLUG } from "../example-workbooks/seeds/rc-published-inputs-seed";
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { isDeepStrictEqual } from "util";
 import type { RadiologicalConsequenceAnalysis } from "interfaces-mef-types/rc/radiological-consequence-analysis";
@@ -7,10 +6,6 @@ import type { RcSourceTerm } from "interfaces-mef-types/rc/source-term";
 import { withSourceTermSummary } from "interfaces-shared-types/rc-workbooks/source-term-summary";
 import { withRcFamilyConsequences } from "interfaces-shared-types/rc-workbooks/family-consequences";
 import { rcDerivesFamilyConsequences } from "interfaces-shared-types/rc-workbooks/linked-data";
-import { RcLinkedSourcesService } from "./rc-linked-sources.service";
-import { parseRcHealthInput } from "interfaces-shared-types/rc-workbooks/health-input-parser";
-import { parseRcSiteEconomy } from "interfaces-shared-types/rc-workbooks/economic-input-parser";
-import { rcEconomicCostCoverage, rcEconomicCostIssues } from "interfaces-shared-types/rc-workbooks/economic-costs";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import { RadiologicalConsequenceAnalysisSchema } from "interfaces-mef-types/zod/rc/radiological-consequence-analysis";
@@ -71,7 +66,6 @@ export class RcWorkbooksService {
     private readonly rolesService: WorkbookRolesService,
     private readonly rcDocumentsService: RcDocumentsService,
     private readonly publishedExample: RcPublishedExampleService,
-    private readonly linkedSources: RcLinkedSourcesService,
   ) {}
 
   private async loadMyRoles(workbookId: string, username: string): Promise<WorkbookRoleName[]> {
@@ -100,40 +94,12 @@ export class RcWorkbooksService {
     const before = stored.success ? stored.data : stripNulls(doc.mef) as RadiologicalConsequenceAnalysis;
     if (!isDeepStrictEqual(before.consequenceQuantification.caseRecords, parsed.data.consequenceQuantification.caseRecords))
       throw new ConflictException("Use the case-record endpoints to change snapshots or linked results");
-    if (!isDeepStrictEqual(before.dosimetry.doseInputs, parsed.data.dosimetry.doseInputs))
-      throw new ConflictException("Use the dose-input endpoints to change saved inputs");
     if (!isDeepStrictEqual(before.atmosphericTransportAndDispersion.transportInputs, parsed.data.atmosphericTransportAndDispersion.transportInputs))
       throw new ConflictException("Transport inputs must be saved using the atmospheric dispersion editor. Reload if they changed");
     if (!isDeepStrictEqual(before.meteorologicalData.weatherInputs, parsed.data.meteorologicalData.weatherInputs))
       throw new ConflictException("Weather inputs must be saved using the meteorology editor. Reload if they changed");
     if (!isDeepStrictEqual(before.protectiveActionParameters.siteAndReceptors, parsed.data.protectiveActionParameters.siteAndReceptors))
-      throw new ConflictException("Site inputs must be saved using the site and receptor editor. Reload if they changed");
-    if (!isDeepStrictEqual(before.protectiveActionParameters.earlyResponseModel, parsed.data.protectiveActionParameters.earlyResponseModel))
-      throw new ConflictException("Response inputs must be saved using the early-response editor. Reload if they changed");
-    const healthInput = parsed.data.healthEffects.healthInput;
-    if (healthInput) {
-      let extracted;
-      try { extracted = parseRcHealthInput(healthInput.original, healthInput.filename); }
-      catch (error) { throw new ForbiddenException(error instanceof Error ? error.message : "Invalid health input"); }
-      if (!isDeepStrictEqual(extracted.records, healthInput.records))
-        throw new ConflictException("Health records must match the original input file");
-    }
-    const economicInput = parsed.data.economicFactors.siteEconomyInput;
-    if (economicInput) {
-      let extracted;
-      try { extracted = parseRcSiteEconomy(economicInput.original, economicInput.filename); }
-      catch (error) { throw new ForbiddenException(error instanceof Error ? error.message : "Invalid site economy input"); }
-      if (!isDeepStrictEqual(extracted.regions, economicInput.regions) || !isDeepStrictEqual(extracted.crops, economicInput.crops) ||
-        extracted.expectedRegions !== economicInput.expectedRegions || extracted.economicMultiplier !== economicInput.economicMultiplier)
-        throw new ConflictException("Economic records must match the original input file");
-    }
-    const economics = parsed.data.economicFactors;
-    const costIssues = rcEconomicCostIssues(economics.costParameterEstimates, economics.decontaminationLevels);
-    if (costIssues.length) throw new ForbiddenException(costIssues.join(" "));
-    if (economics.parameterConsistencyConfirmed && (!economicInput || economicInput.regions.length !== economicInput.expectedRegions ||
-      (economicInput.sourceSiteRevision !== undefined && economicInput.sourceSiteRevision !== parsed.data.protectiveActionParameters.siteAndReceptors?.revision) ||
-      !rcEconomicCostCoverage(economics).complete))
-      throw new ForbiddenException("Complete site coverage and cost parameters before confirming economic inputs");
+      throw new ConflictException("Receptor inputs must be saved using the receptor editor. Reload if they changed");
     if (before.workflowState !== parsed.data.workflowState) throw new ForbiddenException("Use the workbook review actions to change workflow state");
     const oldCategories = before.releaseCategoryToConsequence.releaseCategoryInputs;
     const nextCategories = parsed.data.releaseCategoryToConsequence.releaseCategoryInputs;
@@ -170,17 +136,16 @@ export class RcWorkbooksService {
     const example = await this.exampleWorkbooksService.getRcBundle(exampleId);
     const parsed = RadiologicalConsequenceAnalysisSchema.safeParse(stripNulls(example.rc.mef));
     if (!parsed.success) throw new ForbiddenException(`Example MEF failed validation: ${parsed.error.message}`);
-    const materialize = example.rc.slug === RC_PUBLISHED_SLUG || Boolean(parsed.data.consequenceQuantification.caseRecords?.snapshots.length);
-    const prepared = materialize ? await this.publishedExample.prepare(workbookId, parsed.data, doc.__v + 1, acting, await this.linkedSources.linked(parsed.data, doc.projectId)) : undefined;
+    const prepared = await this.publishedExample.prepare(workbookId, parsed.data, doc.__v + 1, acting);
     const cleaned = {
-      ...(prepared?.mef ?? parsed.data),
+      ...prepared.mef,
       workflowState: "DRAFT",
       workflowHistory: [{ state: "DRAFT", enteredAt: new Date().toISOString(), actor: acting.username, note: "Loaded from example workbook" }],
     };
     if (typeof doc.previousMefJson !== "string" || doc.previousMefJson.length === 0) doc.previousMefJson = JSON.stringify(doc.mef);
     doc.mef = JSON.parse(JSON.stringify(cleaned));
     try { await doc.save(); } catch (error) {
-      if (prepared) await this.publishedExample.rollback(workbookId, prepared.created);
+      await this.publishedExample.rollback(workbookId, prepared.created);
       if (error instanceof Error && error.name === "VersionError") throw new ConflictException("The workbook changed. Reload before loading the example");
       throw error;
     }

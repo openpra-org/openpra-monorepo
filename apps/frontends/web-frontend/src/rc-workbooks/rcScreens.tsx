@@ -2,12 +2,12 @@ import { JSX } from "react";
 import { RC_METHODS } from "./rcViewData";
 import { RcSourcesCard } from "./rcInterfaces";
 import { RcSourceTermsCard } from "./rcMsSourceTerm";
-import { RcProtectiveOperational } from "./rcProtectiveOperational";
+import { RcSiteReceptorsPanel } from "./rcSiteReceptors";
 import { RcMeteorologyPanel } from "./rcMeteorology";
 import { RcMetricsCard } from "./rcMetrics";
 
 interface RcDrawerContext {
-  kind: string;
+  kind: "category";
   id: string;
 }
 
@@ -35,14 +35,12 @@ function ScopeScreen({ openDrawer }: { openDrawer: (ctx: RcDrawerContext) => voi
   );
 }
 
-// ─── 02 — Protective Actions & Site (RCPA) ─────────────────────────────────
-function ProtectiveScreen({ openDrawer, initialSiteTab }: { openDrawer: (ctx: RcDrawerContext) => void; initialSiteTab?: "location" | "receptors" }): JSX.Element {
-  return <RcProtectiveOperational openDrawer={openDrawer} initialSiteTab={initialSiteTab} />;
+function ProtectiveScreen(): JSX.Element {
+  return <RcSiteReceptorsPanel />;
 }
 
-// ─── 03 — Meteorology (RCME) ───────────────────────────────────────────────
-function WeatherScreen({ openDrawer, onReviewSite }: { openDrawer: (ctx: RcDrawerContext) => void; onReviewSite?: () => void }): JSX.Element {
-  return <RcMeteorologyPanel onReviewSite={onReviewSite} onEditBasis={() => openDrawer({ kind: "metbasis", id: "meteorology" })} onEditQuality={() => openDrawer({ kind: "metquality", id: "meteorology" })} />;
+function WeatherScreen(): JSX.Element {
+  return <RcMeteorologyPanel />;
 }
 
 export { ScopeScreen, ProtectiveScreen, WeatherScreen, MethodChips, type RcDrawerContext };

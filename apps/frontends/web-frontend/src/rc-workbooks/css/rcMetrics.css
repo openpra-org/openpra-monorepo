@@ -1,4 +1,4 @@
-.rc-metrics__table-wrap { container-type: inline-size; max-width: 1080px; }
+.rc-metrics__table-wrap { container-type: inline-size; }
 .rc-metrics__table { width: 100%; table-layout: fixed; }
 .rc-metrics__table th { padding: 10px; vertical-align: bottom; }
 .rc-metrics__table th span { text-transform: none; }
@@ -16,6 +16,12 @@
 .rc-metrics__add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 14px; }
 .rc-metrics__add label { font-size: 12px; font-weight: 600; color: var(--color-text-muted); }
 .rc-metrics__add .posfield__select { width: auto; min-width: 0; max-width: 100%; }
+@container (min-width: 1080px) {
+  .rc-metrics__table th:nth-child(2) { width: 22.78%; }
+  .rc-metrics__table th:nth-child(3) { width: 14.44%; }
+  .rc-metrics__table th:nth-child(4) { width: 9.26%; }
+  .rc-metrics__table th:nth-child(5) { width: 12.22%; }
+}
 @container (max-width: 879px) {
   .rc-metrics__table, .rc-metrics__table tbody { display: block; }
   .rc-metrics__table thead { display: none; }

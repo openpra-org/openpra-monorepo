@@ -1,0 +1,122 @@
+.pos-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 18px; margin: 0 0 16px; }
+.pos-toolbar__field { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; color: var(--color-text); }
+.pos-toolbar__field .posfield__select { width: auto; max-width: 100%; height: 36px; padding: 7px 34px 7px 12px; font-size: 13px; }
+.pos-toolbar__field .posfield__input { box-sizing: border-box; width: 76px; height: 36px; padding: 7px 12px; font-size: 13px; }
+.pos-toolbar > .posnav__btn { box-sizing: border-box; height: 36px; }
+.pos-toolbar__confirm { display: flex; align-items: center; gap: 8px; height: 36px; font-size: 12px; color: var(--color-text); }
+
+.pos-tablewrap { position: relative; container-type: inline-size; }
+.pos-tablewrap:has([aria-expanded="true"]) { z-index: 1; }
+.postable.pos-datatable { width: 100%; table-layout: fixed; border: 0; border-collapse: separate; border-spacing: 0; overflow: visible; }
+.postable.pos-datatable thead { background: none; }
+.postable.pos-datatable th, .postable.pos-datatable td { box-sizing: border-box; padding-left: 8px; padding-right: 8px; }
+.postable.pos-datatable th { background: var(--color-surface-low); line-height: 1.3; vertical-align: bottom; white-space: normal; }
+.postable.pos-datatable th:first-child { border-top-left-radius: 10px; }
+.postable.pos-datatable th:last-child { border-top-right-radius: 10px; }
+.postable.pos-datatable td { padding-top: 5px; padding-bottom: 5px; border-top: 0; vertical-align: top; }
+.postable.pos-datatable tbody tr:first-child td { padding-top: 12px; }
+.pos-datatable .posfield__input, .pos-datatable .posfield__select { box-sizing: border-box; width: 100%; height: 34px; padding: 5px 10px; font-size: 13px; }
+.pos-datatable .posfield__select { padding-right: 26px; background-position: right 9px center; }
+.pos-datatable .posfield__textarea.pos-textbox { min-height: 34px; padding: 6px 10px; font-size: 13px; line-height: 20px; }
+.pos-datatable .posbtn-sign { margin-top: 3px; }
+.pos-datatable .pos-col--serial { width: 32px; }
+.pos-datatable .pos-col--remove { width: 44px; }
+.pos-datatable .pos-states__value > span { display: block; padding-top: 8px; line-height: 18px; }
+.pos-datatable .pos-states__kept { display: block; width: 16px; height: 16px; margin: 9px 0 0; accent-color: var(--color-primary); }
+.pos-datatable .pos-states__out td, .pos-datatable .pos-states__out td:not(.pos-states__reason) :is(input, textarea, .posfield__select) { color: var(--color-text-subtle); }
+
+.pos-states .pos-col--mode { width: max(130px, 12.5cqw); }
+.pos-states .pos-col--temperature { width: 11%; }
+.pos-states .pos-col--barriers { width: 16.5%; }
+.pos-states .pos-col--heat { width: 8.5%; }
+.pos-states .pos-col--kept { width: 50px; }
+.pos-states .pos-col--reason { width: 17%; }
+.pos-states--calculated .pos-col--mode { width: max(130px, 12cqw); }
+.pos-states--calculated .pos-col--temperature { width: 10.5%; }
+.pos-states--calculated .pos-col--barriers { width: 15%; }
+.pos-states--calculated .pos-col--hours { width: 10%; }
+.pos-states--calculated .pos-col--heat { width: 8%; }
+.pos-states--calculated .pos-col--reason { width: 13.5%; }
+
+.pos-openbarriers { position: relative; }
+.pos-datatable .posfield__select.pos-openbarriers__button { display: block; height: auto; min-height: 34px; padding-top: 6px; padding-bottom: 6px; font-family: inherit; line-height: 20px; text-align: left; cursor: pointer; }
+.pos-datatable .posfield__select.pos-openbarriers__button:disabled { cursor: default; }
+.pos-openbarriers__none { color: var(--color-text-subtle); }
+.pos-openbarriers__list { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; box-sizing: border-box; min-width: max(100%, 170px); padding: 6px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); box-shadow: 0 8px 24px rgba(32, 20, 56, 0.16); font-size: 13px; }
+.pos-openbarriers__list label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; line-height: 18px; color: var(--color-text); white-space: nowrap; }
+.pos-openbarriers__list label:hover { background: var(--color-primary-soft); }
+.pos-openbarriers__list input { width: 16px; height: 16px; margin: 0; accent-color: var(--color-primary); }
+
+.pos-assumptions .pos-col--state { width: 25%; }
+.pos-assumptions .pos-col--closure { width: 28%; }
+.pos-assumptions .pos-col--impact { width: 104px; }
+.pos-wrapselect { position: relative; }
+.pos-datatable .pos-wrapselect > span { display: block; height: auto; min-height: 34px; padding-top: 6px; padding-bottom: 6px; line-height: 20px; }
+.pos-wrapselect > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.pos-wrapselect > select:disabled { cursor: default; }
+.pos-wrapselect:focus-within > span { border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-primary-focus); }
+
+.pos-curve { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 20px 28px; align-items: start; }
+.poscard .pos-curve > .pos-decayplot { display: block; width: 100%; height: auto; }
+.pos-decayplot text { font-family: var(--font-ui), sans-serif; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; fill: var(--color-text-subtle); }
+.pos-decayplot__grid { stroke: var(--color-border); }
+.pos-decayplot__axis { fill: none; stroke: var(--color-border-strong); }
+.pos-decayplot__curve { fill: none; stroke: var(--color-primary); stroke-width: 2; }
+.pos-decayplot__point { fill: var(--color-primary); }
+.pos-decayplot__state { fill: transparent; stroke: #2e7d4f; stroke-width: 2; }
+
+@container (max-width: 800px) {
+  .pos-states .pos-col--serial { width: 28px; }
+  .pos-states .pos-col--mode { width: 108px; }
+  .pos-states .pos-col--temperature { width: 88px; }
+  .pos-states .pos-col--barriers { width: 140px; }
+  .pos-states .pos-col--heat { width: 58px; }
+  .pos-states .pos-col--kept { width: 38px; }
+  .pos-states .pos-col--reason { width: 104px; }
+  .pos-states .pos-col--remove { width: 38px; }
+  .pos-states--calculated .pos-col--mode { width: 106px; }
+  .pos-states--calculated .pos-col--temperature { width: 86px; }
+  .pos-states--calculated .pos-col--barriers { width: 122px; }
+  .pos-states--calculated .pos-col--hours { width: 52px; }
+  .pos-states--calculated .pos-col--heat { width: 50px; }
+  .pos-states--calculated .pos-col--reason { width: 100px; }
+  .postable.pos-states th { font-size: 10px; letter-spacing: 0.03em; }
+  .postable.pos-states th, .postable.pos-states td { padding-left: 4px; padding-right: 4px; }
+  .postable.pos-states th:first-child, .postable.pos-states td:first-child { padding-left: 8px; }
+  .pos-states .posfield__input, .pos-states .posfield__textarea.pos-textbox { padding-left: 7px; padding-right: 7px; font-size: 12px; }
+  .pos-states .posfield__select { padding-left: 7px; padding-right: 19px; background-position: right 5px center; font-size: 12px; }
+  .pos-states .pos-states__value { font-size: 12px; }
+}
+@container (max-width: 760px) {
+  .pos-curve { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 640px) {
+  .pos-states .pos-col--serial { width: 21px; }
+  .pos-states .pos-col--mode { width: 102px; }
+  .pos-states .pos-col--temperature { width: 73px; }
+  .pos-states .pos-col--barriers { width: 101px; }
+  .pos-states .pos-col--heat { width: 46px; }
+  .pos-states .pos-col--kept { width: 32px; }
+  .pos-states .pos-col--reason { width: 80px; }
+  .pos-states .pos-col--remove { width: 32px; }
+  .pos-states--calculated .pos-col--mode { width: 101px; }
+  .pos-states--calculated .pos-col--temperature { width: 55px; }
+  .pos-states--calculated .pos-col--barriers { width: 100px; }
+  .pos-states--calculated .pos-col--hours { width: 42px; }
+  .pos-states--calculated .pos-col--heat { width: 42px; }
+  .pos-states--calculated .pos-col--reason { width: 68px; }
+  .postable.pos-states th, .postable.pos-states td { padding-left: 3px; padding-right: 3px; }
+  .postable.pos-states th:first-child, .postable.pos-states td:first-child { padding-left: 5px; }
+  .postable.pos-states td.pos-serial { padding-right: 0; }
+  .pos-states .posfield__input { padding-left: 6px; padding-right: 6px; }
+  .pos-states .posfield__textarea.pos-textbox { padding-left: 4px; padding-right: 4px; }
+  .pos-states .posfield__select { padding-left: 6px; padding-right: 17px; background-position: right 4px center; }
+  .pos-assumptions .pos-col--state { width: 24%; }
+  .pos-assumptions .pos-col--closure { width: 25%; }
+}
+@media (max-width: 768px) {
+  .pos-tablewrap { overflow-x: auto; }
+  .pos-workspace .postable:is(.pos-datatable, .pos-radsources) { display: table; overflow: visible; }
+  .pos-workspace .postable:is(.pos-datatable, .pos-radsources) :is(th, td) { white-space: normal; }
+  .pos-workspace .postable:is(.pos-radsources, .pos-states, .pos-assumptions) { min-width: 586px; }
+}

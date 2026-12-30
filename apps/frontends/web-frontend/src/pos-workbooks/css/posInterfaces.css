@@ -1,4 +1,12 @@
-.posiface__lane { display: flex; width: 100%; flex-direction: column; gap: 12px; margin-top: 16px; }
-.posiface__link { display: flex; max-width: 420px; flex-direction: column; gap: 5px; }
-.posiface__link .posfield__select { width: 100%; min-width: 0; }
-.posiface__error { margin: 0; font-size: 12.5px; color: var(--color-error); }
+.postable.pos-sources { border: 0; }
+.postable.pos-sources th, .postable.pos-sources td { padding-left: 8px; padding-right: 8px; }
+.postable.pos-sources td { border-top: 0; vertical-align: middle; }
+.pos-sources th:nth-child(1) { width: 13%; }
+.pos-sources th:nth-child(2) { width: 26%; }
+.pos-sources td.pos-sources__code { font-weight: 600; white-space: nowrap; }
+.pos-sources .posfield__select { box-sizing: border-box; width: auto; max-width: 100%; height: 34px; padding: 5px 28px 5px 10px; background-position: right 9px center; }
+.pos-sources__error { display: block; margin-top: 4px; font-size: 12px; color: var(--color-error); white-space: normal; }
+.postable.pos-sources td.pos-sources__reads { white-space: normal; overflow-wrap: normal; }
+.pos-sources__reads .pos-tag { display: inline-block; margin: 2px 6px 2px 0; }
+.pos-sources td.pos-sources__open { text-align: right; white-space: nowrap; }
+.pos-sources a.posnav__btn { text-decoration: none; }

@@ -12,7 +12,7 @@ import { linkedEsq, modelUpstream } from "./esqModelFixtures";
 const NOW = "2026-10-05T12:00:00.000Z";
 
 function source(id: string, name: string, barriers: string[]): RadioactiveSource {
-  return { uuid: id, name, location: SourceLocation.IN_CORE, description: "", radionuclides: [], status: "", releasePaths: [], barriers, screeningStatus: ScreeningStatus.RETAINED };
+  return { uuid: id, name, location: SourceLocation.IN_CORE, description: "", radionuclides: [], releasePaths: [], barriers, screeningStatus: ScreeningStatus.RETAINED };
 }
 
 function barrier(id: string, name: string, status: BarrierStatus, breach: string[] = []): RadionuclideTransportBarrier {

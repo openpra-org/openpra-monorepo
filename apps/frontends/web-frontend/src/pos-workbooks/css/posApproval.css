@@ -1,0 +1,36 @@
+.pos-workspace .posapprove__signer { gap: 10px; padding-top: 0; }
+.pos-workspace .posapprove__signer-avatar { width: 32px; height: 32px; background: var(--color-primary-soft); color: var(--color-primary); font-size: 12px; font-weight: 700; }
+.pos-workspace .posapprove__signer-name { font-family: inherit; font-size: 13px; font-weight: 600; letter-spacing: 0; }
+.pos-workspace .posapprove__signer-role { margin-top: 0; font-size: 12px; }
+.pos-workspace .posapprove__ack { padding: 5px 10px; border: 1px solid var(--color-border); border-radius: 8px; font-family: inherit; font-size: 12px; }
+.pos-workspace :is(.posapprove__ack-confirmed, .posapprove__ack-undo, .posapprove__sig-confirm-label, .posapprove__signhint) { font-size: 12px; }
+.pos-workspace .posapprove__signbtn { gap: 6px; width: auto; padding: 5px 10px; border-radius: 8px; font-size: 12px; }
+.pos-workspace .posapprove__signbtn svg { width: 13px; height: 13px; }
+.pos-attest { display: flex; flex-wrap: wrap; gap: 18px 28px; }
+.pos-attest__facts { flex: 1 1 330px; }
+.pos-attest__sign { flex: 0 1 auto; min-width: 0; }
+.pos-attest__sign:empty { display: none; }
+.pos-workspace .pos-attest__sign .poscard { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+
+.pos-workspace .posapproval { margin-top: 0; padding: 18px 20px; border-radius: 12px; }
+.pos-workspace .posapproval__title { font-family: var(--font-display), Georgia, serif; font-size: 17px; text-align: left; }
+.pos-workspace .posapproval__hint { display: none; }
+.pos-workspace .posapproval__table { table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.pos-workspace .posapproval__table :is(th, td) { padding: 9px 8px; border: 0; }
+.pos-workspace .posapproval__table thead th { background: var(--color-surface-low); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-subtle); }
+.pos-workspace .posapproval__table thead th:first-child { border-radius: 10px 0 0 0; background: var(--color-surface-low); }
+.pos-workspace .posapproval__table th:last-child { border-radius: 0 10px 0 0; }
+.pos-workspace .posapproval__table:not([aria-label]) th:nth-child(1) { width: 98px; }
+.pos-workspace .posapproval__table:not([aria-label]) th:nth-child(2) { width: 34%; }
+.pos-workspace .posapproval__table:not([aria-label]) th:nth-child(3) { width: 22%; }
+.pos-workspace .posapproval__row--signed { background: none; }
+.pos-workspace .posapproval__action { font-weight: 600; color: var(--color-text); }
+.pos-workspace .posapproval__name { font-size: 13px; }
+.pos-workspace :is(.posapproval__signature, .posapproval__date, .posapproval__sig-pending) { font-family: inherit; font-size: 13px; font-style: normal; }
+.pos-workspace .posapproval__date { color: var(--color-text); }
+.pos-workspace :is(.posapproval__status, .posapproval__empty) { margin: 0; padding: 12px 0 0; font-size: 13px; text-align: left; }
+.pos-workspace .posapproval__table .posapproval__empty { padding: 12px 8px; }
+.pos-workspace .posapproval__error { padding: 0; background: none; color: var(--color-error); }
+@media (max-width: 768px) {
+  .pos-workspace .posapproval__table { min-width: 586px; }
+}

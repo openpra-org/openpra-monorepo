@@ -1,0 +1,4 @@
+.pos-soon { opacity: 0.5; }
+.pos-soon .pos-soon__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pos-soon__tag { font-size: 12px; font-weight: 600; color: var(--color-text-muted); }
+.pos-soon__list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }

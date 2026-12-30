@@ -124,16 +124,12 @@ async function submitPosForReview(workbookId: string): Promise<PlantOperatingSta
   return postJson<PlantOperatingStatesAnalysis>(`/api/workbooks/${workbookId}/workflow/submit-for-review`, {});
 }
 
-async function signPosReview(workbookId: string): Promise<PlantOperatingStatesAnalysis> {
-  return postJson<PlantOperatingStatesAnalysis>(`/api/workbooks/${workbookId}/workflow/sign-review`, {});
-}
-
-async function signPosApproval(workbookId: string): Promise<PlantOperatingStatesAnalysis> {
-  return postJson<PlantOperatingStatesAnalysis>(`/api/workbooks/${workbookId}/workflow/sign-approval`, {});
-}
-
 async function requestPosRevision(workbookId: string, note: string): Promise<PlantOperatingStatesAnalysis> {
   return postJson<PlantOperatingStatesAnalysis>(`/api/workbooks/${workbookId}/workflow/request-revision`, { note });
+}
+
+async function startPosRevision(workbookId: string): Promise<PlantOperatingStatesAnalysis> {
+  return postJson<PlantOperatingStatesAnalysis>(`/api/workbooks/${workbookId}/workflow/start-revision`, {});
 }
 
 async function signPosAs(workbookId: string, role: PosSignoffRole): Promise<PlantOperatingStatesAnalysis> {
@@ -192,8 +188,8 @@ async function deletePosDocument(workbookId: string, documentId: string): Promis
   await deleteJson<void>(`/api/pos-workbooks/${workbookId}/documents/${documentId}`);
 }
 
-async function updatePosDocument(workbookId: string, documentId: string, fields: { name?: string; notes?: string }): Promise<PosDocumentEntry> {
-  return patchJson<PosDocumentEntry>(`/api/pos-workbooks/${workbookId}/documents/${documentId}`, fields);
+function posDocumentContentPath(workbookId: string, documentId: string): string {
+  return `/api/pos-workbooks/${workbookId}/documents/${documentId}/content`;
 }
 
 async function getPosDocumentDownload(workbookId: string, documentId: string): Promise<{ url: string; filename: string }> {
@@ -212,10 +208,9 @@ export {
   patchPosComment,
   getPosWorkflowStatus,
   submitPosForReview,
-  signPosReview,
-  signPosApproval,
   signPosAs,
   requestPosRevision,
+  startPosRevision,
   getPosAwaitingMe,
   getPosExampleOptions,
   loadPosExample,
@@ -223,8 +218,8 @@ export {
   listPosDocuments,
   uploadPosDocument,
   deletePosDocument,
-  updatePosDocument,
   getPosDocumentDownload,
+  posDocumentContentPath,
   type PosDocumentEntry,
   type PosWorkbookResponse,
   type PosRolesResponse,

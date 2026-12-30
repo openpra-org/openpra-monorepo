@@ -1,0 +1,77 @@
+.pos-datatable .posfield__textarea[aria-invalid="true"] { border-color: var(--color-error); }
+
+.pos-list { position: relative; }
+.pos-datatable .posfield__select.pos-list__button { display: block; height: auto; min-height: 34px; padding-top: 6px; padding-bottom: 6px; font-family: inherit; line-height: 20px; text-align: left; cursor: pointer; }
+.pos-datatable .posfield__select.pos-list__button:disabled { cursor: default; }
+.pos-list__none { color: var(--color-text-subtle); }
+.pos-list__options { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; box-sizing: border-box; width: max-content; min-width: max(100%, 190px); max-width: 80cqw; max-height: 314px; padding: 6px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); box-shadow: 0 8px 24px rgba(32, 20, 56, 0.16); font-size: 13px; }
+.pos-list__option { padding: 6px 8px; border-radius: 6px; line-height: 18px; color: var(--color-text); cursor: pointer; }
+.pos-list__option--active { background: var(--color-primary-soft); }
+
+.pos-inputs .pos-col--input { width: max(182px, 16.5cqw); }
+.pos-inputs .pos-col--mean, .pos-inputs .pos-col--percentile { width: 7.5%; }
+.pos-inputs .pos-col--distribution { width: max(161px, 15.5cqw); }
+.pos-inputs .pos-col--parameter { width: 17%; }
+.pos-inputs .pos-states__value > span, .pos-ranges td:nth-child(n + 3) > span { white-space: nowrap; }
+.pos-parameter { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 8px; }
+.pos-parameter > span { font-size: 12px; color: var(--color-text-muted); }
+
+.pos-ranges .pos-col--number { width: 8.4%; }
+.pos-ranges--2 .pos-col--number { width: 11.5%; }
+.pos-ranges--1 .pos-col--number { width: 18%; }
+.postable.pos-datatable.pos-ranges td { padding-top: 0; padding-bottom: 0; }
+.postable.pos-datatable.pos-ranges td > span { display: block; padding: 7px 0; line-height: 18px; }
+.postable.pos-datatable.pos-ranges tbody tr:first-child td { padding-top: 4px; }
+.postable.pos-datatable.pos-ranges thead tr:first-child th { padding-bottom: 2px; vertical-align: top; }
+.postable.pos-datatable.pos-ranges thead tr:nth-child(2) th { padding-top: 2px; border-radius: 0; font-size: 12px; line-height: 16px; letter-spacing: 0; text-transform: none; color: var(--color-text); }
+.postable.pos-datatable.pos-ranges .pos-ranges__gap { padding-left: 20px; }
+.postable.pos-datatable.pos-ranges .pos-ranges__group td { font-size: 12px; font-weight: 600; color: var(--color-text-muted); }
+.postable.pos-datatable.pos-ranges .pos-ranges__group td > span { padding: 8px 0 3px; }
+.postable.pos-datatable.pos-ranges tfoot tr:first-child td { padding-top: 8px; }
+.postable.pos-datatable.pos-ranges .pos-ranges__excluded td { color: var(--color-text-subtle); }
+.postable.pos-datatable.pos-ranges .pos-ranges__total td { font-weight: 600; }
+.postable.pos-datatable td.pos-ranges__over, .postable.pos-datatable td.pos-ranges__failed { color: var(--color-error); }
+
+@container (max-width: 1000px) {
+  .postable:is(.pos-inputs, .pos-ranges) th { font-size: 10px; letter-spacing: 0.03em; }
+  .postable.pos-datatable:is(.pos-inputs, .pos-ranges) :is(th, td) { padding-left: 4px; padding-right: 4px; }
+  .postable.pos-datatable:is(.pos-inputs, .pos-ranges) :is(th, td):first-child { padding-left: 8px; }
+  .postable.pos-ranges td, .pos-inputs .pos-states__value { font-size: 12px; }
+  .pos-datatable.pos-inputs .posfield__textarea.pos-textbox { padding-left: 7px; padding-right: 7px; font-size: 12px; }
+  .pos-datatable.pos-inputs .posfield__select { padding-left: 7px; padding-right: 19px; background-position: right 5px center; font-size: 12px; }
+  .pos-datatable:is(.pos-inputs, .pos-ranges) .pos-col--serial { width: 28px; }
+  .pos-inputs .pos-col--input { width: max(130px, 17cqw); }
+  .pos-inputs .pos-col--mean, .pos-inputs .pos-col--percentile { width: 7.4%; }
+  .pos-inputs .pos-col--distribution { width: max(135px, 16cqw); }
+  .pos-inputs .pos-col--parameter { width: max(131px, 17.5cqw); }
+  .pos-datatable.pos-inputs .pos-col--remove { width: 38px; }
+  .pos-parameter { grid-template-columns: 36px minmax(0, 1fr); gap: 4px; }
+  .pos-parameter > span { font-size: 11px; }
+  .postable.pos-datatable.pos-ranges .pos-ranges__gap { padding-left: 12px; }
+  .postable.pos-datatable.pos-ranges thead tr:nth-child(2) th:first-child { padding-left: 4px; }
+}
+@container (max-width: 640px) {
+  .postable.pos-datatable:is(.pos-inputs, .pos-ranges) :is(th, td) { padding-left: 3px; padding-right: 3px; }
+  .postable.pos-datatable:is(.pos-inputs, .pos-ranges) :is(th, td):first-child { padding-left: 5px; }
+  .postable.pos-datatable:is(.pos-inputs, .pos-ranges) td.pos-serial { padding-right: 0; }
+  .pos-datatable.pos-inputs .posfield__textarea.pos-textbox { padding-left: 4px; padding-right: 4px; }
+  .pos-datatable.pos-inputs .posfield__select { padding-left: 6px; padding-right: 17px; background-position: right 4px center; }
+  .pos-datatable.pos-inputs .pos-col--serial { width: 21px; }
+  .pos-datatable.pos-ranges .pos-col--serial { width: 26px; }
+  .pos-inputs .pos-col--input { width: 86px; }
+  .pos-inputs .pos-col--mean { width: 48px; }
+  .pos-inputs .pos-col--distribution { width: 88px; }
+  .pos-inputs .pos-col--parameter { width: 100px; }
+  .pos-inputs .pos-col--percentile { width: 56px; }
+  .pos-inputs .pos-col--percentile + .pos-col--percentile { width: 50px; }
+  .pos-datatable.pos-inputs .pos-col--remove { width: 32px; }
+  .pos-parameter { grid-template-columns: 31px minmax(0, 1fr); gap: 3px; }
+  .pos-parameter > span { font-size: 10.5px; }
+  .pos-ranges--3 .pos-col--number { width: 52px; }
+  .pos-ranges--3 .pos-col--number:nth-child(3) { width: 56px; }
+  .postable.pos-datatable.pos-ranges .pos-ranges__gap { padding-left: 7px; }
+  .postable.pos-datatable.pos-ranges thead tr:nth-child(2) th:first-child { padding-left: 3px; }
+}
+@media (max-width: 768px) {
+  .pos-workspace .postable:is(.pos-inputs, .pos-ranges) { min-width: 586px; }
+}

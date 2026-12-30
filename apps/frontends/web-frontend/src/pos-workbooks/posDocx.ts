@@ -10,8 +10,18 @@ import {
   WidthType,
   BorderStyle,
 } from "docx";
-import { type PlantOperatingStatesAnalysis } from "interfaces-mef-types/pos/plant-operating-state-analysis";
-import { formatRange, formatDuration, formatFrequency, stateLabel, evolutionLabel, methodLabel, deriveConformance } from "./posSelectors";
+import { POS_SR_CATALOG, type PlantOperatingStatesAnalysis, type PosOutageType } from "interfaces-mef-types/pos/plant-operating-state-analysis";
+import { familyText } from "../newly-developed-methods/shared/uncertainText";
+import { assumptionClosure, posAssumptions } from "./posAssumptions";
+import { barrierText, openBarriers } from "./posBarriers";
+import { posConformance } from "./posConformance";
+import { decayHeatMethod, decayHeatMw, isAtPower } from "./posDecayHeat";
+import { OPERATING_MODE_NAMES, reasonsNotKept, stateTemperature, temperatureUnit } from "./posOperatingStates";
+import { hoursPerOutage, outageHoursPerYear, restOfYearState, stateYears, withOutageTypes, yearValueText } from "./posOutageTypes";
+import { SOURCE_LOCATION_NAMES, radioactiveSources } from "./posRadioactiveSources";
+import { stateLabel } from "./posSelectors";
+import { INPUT_NAMES, PARAMETER_NAMES, inputTarget, parameterText, rangedInputs } from "./posUncertainInputs";
+import { valueRangeText } from "./posValueRange";
 
 function heading(text: string, level: (typeof HeadingLevel)[keyof typeof HeadingLevel]): Paragraph {
   return new Paragraph({
@@ -54,19 +64,34 @@ function dataTable(headers: string[], rows: string[][]): Table {
   });
 }
 
-function frequencyValue(f: number | { value: number }): number {
-  return typeof f === "number" ? f : f.value;
+const OUTAGE_TYPES_PER_TABLE = 5;
+
+function outageTypeGroups(types: PosOutageType[]): PosOutageType[][] {
+  const count = Math.max(1, Math.ceil(types.length / OUTAGE_TYPES_PER_TABLE));
+  return Array.from({ length: count }, (_, index) => types.slice(index * OUTAGE_TYPES_PER_TABLE, (index + 1) * OUTAGE_TYPES_PER_TABLE));
 }
 
-function buildChildren(a: PlantOperatingStatesAnalysis, final: boolean): (Paragraph | Table)[] {
+function uncertainInputRows(pos: PlantOperatingStatesAnalysis): string[][] {
+  return rangedInputs(pos).flatMap((input) => {
+    const { kind, distribution } = input;
+    const target = inputTarget(pos, input);
+    if (kind === undefined || distribution === undefined || target?.mean === undefined) return [];
+    return [[INPUT_NAMES[kind], target.name, yearValueText(target.mean), familyText(distribution.family), `${PARAMETER_NAMES[distribution.family]} ${parameterText(distribution)}`]];
+  });
+}
+
+function buildChildren(pos: PlantOperatingStatesAnalysis, final: boolean): (Paragraph | Table)[] {
+  const a = withOutageTypes(pos, []);
+  const types = a.outageTypes ?? [];
+  const rest = restOfYearState(a)?.uuid;
+  const years = stateYears(a);
   const out: (Paragraph | Table)[] = [];
   const stageLabel = a.plantStage === "PRE_OPERATIONAL" ? "Pre-operational" : "Operational";
   const ccLabel = a.capabilityCategory ?? "N/A";
-  const stateById = new Map(a.plantOperatingStates.map((s) => [s.uuid, s]));
-  const posName = (id: string): string => {
-    const s = stateById.get(id);
-    return s !== undefined ? stateLabel(s.name) : id;
-  };
+  const unit = temperatureUnit(a);
+  const typedHeat = decayHeatMethod(a) === "TYPED";
+  const reasons = reasonsNotKept(a);
+  const notKept = a.plantOperatingStates.filter((state) => reasons.has(state.uuid));
 
   out.push(
     new Paragraph({
@@ -77,14 +102,14 @@ function buildChildren(a: PlantOperatingStatesAnalysis, final: boolean): (Paragr
       children: [new TextRun({ text: "Preliminary Plant Operating State Analysis", size: 28, color: "4C4452" })],
       spacing: { after: 120 },
     }),
-    para(`Capability category target: ${ccLabel}. Scope: ${a.praScope}`),
+    para(`Capability category target: ${ccLabel}.`),
     para(final ? "Status: final — all required items satisfied." : "Status: draft — open items flagged inline."),
   );
 
   out.push(heading("Executive summary", HeadingLevel.HEADING_1));
   out.push(
     para(
-      `This document presents the preliminary Plant Operating State (POS) analysis for ${a.name}, prepared during the ${stageLabel.toLowerCase()} stage to support the design certification submittal. ${a.plantOperatingStates.length} plant operating states across ${a.plantEvolutions.length} plant evolutions have been defined, characterised, and reviewed for completeness against the ${ccLabel} capability target.`,
+      `This document presents the preliminary Plant Operating State (POS) analysis for ${a.name}, prepared during the ${stageLabel.toLowerCase()} stage to support the design certification submittal. ${a.plantOperatingStates.length} plant operating states and ${types.length} outage types have been defined, characterised, and reviewed for completeness against the ${ccLabel} capability target.`,
     ),
   );
 
@@ -92,91 +117,90 @@ function buildChildren(a: PlantOperatingStatesAnalysis, final: boolean): (Paragr
   out.push(heading("Purpose", HeadingLevel.HEADING_2));
   out.push(para(a.documentation.processDescription));
   out.push(heading("Scope", HeadingLevel.HEADING_2));
-  out.push(para(a.praScope));
+  out.push(
+    dataTable(["Reactor type", "Thermal power"], [[a.metadata.plantIdentity?.reactorType ?? "", a.metadata.plantIdentity?.thermalPower ?? ""]]),
+    para(""),
+    dataTable(["Source of radioactive material", "Location", "Barriers"], radioactiveSources(a).map((source) => [source.name, SOURCE_LOCATION_NAMES[source.location], barrierText(source.barriers)])),
+  );
   out.push(heading("Relationship to other documents", HeadingLevel.HEADING_2));
   out.push(para(a.documentation.praTaskInterfaces));
   out.push(heading("Document layout", HeadingLevel.HEADING_2));
-  out.push(para("This report follows the OpenPRA POS template: evolutions, operating states, interviews, screening and grouping, frequencies and durations, decay heat, and references."));
+  out.push(para("This report follows the OpenPRA POS template: operating states, screening, outage types, hours of each state, decay heat, and references."));
   out.push(heading("Quality assurance", HeadingLevel.HEADING_2));
   out.push(para(a.plantRepresentationAccuracy.basis));
 
   out.push(heading("Assumptions and limitations", HeadingLevel.HEADING_1));
   out.push(para("Pre-operational assumptions logged with planned closure actions:"));
-  for (const pa of a.preOperationalAssumptions ?? []) {
-    out.push(bullet(`${pa.description} (risk impact: ${pa.riskImpact}). Closure: ${pa.closureBasis}`));
+  for (const pa of posAssumptions(a)) {
+    out.push(bullet(`${pa.description} (risk impact: ${pa.riskImpact}). Closure: ${assumptionClosure(pa)}`));
   }
   out.push(heading("Sources of model uncertainty", HeadingLevel.HEADING_2));
   out.push(
     dataTable(
-      ["Source", "Impact / treatment"],
-      a.modelUncertainty.uncertaintySources.map((m) => [m.source, m.impact]),
+      ["Input", "State or outage type", "Mean", "Distribution", "Parameter"],
+      uncertainInputRows(a),
     ),
   );
 
-  out.push(heading("Identify plant operating states and evolutions", HeadingLevel.HEADING_1));
-  out.push(heading("Plant evolutions", HeadingLevel.HEADING_2));
+  out.push(heading("Plant operating states", HeadingLevel.HEADING_1));
   out.push(
     dataTable(
-      ["Evolution", "Type", "States"],
-      a.plantEvolutions.map((e) => [evolutionLabel(e.name), e.type.split("_").join(" ").toLowerCase(), String(a.plantOperatingStates.filter((s) => s.evolutionId === e.uuid).length)]),
+      ["State", "Mode", `Temperature (${unit})`, "Open barriers"],
+      a.plantOperatingStates.map((s) => [stateLabel(s.name), OPERATING_MODE_NAMES[s.operatingMode], valueRangeText(stateTemperature(s, unit)), barrierText(openBarriers(s)) || "None"]),
     ),
   );
-  out.push(heading("Plant operating states", HeadingLevel.HEADING_2));
+
+  out.push(heading("Screening plant operating states", HeadingLevel.HEADING_1));
   out.push(
     dataTable(
-      ["State", "Mode", "Coolant Temp", "Power", "Mean duration", "Entry frequency"],
-      a.plantOperatingStates.map((s) => [
-        stateLabel(s.name),
-        s.operatingMode,
-        formatRange(s.rcsParameters.reactorCoolantTemperature),
-        formatRange(s.rcsParameters.powerLevel),
-        formatDuration(s.meanDurationHours),
-        formatFrequency(frequencyValue(s.meanEntryFrequency)),
+      ["State not kept", "Reason for exclusion"],
+      notKept.map((state) => [stateLabel(state.name), reasons.get(state.uuid) ?? ""]),
+    ),
+  );
+
+  out.push(heading("Durations", HeadingLevel.HEADING_1));
+  out.push(heading("Outage types", HeadingLevel.HEADING_2));
+  out.push(
+    dataTable(
+      ["Kept", "Outage type", "Outages per year", "Hours per outage", "Hours per year", "Reason for exclusion"],
+      types.map((type) => [
+        type.retained ? "Yes" : "No",
+        type.name,
+        yearValueText(type.outagesPerYear ?? 0),
+        yearValueText(hoursPerOutage(a, type)),
+        yearValueText(outageHoursPerYear(a, type)),
+        type.retained ? "" : type.justification,
       ]),
     ),
   );
-  out.push(heading("Interviews", HeadingLevel.HEADING_2));
-  out.push(
-    dataTable(
-      ["Date", "Method", "Personnel", "Findings"],
-      (a.interviewRecords ?? []).map((iv) => [iv.date, methodLabel(iv.method), iv.personnelRoles.join(", "), iv.findings]),
-    ),
-  );
-
-  out.push(heading("Screening and grouping plant operating states", HeadingLevel.HEADING_1));
-  out.push(heading("Screening plant operating states", HeadingLevel.HEADING_2));
-  out.push(
-    dataTable(
-      ["State", "Decision", "Justification"],
-      a.screeningRecords.map((r) => [posName(r.posId), r.retained ? "Retained" : "Screened out", r.justification]),
-    ),
-  );
-  out.push(heading("Grouping plant operating states", HeadingLevel.HEADING_2));
-  out.push(
-    dataTable(
-      ["Group", "Members", "Bounding characteristic", "Total duration"],
-      (a.plantOperatingStateGroups ?? []).map((g) => [
-        g.name,
-        g.memberPosIds.map(posName).join(", "),
-        g.boundingCharacteristics.join("; "),
-        formatDuration(g.summedDurationHours),
-      ]),
-    ),
-  );
-
-  out.push(heading("Plant operating state frequencies and durations", HeadingLevel.HEADING_1));
-  out.push(heading("Frequencies and durations analysis", HeadingLevel.HEADING_2));
-  out.push(
-    dataTable(
-      ["State", "Mean duration", "Entry frequency"],
-      a.plantOperatingStates.map((s) => [stateLabel(s.name), formatDuration(s.meanDurationHours), formatFrequency(frequencyValue(s.meanEntryFrequency))]),
-    ),
-  );
+  out.push(heading("Hours of each state", HeadingLevel.HEADING_2));
+  outageTypeGroups(types).forEach((group, index, groups) => {
+    const last = index === groups.length - 1;
+    out.push(
+      dataTable(
+        ["State", ...group.map((type) => type.name), ...(last ? ["Hours per year", "Entries per year"] : [])],
+        a.plantOperatingStates.map((state) => {
+          const year = years.get(state.uuid) ?? { hours: 0, entries: 0 };
+          const isRest = state.uuid === rest;
+          const inOutage = group.map((type) => type.stateHours.find(({ posId }) => posId === state.uuid)?.hours);
+          return [
+            stateLabel(state.name),
+            ...inOutage.map((value) => (isRest ? "—" : value === undefined ? "" : yearValueText(value))),
+            ...(last ? [yearValueText(year.hours), isRest ? "—" : yearValueText(year.entries)] : []),
+          ];
+        }),
+      ),
+      para(""),
+    );
+  });
   out.push(heading("Decay heat levels", HeadingLevel.HEADING_2));
   out.push(
     dataTable(
-      ["State", "Time after shutdown (h)", "Decay-heat level", "Basis"],
-      a.decayHeatCharacterizations.map((d) => [posName(d.posId), String(d.timeAfterShutdownHours), formatRange(d.decayHeatLevel), d.basis]),
+      typedHeat ? ["State", "Decay heat (MW)"] : ["State", "Hours after shutdown", "Decay heat (MW)"],
+      a.plantOperatingStates.filter((state) => !isAtPower(state)).map((state) => {
+        const heat = String(decayHeatMw(a, state) ?? "");
+        return typedHeat ? [stateLabel(state.name), heat] : [stateLabel(state.name), String(state.meanTimeAfterShutdownHours ?? ""), heat];
+      }),
     ),
   );
 
@@ -184,7 +208,7 @@ function buildChildren(a: PlantOperatingStatesAnalysis, final: boolean): (Paragr
   out.push(
     dataTable(
       ["SR", "HLR", "Category", "Status", "Evidence"],
-      deriveConformance(a).filter((c) => c.applicableToStage.includes(a.plantStage)).map((c) => [c.sr, c.hlr, c.capabilityCategory, c.status, c.evidence]),
+      posConformance(a).requirements.map(({ code, isMet, evidence }) => [code, POS_SR_CATALOG[code].hlr, a.capabilityCategory, isMet ? "Met" : "Not met", evidence]),
     ),
   );
 
@@ -214,33 +238,31 @@ function tableLines(rowCount: number): number {
 }
 
 function computePosReportToc(pos: PlantOperatingStatesAnalysis): TocEntry[] {
+  const shown = withOutageTypes(pos, []);
+  const types = shown.outageTypes ?? [];
   const sections: { title: string; indent: 0 | 1; lines: number }[] = [
-    { title: "Executive summary", indent: 0, lines: 3 + paraLines(pos.praScope) },
+    { title: "Executive summary", indent: 0, lines: 3 },
 
     { title: "Introduction", indent: 0, lines: 1 },
     { title: "Purpose", indent: 1, lines: paraLines(pos.documentation.processDescription) },
-    { title: "Scope", indent: 1, lines: paraLines(pos.praScope) },
+    { title: "Scope", indent: 1, lines: tableLines(1) + paraLines("") + tableLines(radioactiveSources(pos).length) },
     { title: "Relationship to other documents", indent: 1, lines: paraLines(pos.documentation.praTaskInterfaces) },
     { title: "Document layout", indent: 1, lines: 3 },
     { title: "Quality assurance", indent: 1, lines: paraLines(pos.plantRepresentationAccuracy.basis) },
 
-    { title: "Assumptions and limitations", indent: 0, lines: 1 + Math.max(1, (pos.preOperationalAssumptions ?? []).length) },
-    { title: "Sources of model uncertainty", indent: 1, lines: tableLines(pos.modelUncertainty.uncertaintySources.length) },
+    { title: "Assumptions and limitations", indent: 0, lines: 1 + Math.max(1, posAssumptions(pos).length) },
+    { title: "Sources of model uncertainty", indent: 1, lines: tableLines(rangedInputs(shown).length) },
 
-    { title: "Identify plant operating states and evolutions", indent: 0, lines: 1 },
-    { title: "Plant evolutions", indent: 1, lines: tableLines(pos.plantEvolutions.length) },
-    { title: "Plant operating states", indent: 1, lines: tableLines(pos.plantOperatingStates.length) },
-    { title: "Interviews", indent: 1, lines: tableLines((pos.interviewRecords ?? []).length) },
+    { title: "Plant operating states", indent: 0, lines: tableLines(pos.plantOperatingStates.length) },
 
-    { title: "Screening and grouping plant operating states", indent: 0, lines: 1 },
-    { title: "Screening plant operating states", indent: 1, lines: tableLines(pos.screeningRecords.length) },
-    { title: "Grouping plant operating states", indent: 1, lines: tableLines((pos.plantOperatingStateGroups ?? []).length) },
+    { title: "Screening plant operating states", indent: 0, lines: tableLines(reasonsNotKept(pos).size) },
 
-    { title: "Plant operating state frequencies and durations", indent: 0, lines: 1 },
-    { title: "Frequencies and durations analysis", indent: 1, lines: tableLines(pos.plantOperatingStates.length) },
-    { title: "Decay heat levels", indent: 1, lines: tableLines(pos.decayHeatCharacterizations.length) },
+    { title: "Durations", indent: 0, lines: 1 },
+    { title: "Outage types", indent: 1, lines: tableLines(types.length) },
+    { title: "Hours of each state", indent: 1, lines: outageTypeGroups(types).length * tableLines(pos.plantOperatingStates.length) },
+    { title: "Decay heat levels", indent: 1, lines: tableLines(pos.plantOperatingStates.filter((state) => !isAtPower(state)).length) },
 
-    { title: "Conformance summary", indent: 0, lines: tableLines(deriveConformance(pos).filter((c) => c.applicableToStage.includes(pos.plantStage)).length) },
+    { title: "Conformance summary", indent: 0, lines: tableLines(posConformance(pos).requirements.length) },
 
     { title: "References", indent: 0, lines: 5 },
   ];

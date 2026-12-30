@@ -1,0 +1,4 @@
+.pos-workspace .posrevbanner { grid-template-columns: 36px minmax(0, 1fr) auto; margin: 0; padding: 18px 20px; border-radius: 12px; }
+@media (max-width: 768px) {
+  .pos-workspace .posrevbanner > :nth-child(3) { grid-column: 1 / -1; justify-self: start; }
+}

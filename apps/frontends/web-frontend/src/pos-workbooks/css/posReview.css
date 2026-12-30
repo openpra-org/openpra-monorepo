@@ -1,0 +1,71 @@
+.pos-commentfilters { flex-wrap: wrap; }
+.pos-commentfilters .poschip { cursor: pointer; }
+.pos-workspace .poscomments { margin-top: 0; gap: 22px; }
+
+.pos-avatar { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: var(--color-primary-soft); font-size: 12px; font-weight: 700; color: var(--color-primary); }
+.pos-avatar--small { width: 24px; height: 24px; font-size: 11px; }
+.pos-comment { padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); font-size: 13px; line-height: 20px; color: var(--color-text); }
+.pos-comment--wide { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; }
+.pos-comment__main { min-width: 0; }
+.pos-comment__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pos-comment__author { font-weight: 600; }
+.pos-comment__detail { font-size: 12px; color: var(--color-text-muted); }
+.pos-comment__badges { display: inline-flex; gap: 8px; margin-left: auto; }
+.pos-comment__requirement { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; font-size: 12px; line-height: 22px; color: var(--color-text-muted); }
+.pos-comment__requirement > :last-child { line-height: 18px; padding: 2px 0; }
+.pos-comment__requirement > .poschip { padding: 1px 8px; line-height: 18px; }
+.pos-comment__text { margin: 8px 0 0; overflow-wrap: anywhere; }
+.pos-comment__foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.pos-comment__foot > .posbadge { margin-right: auto; }
+.pos-resolution { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; column-gap: 8px; margin-top: 8px; }
+.pos-resolution > .posfield__label { line-height: 34px; }
+.pos-resolution__text { box-sizing: border-box; min-height: 34px; padding: 7px 11px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.pos-resolution .posfield__textarea.pos-textbox { min-height: 34px; padding: 6px 10px; line-height: 20px; }
+.pos-resolution__actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 66px; min-height: 34px; margin-left: 4px; }
+
+.pos-review-sign:empty { display: none; }
+.pos-review-sign .posapprove__signcard { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; border-color: var(--color-border); box-shadow: none; }
+.pos-review-sign .posapprove__signer { margin: 0; padding: 0; }
+.pos-review-sign .posapprove__ackrow { margin: 0; }
+.pos-review-sign .posapprove__signbtn { width: auto; margin: 0 0 0 auto; }
+.pos-review-sign .posapprove__sig-confirm,
+.pos-review-sign .posapproval__error { box-sizing: border-box; flex: 1 1 100%; margin: 0; }
+
+.pos-workspace .posroster { gap: 18px 20px; }
+.pos-workspace .posroster__group-label { font-size: 11px; letter-spacing: 0.08em; color: var(--color-text-subtle); }
+.pos-workspace .posroster__people { gap: 12px; }
+.pos-workspace .posroster__person { padding: 0; border-radius: 0; background: none; }
+.pos-workspace .posroster__person-name { font-size: 13px; }
+.pos-workspace :is(.posroster__person-name, .posroster__person-desig) { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.pos-workspace .posroster__empty { padding: 0; font-size: 13px; }
+
+.pos-workspace .posrevdock { border-color: var(--color-border); box-shadow: 0 8px 24px rgba(32, 20, 56, 0.16); }
+.pos-workspace .posrevdock[hidden] { display: none; }
+.pos-workspace .posrevdock__head { align-items: center; padding: 16px 18px; background: var(--color-surface); }
+.pos-workspace .posrevdock__head .posdock__close { flex: none; margin-right: -4px; line-height: 0; }
+.pos-workspace .posrevdock__body { gap: 10px; padding: 16px 18px; }
+.pos-workspace .posrevdock__composer { padding: 16px 18px; background: var(--color-surface); }
+.pos-workspace .posrevdock__composer > .pos-eyebrow { margin-bottom: 10px; }
+.pos-workspace .posrevdock__composer textarea { font-size: 13px; }
+.pos-workspace .posrevdock-fab { gap: 8px; padding: 8px 14px; font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(32, 20, 56, 0.16); }
+.pos-workspace .posrevdock-fab__count { min-width: 20px; height: 20px; font-family: inherit; font-size: 11px; font-weight: 700; }
+.pos-workspace.posw--approver .posrevdock-fab { border-color: var(--color-approver); background: var(--color-approver); }
+.pos-workspace.posw--approver .posrevdock-fab__count { color: var(--color-approver); }
+.pos-workspace.posw--approver .posrevdock-fab--open { background: var(--color-surface); color: var(--color-approver); }
+.pos-workspace.posw--approver .posrevdock-fab--open .posrevdock-fab__count { background: var(--color-approver); color: #fff; }
+.pos-workspace:is(.posw--reviewer, .posw--approver) :is(.posmain, .pos-conformance__body) { padding-bottom: 80px; }
+.pos-workspace .pos-commentpanel--form { top: auto; }
+.pos-composer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 10px; margin-bottom: 8px; }
+.pos-composer__requirement { grid-column: 1 / -1; margin: 0; font-size: 12px; line-height: 1.45; color: var(--color-text-muted); }
+.pos-workspace .posrevdock .pos-composer .posfield__select {
+  background: var(--color-surface) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237a7388' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>") no-repeat right 12px center;
+}
+.pos-workspace.posw--approver .posrevdock__composer .posfield__textarea { background: var(--color-surface); color: var(--color-text); pointer-events: auto; }
+@media (max-width: 768px) {
+  .pos-workspace .posrevdock { inset: auto 0 0; width: auto; max-width: none; height: 80dvh; border-radius: 12px 12px 0 0; }
+  .pos-workspace .pos-commentpanel--form { height: auto; }
+  .pos-workspace .posrevdock-fab--open { display: none; }
+  .pos-resolution { grid-template-columns: minmax(0, 1fr) auto; }
+  .pos-resolution > .posfield__label { grid-column: 1 / -1; line-height: 18px; }
+  .pos-resolution__text { padding-left: 0; }
+}

@@ -1,0 +1,52 @@
+.pos-outages .pos-col--kept { width: 50px; }
+.pos-outages .pos-col--from { width: max(92px, 9cqw); }
+.pos-outages .pos-col--count, .pos-outages .pos-col--hours, .pos-outages .pos-col--year { width: 10%; }
+.pos-outages .pos-col--reason { width: 24%; }
+
+.pos-hours .pos-col--type { width: calc(55% / max(var(--pos-types), 3)); }
+.pos-hours .pos-col--year { width: 11%; }
+.pos-hours .pos-col--entries { width: 10%; }
+.postable.pos-datatable.pos-hours .pos-hours__group { padding-bottom: 2px; vertical-align: top; }
+.postable.pos-datatable.pos-hours .pos-hours__type { padding-top: 2px; border-radius: 0; font-size: 12px; line-height: 16px; letter-spacing: 0; text-transform: none; color: var(--color-text); }
+.postable.pos-datatable.pos-hours .pos-hours__out, .pos-hours .pos-hours__out .posfield__input { color: var(--color-text-subtle); }
+.postable.pos-datatable.pos-hours .pos-hours__over { color: var(--color-error); }
+
+@container (max-width: 800px) {
+  .pos-datatable:is(.pos-outages, .pos-hours) .pos-col--serial { width: 28px; }
+  .pos-outages .pos-col--kept { width: 38px; }
+  .pos-outages .pos-col--from { width: 72px; }
+  .pos-outages .pos-col--count, .pos-outages .pos-col--hours, .pos-outages .pos-col--year { width: 64px; }
+  .pos-outages .pos-col--reason { width: 26%; }
+  .pos-datatable.pos-outages .pos-col--remove { width: 38px; }
+  .pos-hours .pos-col--type { width: calc((100cqw - max(20cqw, 130px) - 150px) / max(var(--pos-types), 3)); }
+  .pos-hours .pos-col--year { width: 66px; }
+  .pos-hours .pos-col--entries { width: 60px; }
+  .postable:is(.pos-outages, .pos-hours) th { font-size: 10px; letter-spacing: 0.03em; }
+  .postable.pos-datatable:is(.pos-outages, .pos-hours) :is(th, td) { padding-left: 4px; padding-right: 4px; }
+  .postable.pos-datatable:is(.pos-outages, .pos-hours) :is(th, td):first-child { padding-left: 8px; }
+  .postable.pos-datatable.pos-hours th.pos-hours__type { padding-left: 4px; font-size: 11px; line-height: 14px; }
+  .pos-datatable:is(.pos-outages, .pos-hours) :is(.posfield__input, .posfield__textarea.pos-textbox) { padding-left: 7px; padding-right: 7px; font-size: 12px; }
+  .pos-datatable:is(.pos-outages, .pos-hours) .posfield__select { padding-left: 7px; padding-right: 19px; background-position: right 5px center; font-size: 12px; }
+  :is(.pos-outages, .pos-hours) .pos-states__value { font-size: 12px; }
+}
+@container (max-width: 640px) {
+  .pos-datatable.pos-outages .pos-col--serial { width: 21px; }
+  .pos-datatable.pos-hours .pos-col--serial { width: 26px; }
+  .pos-outages .pos-col--kept { width: 32px; }
+  .pos-outages .pos-col--from { width: 64px; }
+  .pos-outages .pos-col--count, .pos-outages .pos-col--hours, .pos-outages .pos-col--year { width: 58px; }
+  .pos-outages .pos-col--reason { width: 140px; }
+  .pos-datatable.pos-outages .pos-col--remove { width: 32px; }
+  .pos-hours .pos-col--type { width: calc((max(100cqw, 586px) - 109px - 116px) / max(var(--pos-types), 3)); }
+  .pos-hours .pos-col--year { width: 62px; }
+  .pos-hours .pos-col--entries { width: 54px; }
+  .postable.pos-datatable:is(.pos-outages, .pos-hours) :is(th, td) { padding-left: 3px; padding-right: 3px; }
+  .postable.pos-datatable:is(.pos-outages, .pos-hours) :is(th, td):first-child { padding-left: 5px; }
+  .postable.pos-datatable:is(.pos-outages, .pos-hours) td.pos-serial { padding-right: 0; }
+  .postable.pos-datatable.pos-hours th.pos-hours__type { padding-left: 3px; }
+  .pos-datatable:is(.pos-outages, .pos-hours) :is(.posfield__input, .posfield__textarea.pos-textbox) { padding-left: 6px; padding-right: 6px; }
+  .pos-datatable:is(.pos-outages, .pos-hours) .posfield__select { padding-left: 6px; padding-right: 17px; background-position: right 4px center; }
+}
+@media (max-width: 768px) {
+  .pos-workspace .postable:is(.pos-outages, .pos-hours) { min-width: 586px; }
+}

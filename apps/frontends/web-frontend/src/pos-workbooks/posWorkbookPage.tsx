@@ -1,30 +1,27 @@
-import { JSX, useCallback, useEffect, useMemo, useState } from "react";
+import { JSX, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useWorkbookSharing } from "../workbooks/useWorkbookSharing";
 import { WorkbookAccessRedirect } from "../workbooks/workbookAccessRedirect";
 import { WorkbookSharingProvider } from "../workbooks/workbookSharing";
+import { WorkbookViewMemory } from "../workbooks/workbookViewMemory";
 import { useWorkbookLiveUpdates } from "../workbooks/useWorkbookLiveUpdates";
 import { type PlantOperatingStatesAnalysis } from "interfaces-mef-types/pos/plant-operating-state-analysis";
-import { type PRAConfigurationControl } from "interfaces-mef-types/cross-cutting/pra-configuration-control";
-import { type NewlyDevelopedMethod } from "interfaces-mef-types/cross-cutting/newly-developed-methods";
-import { fetchJson } from "../api/client";
 import { getProject } from "../projects/projectApi";
 import {
   getPosWorkbook,
   postPosComment,
   patchPosComment,
   submitPosForReview,
-  signPosReview,
-  signPosApproval,
   requestPosRevision,
+  startPosRevision,
   getPosExampleOptions,
   loadPosExample,
   unloadPosExample,
   listPosDocuments,
   uploadPosDocument,
   deletePosDocument,
-  updatePosDocument,
   getPosDocumentDownload,
+  posDocumentContentPath,
   type PosWorkbookRoleName,
   type PosDocumentEntry,
   type PosExampleOption,
@@ -32,39 +29,17 @@ import {
 import { PosWorkbench } from "./posDemoPage";
 import { PosWorkbookProvider, type PosWorkbookData } from "./posWorkbookContext";
 import { loadPosDaOutages } from "./posDaLinks";
+import { withStateHours } from "./posOutageTypes";
+import { type PosReviewActions } from "./posReviewComments";
+import { usePosSigners } from "./posSigners";
 import { LoadExampleModal, UnloadExampleModal } from "../workbooks/exampleWorkbookModal";
 import { type PosPersona } from "./posViewData";
-import { useMefPatch } from "./useMefPatch";
+import { useMefPatch, type Mutator } from "./useMefPatch";
 import { useAuth } from "../auth/AuthContext";
 import { WorkbookApprovalTable } from "../workbooks/workbookApprovalTable";
 import { WorkbookSignCard } from "../workbooks/workbookSignCard";
 import { WorkbookRoster } from "../workbooks/workbookRoster";
 import { WorkbookRolesModal } from "../workbooks/workbookRolesModal";
-
-interface ExampleSlugResponse {
-  slug: string;
-  kind: string;
-  mef: unknown;
-  updatedAt: string;
-}
-
-interface PosBundleResponse {
-  pos: ExampleSlugResponse;
-  configurationControl: ExampleSlugResponse;
-  newlyDevelopedMethods: ExampleSlugResponse[];
-}
-
-const STEP_SR_HINT: Record<string, string | undefined> = {
-  setup: undefined,
-  evolutions: "POS-A1",
-  states: "POS-A2",
-  interviews: "POS-A3",
-  screening: "POS-A4",
-  grouping: "POS-A5",
-  frequency: "POS-A8",
-  decayheat: "POS-A9",
-  handoff: "POS-D1",
-};
 
 function PosWorkbookPage(): JSX.Element {
   const { id } = useParams<{ id: string }>();
@@ -90,17 +65,11 @@ function PosWorkbookPage(): JSX.Element {
     let cancelled = false;
     Promise.all([
       getPosWorkbook(id),
-      fetchJson<PosBundleResponse>("/api/example-workbooks/pos-bundle"),
       listPosDocuments(id).catch(() => [] as PosDocumentEntry[]),
     ])
-      .then(async ([workbook, bundle, docs]) => {
+      .then(async ([workbook, docs]) => {
         if (cancelled) return;
-        setData({
-          pos: workbook.mef,
-          cc: bundle.configurationControl.mef as PRAConfigurationControl,
-          nms: bundle.newlyDevelopedMethods.map((nm) => nm.mef as NewlyDevelopedMethod),
-          projectId: workbook.projectId,
-        });
+        setData({ pos: workbook.mef, projectId: workbook.projectId });
         setMyRoles(workbook.myRoles);
         setHasPreviousMef(workbook.hasPreviousMef);
         setDocuments(docs);
@@ -145,11 +114,16 @@ function PosWorkbookPage(): JSX.Element {
     console.error("MEF patch failed:", message);
   }, []);
 
-  const { patch: mefPatch } = useMefPatch(
+  const { patch } = useMefPatch(
     id ?? "",
     data?.pos ?? null,
     updatePos,
     onPatchError,
+  );
+  const daOutages = data?.daOutages;
+  const mefPatch = useCallback(
+    (mutator: Mutator): Promise<void> => patch((draft) => withStateHours(mutator(draft), daOutages ?? [])),
+    [patch, daOutages],
   );
 
   const refreshDocuments = useCallback(async (): Promise<void> => {
@@ -165,7 +139,12 @@ function PosWorkbookPage(): JSX.Element {
     updatePos(workbook.mef);
     setMyRoles(workbook.myRoles);
   }, [id, updatePos]);
-  useWorkbookLiveUpdates(id, refreshFromServer);
+  const refreshApproval = useCallback((): void => setApprovalRefresh((count) => count + 1), []);
+  const refreshReview = useCallback((): Promise<void> => {
+    refreshApproval();
+    return refreshFromServer();
+  }, [refreshApproval, refreshFromServer]);
+  useWorkbookLiveUpdates(id, refreshReview);
 
   const availablePersonas = useMemo<PosPersona[]>(() => {
     const out: PosPersona[] = [];
@@ -182,35 +161,25 @@ function PosWorkbookPage(): JSX.Element {
     if (!availablePersonas.includes(persona)) setPersona(availablePersonas[0]);
   }, [availablePersonas, persona]);
 
-  const actions = useMemo(() => {
+  const signers = usePosSigners(id, approvalRefresh);
+  const reviewSaves = useRef<Promise<void>>(Promise.resolve());
+  const saveReview = useCallback((save: () => Promise<PlantOperatingStatesAnalysis>): Promise<void> => {
+    const saved = reviewSaves.current.then(save).then(updatePos);
+    reviewSaves.current = saved.catch(() => undefined);
+    return saved;
+  }, [updatePos]);
+
+  const actions = useMemo<PosReviewActions | undefined>(() => {
     if (id === undefined) return undefined;
     return {
-      postComment: async (text: string, severity: "MAJOR" | "MINOR" | "OBSERVATION", stepId: string): Promise<void> => {
-        const pos = await postPosComment(id, { text, severity, associatedSr: STEP_SR_HINT[stepId] });
-        updatePos(pos);
-      },
-      toggleResolve: async (commentId: string, nextResolved: boolean): Promise<void> => {
-        const pos = await patchPosComment(id, commentId, { resolved: nextResolved });
-        updatePos(pos);
-      },
-      submitForReview: async (): Promise<void> => {
-        const pos = await submitPosForReview(id);
-        updatePos(pos);
-      },
-      signReview: async (): Promise<void> => {
-        const pos = await signPosReview(id);
-        updatePos(pos);
-      },
-      signApproval: async (): Promise<void> => {
-        const pos = await signPosApproval(id);
-        updatePos(pos);
-      },
-      requestRevision: async (note: string): Promise<void> => {
-        const pos = await requestPosRevision(id, note);
-        updatePos(pos);
-      },
+      postComment: ({ text, severity, requirement }) => saveReview(() => postPosComment(id, { text, severity, associatedSr: requirement })),
+      resolveComment: (commentId, resolved) => saveReview(() => patchPosComment(id, commentId, { resolved })),
+      saveResolution: (commentId, resolution) => saveReview(() => patchPosComment(id, commentId, { resolution })),
+      submitForReview: () => saveReview(() => submitPosForReview(id)).then(refreshApproval),
+      requestRevision: () => saveReview(() => requestPosRevision(id, "")).then(refreshApproval),
+      startRevision: () => saveReview(() => startPosRevision(id)).then(refreshApproval),
     };
-  }, [id, updatePos]);
+  }, [id, saveReview, refreshApproval]);
 
   const documentsBundle = useMemo(() => {
     if (id === undefined) return undefined;
@@ -219,6 +188,7 @@ function PosWorkbookPage(): JSX.Element {
     return {
       list: documents,
       canUpload,
+      contentPath: (documentId: string): string => posDocumentContentPath(id, documentId),
       onUpload: async (file: File): Promise<void> => {
         await uploadPosDocument(id, file);
         await refreshDocuments();
@@ -231,17 +201,13 @@ function PosWorkbookPage(): JSX.Element {
         const { url } = await getPosDocumentDownload(id, documentId);
         window.open(url, "_blank", "noopener");
       },
-      onUpdate: async (documentId: string, fields: { name?: string; notes?: string }): Promise<void> => {
-        await updatePosDocument(id, documentId, fields);
-        await refreshDocuments();
-      },
     };
   }, [id, documents, myRoles, data?.pos.workflowState, refreshDocuments]);
 
   if (error !== null) {
     return <div className="posw"><main className="posmain"><p className="pws-status pws-status--error">{error}</p></main></div>;
   }
-  if (data === null || id === undefined || !sharing.loaded) {
+  if (data === null || id === undefined || actions === undefined || !sharing.loaded) {
     return <div className="posw"><main className="posmain"><p className="pws-status">Loading workbook…</p></main></div>;
   }
 
@@ -254,6 +220,7 @@ function PosWorkbookPage(): JSX.Element {
   return (
     <WorkbookSharingProvider workbookId={id} workbookName={workbookName} sharing={sharing}>
     <PosWorkbookProvider data={data}>
+      <WorkbookViewMemory scope={`pos.${id}`}>
       <PosWorkbench
         key={reloadKey}
         data={data}
@@ -265,6 +232,8 @@ function PosWorkbookPage(): JSX.Element {
         onLoadExample={canLoadExample ? () => setLoadExOpen(true) : undefined}
         onUnloadExample={canUnloadExample ? () => setUnloadExOpen(true) : undefined}
         actions={actions}
+        actingUsername={actingUsername}
+        signers={signers}
         documents={documentsBundle}
         headerMeta={{
           projectName,
@@ -283,18 +252,22 @@ function PosWorkbookPage(): JSX.Element {
             currentPersona={persona}
             myOpenComments={data.pos.internalReviewComments.comments.filter((c) => c.authorId === actingUsername && !c.resolved).length}
             refreshSignal={approvalRefresh}
-            onSigned={() => setApprovalRefresh((n) => n + 1)}
+            onSigned={() => void refreshReview().catch((error: Error) => onPatchError(error.message))}
           />
         )}
         renderRoster={() => (
           <WorkbookRoster workbookId={id} refreshSignal={approvalRefresh} />
         )}
       />
+      </WorkbookViewMemory>
       {rolesOpen && (
         <WorkbookRolesModal
           workbookId={id}
           onClose={() => setRolesOpen(false)}
-          onChanged={(res) => setMyRoles(res.myRoles)}
+          onChanged={(res) => {
+            setMyRoles(res.myRoles);
+            refreshApproval();
+          }}
         />
       )}
       {loadExOpen && (

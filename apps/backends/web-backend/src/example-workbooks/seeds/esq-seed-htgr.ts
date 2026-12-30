@@ -244,7 +244,7 @@ const modelIntegration: ModelIntegration = {
   ],
   integrationVerification: "The integrated model is checked against the sequence delineation and the system models before quantification.",
   scopeCoverage: {
-    radionuclideSources: ["In-core TRISO fuel", "Primary circuit plateout", "In-core TRISO fuel (decay)", "Primary helium (vented)", "Spent fuel blocks in transfer"],
+    radionuclideSources: ["In-core TRISO fuel", "Primary circuit plateout", "Primary helium", "Spent fuel blocks in transfer"],
     initiatingEventGroups: ["IEG-01", "IEG-02", "IEG-03", "IEG-04", "IEG-05", "IEG-06", "IEG-07", "IEG-08", "IEG-09", "IEG-10", "IEG-11", "IEG-12", "IEG-13", "IEG-14", "IEG-15", "IEG-16", "IEG-17", "IEG-18", "IEG-19", "IEG-20", "IEG-21"],
     hazardGroups: ["Internal events"],
     plantOperatingStates: ["POS-01", "POS-02", "POS-03", "POS-04", "POS-05", "POS-06", "POS-07", "POS-08", "POS-09"],

@@ -1,203 +1,117 @@
-# POS Workbook — Feature Spec (TODO)
+# POS Workbook: Feature Spec
 
-Make the Plant Operating State (POS) workbook perform real Probabilistic Risk
-Assessment, not just display example data. Grounded in the verified POS research
-findings and the actual files in this folder.
+The Plant Operating States (POS) workbook holds the operating states of the plant, the hours of each state and the plant condition in each state.
+A field stays in POS only when a later workbook, the report or a calculation of POS uses it.
 
-**Status legend:** `[ ]` not started · `[~]` partial/exists-but-fake · `[x]` done.
+The data contract is `apps/interfaces/mef-types/pos/plant-operating-state-analysis.ts`.
 
----
+## Steps
 
-## 0. Context — what already exists (do NOT rebuild)
+| Step | Cards | Data |
+| --- | --- | --- |
+| 01 Scope | Sources, Plant, Sources of radioactive material | `linkedWorkbooks.DA`, `metadata.plantIdentity`, `radioactiveMaterialSources` |
+| 02 States | Operating states, Decay heat curve, Assumptions | `plantOperatingStates`, `screeningRecords`, `decayHeatCurve`, `preOperationalAssumptions` |
+| 03 Durations | Outage types, Hours of each state | `outageTypes`, `restOfYearStateId` |
+| 04 Uncertainty | Uncertain inputs, Range of each state, Effect on the risk | `uncertainInputs` |
+| 05 Draft | Report, documents and submission for review | `documentation`, `plantStage`, `documentBorders` |
+| 06 Review | Workbook roster, All review comments, Signature of the reviewer | `internalReviewComments`, `workflowState`, backend records |
+| 07 Approval | State of the workflow, What is being attested, Signatures, After the approval | `workflowState`, `version`, backend records |
 
-- [x] MEF schema is comprehensive — `apps/interfaces/mef-types/pos/plant-operating-state-analysis.ts` (evolutions, states, screening, groups, decay-heat, validation rules, transitions, documentation).
-- [x] Backend is live — `posWorkbookApi.ts` (persistence, roles, comments, workflow sign-offs, document upload/download, load/unload example).
-- [x] Patch plumbing — `useMefPatch.ts` (`mefPatch` / `mefPatchDebounced`).
-- [x] Read selectors — `posSelectors.ts` (views over the MEF document).
-- [x] Step 01 Scope — fully controlled + patch-wired (plant identity, scope, stage, CC, at-power/LPSD/hazard toggles).
-- [x] Step 02 Documents — upload/delete/download wired to backend (extraction intelligence is fake).
-- [x] Step 10 Draft — real docx TOC + conformance scoring + submit-to-review.
-- [x] Steps 11–12 Review/Approval — real comments + sign-off workflow.
+## Row numbers
 
-**Core deficiency to fix:** Steps 03–09 only render pre-baked example data. The
-one editor (the drawer) uses uncontrolled `defaultValue` inputs that never save.
-There is no quantification and no physics. An analyst cannot author a POS today.
+- Each table with rows that the user adds shows the number of the row in its first column, left of "Kept".
+- The number is the place of the row in the full list, so page 2 starts with 11, and a removal moves the later numbers up.
+- A state keeps its number of "Operating states" in "Hours of each state" and in "Range of each state".
+- "Range of each state" has no row for an excluded state, so its numbers can have gaps.
+- The panel names an entry without a name by the same number, for example "state 4".
+- The number is not saved.
 
----
+## Step 03 calculations
 
-## 1. Design principles (apply to every task below)
+- An outage type has a number of outages per year and the hours of each state in one outage.
+- Hours per year of a state = sum over the kept outage types of outages per year × hours per outage.
+- Entries per year of a state = sum of the outages per year of the kept outage types that have hours in the state.
+- The rest of the year goes to one state: 8,760 h minus the hours per year of all outage types, kept and excluded.
+- The results go to `meanDurationHours` and `meanEntryFrequency` of each state, because the later workbooks read these fields.
+- A negative rest of the year shows in red and is saved as 0 h.
 
-- [ ] Schema-first — map to existing MEF fields; only add schema where physics demands it (see §11).
-- [ ] Every editor is **controlled** and **patch-wired** via `mefPatchDebounced` / `mefPatch`. No `defaultValue`-only inputs anywhere.
-- [ ] Derived fields are **computed, never typed** (duration fractions, coverage %, conditional probabilities, decay heat at t, time-to-boil).
-- [ ] Conformance flips as a **side effect** of completing work (the dock chips already read `conformanceMatrix`).
-- [ ] Repo conventions: JSX + CSS separated, no `any`/`never`/`unknown`, no regex, no eslint-disable, no inline comments, exact dependency pins.
+## Step 04 calculations
 
----
+- An uncertain input is a number of Steps 01 to 03: thermal power, decay heat factor, hours after shutdown, decay heat, outages per year, hours per outage or hours of a state.
+- The first three inputs apply when the decay heat is calculated, and the typed decay heat applies when it is typed.
+- The mean is the value of the earlier step, and only the distribution and its parameter are typed and saved.
+- An input has a normal distribution cut at 0, a lognormal, a gamma or a maximum entropy distribution.
+- PRAXIS calculates the 5th and the 95th percentile of each input and of each result.
+- Hours per year of a state = outages per year × hours per outage × share of the state, and a state with its own range does not follow the range of the outage.
+- Decay heat of a state = thermal power × factor × share of the decay heat curve at the hours after shutdown.
+- One product is an exact law, and a sum uses 10,000 Latin hypercube samples with a fixed seed.
+- Each input is one shared parameter of the samples, so the same data always gives the same percentiles.
+- The rest of the year is 8,760 h minus the hours of all outage types, and it has a range when one of these outage types has a range.
+- Only an input with a parameter that fits its mean counts.
+- The effect of the ranges on the risk is not supported yet.
 
-## 2. Step 03 — Plant Evolutions (`PlantEvolution[]`)
+## Step 05 borders in documents
 
-Enumerate the representative plant evolutions. SR target: **POS-A1, A2, A6, A13**.
+- The "Upload" button shows only to a person who can edit the draft.
+- "Edit" opens an uploaded PDF or image, and a drag on the page draws a border.
+- A border has a number, a page, a region and the inputs of Steps 01 to 04 that it supports.
+- The region is a fraction of the page, so it fits each zoom and each screen.
+- The page is the page of the file, not the number that is printed on it.
+- "Download marked pages" makes a file that has only the pages with borders.
+- For an operational plant, POS-A4 needs a border for an input of Step 02, and POS-C5 needs a border for an input of Step 03.
+- The removal of a document also removes its borders.
 
-- [x] CRUD: add / edit / delete evolution ("Add evolution" → drawer in create mode).
-- [x] Editor fields → `plantEvolutions[i]`: `name`, `type` (`EvolutionType` select), `description`, `operatingModes[]` (multi-select `OperatingMode`), `sourceDocumentRef`.
-- [ ] POS-A2 evidence checklist — the 9 `reviewedDocumentation` sub-fields (operating modes / RCB configs / RCS ranges / decay-heat mechanisms / instrumentation / activities-leading-to-changes / barrier status / SSC capability changes / operational assumptions) as a checklist that drives A2 conformance.
-- [ ] POS-A1 coverage banner — show which mandated evolution types are present (refueling outage, controlled shutdown, forced outage, at-power); warn on any missing.
-- [ ] POS-A6 `futureEvolutionReview` (operating plants): higher-risk states not previously encountered / earlier-or-later entry decay-heat impacts / duration changes.
-- [ ] POS-A13 pre-op assumptions sub-card.
-- [x] Replace the "Add evolution — coming soon" stub in `posScreens.tsx`.
+## Step 06 review
 
----
+- The top card shows the state of the workflow and the number of open comments.
+- A comment has a text, a severity and one requirement of the standard, or "General".
+- The comment panel of a step shows the comments of this step, and it offers only the requirements of this step for the plant stage.
+- The preparer writes the resolution of each open comment with "Edit", and only a reviewer or the approver marks a comment as resolved or opens it again.
+- A resolution does not change when its comment is resolved or the workbook is approved.
+- POS-A10 is met when the scope has only internal events, or when it has a comment and all its comments are resolved.
+- A reviewer signs in Step 06 after all their own comments are resolved.
+- The preparer sends the workbook to the approver in Step 06 after all reviewers signed.
+- The comments are saved one after the other through the review routes, not through `mefPatch`.
 
-## 3. Step 04 — Operating States (`PlantOperatingState[]`) — THE HEART
+## Step 07 approval
 
-Mutually-exclusive, collectively-exhaustive states with full attributes.
-SR target: **POS-A3, A9, A11**. Convert the read-only drawer into a real,
-controlled, patch-wired editor.
+- One card shows the state of the workflow and the person who must sign next.
+- The approver signs first, then the preparers sign, and the last signature approves the workbook and locks it.
+- The card of the approved workbook has the "New revision" button for a preparer or a co-preparer.
+- A new revision gets the next version number, goes back to the draft and loses the signatures and the linked revisions, and the comments stay.
+- No copy of the approved version is kept yet.
+- Peer review, audit and configuration control are not supported yet.
 
-- [ ] CRUD: add / edit / delete state; replace "Add state — coming soon" stub.
-- [ ] **Section 1 — Identity:** `name`, `evolutionId` (select), `operatingMode`, `description`, `rcbConfiguration`.
-- [ ] **Section 2 — RCS parameters** (`ReactorCoolantSystemParameters`), each a `ParameterRange` (min / max / representative / units) editor:
-  - [ ] `powerLevel`, `decayHeatLevel`, `reactorCoolantTemperature`, `coolantPressure`
-  - [ ] optional `reactorLevel`, `coolantInventory`, `timeAfterShutdownHours`
-  - [ ] `rcsConfigurationDescription` (free text)
-  - [ ] extensible `otherParameters` map
-- [ ] **Section 3 — Radioactive material sources** (`RadioactiveSource[]`): add/remove with location (in-core / ex-core), radionuclides, status, release paths, barriers, screening status. (Ex-core sources — spent fuel, cover gas — matter for non-LWR.)
-- [ ] **Section 4 — Radionuclide transport barriers** (`RadionuclideTransportBarrier[]`): name + `BarrierStatus` + monitoring params + breach criteria; wire the broken-barrier highlight to live data.
-- [ ] **Section 5 — Time boundary** (`TimeBoundary`): starting/ending condition + `transitionParameters[]` (parameter, threshold, units, monitored, instruments).
-- [ ] **Section 6 — Decay-heat removal config** (`DecayHeatRemovalConfiguration`): primary / secondary / passive `Record<string, SystemStatus>` editors (YES / NO / STANDBY / OOS per train).
-- [ ] **Section 7 — SSC operational characteristics** (`SscOperationalCharacteristic[]`) → POS-A11: SSC ref + desired state + supported safety-function category.
-- [ ] **Section 8 — Safety functions** (`SafetyFunction[]`): category, success/failure criteria, success-criteria IDs, implementation mechanisms, supporting SSCs, applicable initiating events.
-- [ ] **Section 9 — Available instrumentation** (`Instrument[]`): per-state monitoring set.
-- [ ] **Section 10 — Pre-op assumptions** per state → POS-A13.
-- [ ] Remove all uncontrolled `defaultValue` inputs from `posDrawer.tsx`; every field calls patch.
+## Conformance
 
----
+- A row of the panel is one check of the data, and it lists each requirement that needs this check.
+- An open row is an order that names the entry and its problem, for example "Enter the name of state 4".
+- A click on a row opens the step, the page of the table and the field where the person can solve it.
+- A check that needs a missing first entry waits, so an empty workbook shows only the first entries to add.
+- One value that two checks need shows as one row.
+- A requirement is met when all its checks are met.
+- The requirements of the other plant stage are in one row, "Not applicable".
 
-## 4. Step 05 — Interviews & Walkdowns (`InterviewRecord[]`)
+## Outage types from DA
 
-Evidence for **POS-A7** (operating) / **POS-A8** (pre-operational).
+- An outage type is typed or comes from the outages of the linked DA workbook.
+- DA gives the name, the outages per year and the hours of its states, and the other states keep their typed hours.
+- The page reads the DA values live, and it saves the calculated values again only when they change.
+- When the DA link goes, the values stay as typed values.
 
-- [ ] CRUD a session: `date`, `method` (tabletop / walkdown / computerized-walkdown / interview), `personnelRoles[]`, `findings`, `evolutionId`/`posId` link.
-- [ ] `overlookedEvolutionsIdentified[]` — link a surfaced missing evolution back so it can be added in Step 03 (closes the A7/A8 loop).
-- [ ] Wire the "N new states identified" badge to the array length.
-- [ ] Replace "Log session — coming soon" stub.
+## Workbooks from before the outage types
 
----
+- A workbook without `outageTypes` shows outage types that come from the saved hours, the saved entries and the old plant evolutions of its states.
+- It keeps its saved hours until the first edit of an outage type.
 
-## 5. Step 06 — Screening (`PosScreeningRecord[]`, `SubsumedPosRecord[]`, `PosSeparationRecord[]`, `DemandTimeBasedRecord[]`)
+## Rules for editors
 
-Screen-then-detail workflow. SR target: **POS-B2, B4, B5**. Replace the hardcoded
-`posId === "POS-05"` risk-impact logic.
+- Each editor is controlled and saves through `mefPatch`.
+- A calculated value is never typed.
+- The conformance panel, Step 05, Step 07 and the report read the rules in `posConformance.ts`.
+- `posPlaces.ts` holds the names of the cards and of the fields that the links of the panel find on the page.
 
-- [ ] Per-state screening decision: retained vs screened-out; if screened pick `criterion` (`SCR-1/2/3/ALTERNATE`), `quantitativeBasis?`, `justification`, `alternateCriterionJustification?` (when ALTERNATE) → POS-B2.
-- [ ] Subsumption records (`SubsumedPosRecord`): subsumed→subsuming mapping, criterion, risk impact (`ImportanceLevel`), limitations, validation method, optional `SensitivityStudy`.
-- [ ] Demand-vs-time-based separation (`DemandTimeBasedRecord[]`) → POS-B5 (avoid averaging short demands).
-- [ ] Separation records (`PosSeparationRecord[]`) → POS-B4 (different response / higher release kept separate).
-- [ ] Replace "Propose screening — coming soon" stub.
-
----
-
-## 6. Step 07 — Grouping (`PlantOperatingStateGroup[]`, `EvolutionGroup[]`)
-
-Group similar POSs without masking risk. SR target: **POS-B1, B3, B6**.
-
-- [ ] Group builder: create group, assign member POS IDs, enter `similarityBasis`, `boundingCharacteristics[]`, `evolutionType`, `doesNotMaskRiskSignificantContributors` attestation → POS-B3.
-- [ ] POS-B6 bounding rule: show members' attributes side by side; auto-suggest the most severe/constraining value per attribute (lowest time-to-boil, highest decay heat, most-degraded barrier) as the group bounding characteristic; analyst confirms.
-- [ ] `summedDurationHours` auto-computed from members.
-- [ ] `entryFrequency` rolled up per POS-B1 / C3.
-- [ ] Evolution-level grouping (`EvolutionGroup`) for the coarser roll-up.
-- [ ] Make the grouping drawer controlled; replace "Propose group — coming soon" stub.
-
----
-
-## 7. Step 08 — Frequencies & Duration (quantification)
-
-The quantitative inputs IE analysis multiplies. SR target: **POS-C1, C2, C3**.
-Make the expand-row editor real (today `defaultValue`-only, "Basis" hardcoded `—`).
-
-- [ ] Per state, controlled inputs: `meanDurationHours`, `meanTimeAfterShutdownHours`, `meanEntryFrequency` (scalar `Frequency` AND `FrequencyWithDistribution`), `durationAndCycleTimingBasis` (the hardcoded "Basis" column) → POS-C1, C2.
-- [ ] Computed, read-only — duration fraction = state hours ÷ Σ all-state hours.
-- [ ] Computed, read-only — conditional probability of an initiator in this POS = initiator rate × POS duration.
-- [ ] Computed, read-only — IE-frequency preview = POS entry frequency × conditional probability (research's exact formula; POS emits, IE multiplies).
-- [ ] Cycle-time reconciliation — Σ POS durations vs total cycle hours with a delta indicator.
-- [ ] Group durations summed and checked against members → POS-C3.
-
----
-
-## 8. Step 09 — Decay Heat (`DecayHeatCharacterization[]`) — THE PHYSICS
-
-Per-LPSD-state decay heat and the operator-timing it drives. SR target: **POS-C4**.
-Today 100% stubbed (columns hardcoded `—` / "Pending vendor curve fit").
-
-- [ ] Per LPSD state: `timeAfterShutdownHours`, `decayHeatLevel` (`ParameterRange`, MW), `basis`, `isLpsd`.
-- [ ] Decay-heat curve fit (computation): ingest the vendor decay-heat curve (document from Step 02), evaluate decay power at each state's time-after-shutdown.
-  - [ ] DECISION AREA — the correlation representing decay heat vs. time after shutdown. Survey the full space of standard correlations and plant-specific fits before fixing one. Default: vendor curve when supplied. (Do not pre-enumerate candidates in code.)
-- [ ] Time-to-boil / heatup rate (computed): from coolant inventory/mass, heat capacity, current temperature, saturation temperature, and decay power. (Frames HRA operator-action credit — see §11 schema gap.)
-- [ ] Time-window layer (`timeVaryingConditions[]`): one POS carries multiple decay-heat windows (e.g. 1–3 d, 3–5 d), each with representative decay power and success-criteria implication (research's "time-window approach").
-- [ ] Replace "Generate from curves — coming soon" stub.
-
----
-
-## 9. Cross-cutting — Computation layer (`posCompute.ts`, new pure module)
-
-Pure, no React, fully unit-testable. Derives everything currently faked.
-
-- [ ] Cycle-time normalization + per-evolution/per-state duration fractions.
-- [ ] Conditional-probability and IE-frequency preview (POS freq × rate × duration).
-- [ ] Group duration/frequency roll-ups with bounding-attribute selection.
-- [ ] Decay-heat evaluation at time t.
-- [ ] Time-to-boil from thermal inputs + decay power.
-- [ ] Unit tests for each function.
-
----
-
-## 10. Cross-cutting — Validation engine (drives Step 04 "Coverage check")
-
-Today `validationRules` is stored; it must be computed.
-
-- [ ] Mutual exclusivity (`MutualExclusivityValidation`): every plant condition maps to exactly one POS along the chosen `delineationParameters`; surface overlaps.
-- [ ] Collective exhaustivity (`CollectiveExhaustivityValidation`): Σ POS hours ÷ total cycle hours → `coverageFraction`; flag gaps.
-- [ ] Transition validation (`TransitionValidation` + `TransitionEvent[]`): build the POS transition matrix; verify every state is reachable and exitable.
-
----
-
-## 11. Cross-cutting — Downstream handoff bundle (SR-dependency mapping, made tangible)
-
-Read-only "Interfaces / handoff" view exporting, per retained POS/group, what each
-downstream element consumes (already modeled on each `PlantOperatingState`). Makes
-the existing `WorkbookInterfaceMap` data-backed rather than decorative.
-
-- [ ] → IE: `applicableInitiatingEvents`, entry frequency, duration.
-- [ ] → SC: `successCriteriaIds`, decay-heat level, time-to-boil.
-- [ ] → SY: `decayHeatRemoval` config, available trains, `sscOperationalCharacteristics`.
-- [ ] → HRA: time-to-boil / time-window timing.
-
----
-
-## 12. Genuine schema additions to propose (the only gaps)
-
-Everything else has a home in the schema. These do not yet.
-
-- [ ] Decay-heat curve representation — structured fit/curve object (parameters of the chosen correlation) so decay power at arbitrary t is computable, not just point values.
-- [ ] Time-to-boil / heatup-rate field on `PlantOperatingState` (or `TimeVaryingCondition`) alongside `decayHeatLevel`.
-- [ ] Thermal inputs for time-to-boil — coolant mass / heat capacity / saturation temperature (some derivable from `coolantInventory`; heat capacity and saturation T are not yet first-class).
-
----
-
-## 13. Suggested build order
-
-- [ ] 1. Step 04 state editor (controlled + patch-wired) — unblocks everything.
-- [ ] 2. Step 03 evolutions CRUD — states need parent evolutions.
-- [ ] 3. Validation engine + Step 04 coverage — mutual-exclusivity / exhaustivity computed.
-- [ ] 4. Step 08 quantification — durations / frequencies + IE-frequency preview.
-- [ ] 5. Step 09 decay heat + time-to-boil (with §12 schema additions).
-- [ ] 6. Steps 06–07 screening & grouping with real bounding logic.
-- [ ] 7. Step 05 interviews, then §11 handoff bundle.
-
----
-
-## Sources (verified research)
+## Sources
 
 NUREG/CR-6144 (Surry LPSD, Vols. 1 & 6), NUREG/CR-7265 Vol. 1 (PIRT), OSTI/INL
 974755 (SPAR BWR shutdown), PSAM12 paper 45, ASME/ANS RA-S-1.4-2021 (HLR-POS-A/B/C,

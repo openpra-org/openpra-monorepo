@@ -1,78 +1,45 @@
-import { JSX, useEffect, useMemo, useRef, useState } from "react";
+import { JSX, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorkbookShareButton, useWorkbookSharingContext } from "../workbooks/workbookSharing";
 import { useNavigate } from "react-router-dom";
 import { type PlantOperatingStatesAnalysis } from "interfaces-mef-types/pos/plant-operating-state-analysis";
-import { type PRAConfigurationControl } from "interfaces-mef-types/cross-cutting/pra-configuration-control";
-import { type NewlyDevelopedMethod } from "interfaces-mef-types/cross-cutting/newly-developed-methods";
 import { fetchJson } from "../api/client";
 import { POSIcon } from "./posIcons";
 import {
   POS_PROJECT,
   CAPABILITY_CATEGORIES,
   PERSONAS,
+  ccIdToMef,
+  stageToMef,
   workflowStateDisplay,
   type PosPersona,
   type PosStep,
 } from "./posViewData";
-import {
-  filterConformance,
-  groupBySection,
-  ccScore,
-  stepsFromMef,
-  commentsView,
-  nmViewById,
-  type Stage,
-  type CommentView,
-} from "./posSelectors";
+import { stepsFromMef, commentsView, type Stage } from "./posSelectors";
 import {
   SetupScreen,
-  DocumentsScreen,
-  EvolutionsScreen,
   StatesScreen,
-  InterviewsScreen,
-  ScreeningScreen,
-  GroupingScreen,
-  FrequencyScreen,
-  DecayHeatScreen,
+  DurationsScreen,
+  UncertaintyScreen,
   DraftScreen,
-  blankPlantEvolution,
-  blankPlantOperatingState,
-  blankPlantOperatingStateGroup,
-  type DrawerContext,
 } from "./posScreens";
-import { InternalReviewScreen, ReviewerCommentDock } from "./posReview";
-import { Drawer } from "./posDrawer";
+import { PosDocumentsCard, type PosUploads } from "./posDocumentsCard";
+import { PosReviewScreen } from "./posReview";
+import { PosApprovalScreen } from "./posApproval";
+import { PosCommentPanel } from "./posCommentPanel";
+import { posConformance } from "./posConformance";
+import { PosConformancePanel } from "./posConformancePanel";
+import { PosExampleSignCard, usePosExampleReview } from "./posExampleReview";
+import { type PosReviewActions } from "./posReviewComments";
+import { type PosSigner } from "./posSigners";
 import { generatePosReport } from "./posDocx";
 import { PosWorkbookProvider, type PosWorkbookData } from "./posWorkbookContext";
 import { EXAMPLE_PREFIX, loadPosDaOutages } from "./posDaLinks";
-import { PosHandoffScreen } from "./posHandoff";
+import { type PosPlace } from "./posPlaces";
 import { PosSectionHeading } from "./posSectionHeading";
-import { useAuth } from "../auth/AuthContext";
-import { WorkbookDemoSignCard } from "../workbooks/workbookDemoSignCard";
+import { type MefPatcher, type Mutator } from "./useMefPatch";
+import { usePosPlace } from "./usePosPlace";
+import { TEXT_VIEW, WorkbookViewMemory, useWorkbookView } from "../workbooks/workbookViewMemory";
 import "../workbooks/css/workbookWorkspace.css";
-
-interface StepHeader {
-  eyebrow: string;
-  title: string;
-}
-
-function headersFor(stepId: string): StepHeader {
-  switch (stepId) {
-    case "setup": return { eyebrow: "Step 01", title: "Scope" };
-    case "evolutions": return { eyebrow: "Step 02", title: "Plant evolutions" };
-    case "states": return { eyebrow: "Step 03", title: "Operating states" };
-    case "interviews": return { eyebrow: "Step 04", title: "Interviews & walkdowns" };
-    case "screening": return { eyebrow: "Step 05", title: "Screening" };
-    case "grouping": return { eyebrow: "Step 06", title: "Grouping" };
-    case "frequency": return { eyebrow: "Step 07", title: "Frequencies & duration" };
-    case "decayheat": return { eyebrow: "Step 08", title: "Decay heat" };
-    case "handoff": return { eyebrow: "Step 09", title: "Technical Element Handoff" };
-    case "draft": return { eyebrow: "Step 10 · Draft", title: "Produce the draft" };
-    case "review": return { eyebrow: "Step 11 · Review", title: "Internal technical review" };
-    case "approval": return { eyebrow: "Step 12 · Approval", title: "Internal approval" };
-    default: return { eyebrow: "", title: "" };
-  }
-}
 
 interface PosExampleResponse {
   slug: string;
@@ -83,8 +50,6 @@ interface PosExampleResponse {
 
 interface PosBundleResponse {
   pos: PosExampleResponse;
-  configurationControl: PosExampleResponse;
-  newlyDevelopedMethods: PosExampleResponse[];
 }
 
 interface ExampleOption {
@@ -205,9 +170,6 @@ function WorkspaceHeader({
           <span className="poshd__save-pill-dot" />
           Autosaved · v{headerMeta.workbookVersion}
         </span>
-        <button type="button" className="posnav__btn" aria-label="History">
-          <POSIcon.History />
-        </button>
         {onToggleDock !== undefined && (
           <button type="button" className="posw__mobile-toggle" onClick={onToggleDock} aria-label="Open conformance">
             <POSIcon.Eye /> Conformance
@@ -219,13 +181,14 @@ function WorkspaceHeader({
 }
 
 function StepRail({
-  stepId, setStepId, persona, visibleSteps, mobileOpen,
+  stepId, setStepId, persona, visibleSteps, mobileOpen, onClose,
 }: {
   stepId: string;
   setStepId: (id: string) => void;
   persona: PosPersona;
   visibleSteps: PosStep[];
   mobileOpen: boolean;
+  onClose: () => void;
 }): JSX.Element {
   const idx = Math.max(0, visibleSteps.findIndex((s) => s.id === stepId));
   const pct = ((idx + 1) / visibleSteps.length) * 100;
@@ -233,7 +196,10 @@ function StepRail({
   return (
     <aside className={`posw__rail${mobileOpen ? " posw__rail--mobile-open" : ""}`} aria-label="POS analysis steps">
       <div className="posrail__head">
-        <span className="posrail__eyebrow">{eyebrow}</span>
+        <div className="posrail__head-top">
+          <span className="posrail__eyebrow">{eyebrow}</span>
+          <button type="button" className="posdock__close" onClick={onClose} aria-label="Hide steps" title="Hide steps"><POSIcon.Close /></button>
+        </div>
         <div className="posrail__progress">
           <span className="posrail__progress-num">{idx + 1}</span>
           <span className="posrail__progress-total">/ {visibleSteps.length} steps</span>
@@ -252,7 +218,7 @@ function StepRail({
             <li key={s.id}>
               {showJump && (
                 <div className="posrail__jump" aria-hidden="true">
-                  <span className="posrail__jump-label">Step 10 (Draft) is hidden in this view</span>
+                  <span className="posrail__jump-label">Step 05 (Draft) is hidden in this view</span>
                 </div>
               )}
               <button
@@ -270,133 +236,13 @@ function StepRail({
           );
         })}
       </ul>
-      <div className="posrail__footer">
-        <button type="button" className="posrail__footer-btn"><POSIcon.Layers /> Show all inputs</button>
-        <button type="button" className="posrail__footer-btn"><POSIcon.Settings /> Workbook settings</button>
-      </div>
-    </aside>
-  );
-}
-
-function ConformanceDock({
-  pos, ccId, stage, onGoToSetup, onClose, onAction, nms, mobileOpen,
-}: {
-  pos: PlantOperatingStatesAnalysis;
-  ccId: string;
-  stage: Stage;
-  onGoToSetup: () => void;
-  onClose: () => void;
-  onAction: (msg: string) => void;
-  nms: NewlyDevelopedMethod[];
-  mobileOpen: boolean;
-}): JSX.Element {
-  const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-  const items = useMemo(() => filterConformance(pos, ccId, stage), [pos, ccId, stage]);
-  const sections = useMemo(() => groupBySection(items), [items]);
-  const scores = ccScore(pos, ccId, stage);
-  const dashTotal = 99.9;
-  const dash = (scores.percent * dashTotal) / 100;
-  return (
-    <aside className={`posw__dock${mobileOpen ? " posw__dock--mobile-open" : ""}`} aria-label="Conformance checklist">
-      <div className="posdock__head">
-        <div className="posdock__title-row">
-          <PosSectionHeading
-            title="Conformance"
-            level={2}
-            className="posdock__title"
-          />
-          <button type="button" className="posdock__close" onClick={onClose} aria-label="Hide checklist"><POSIcon.Close /></button>
-        </div>
-
-        <div className="posdock__profile">
-          <div className="posdock__profile-display">
-            <span className="posdock__profile-name">{cc.name}</span>
-            <span className="posdock__profile-tag">{cc.tag}</span>
-            <button type="button" className="posdock__profile-change" onClick={onGoToSetup}>Change</button>
-          </div>
-        </div>
-
-        <div className="posdock__gauge">
-          <div className="posdock__gauge-circle">
-            <svg viewBox="0 0 36 36">
-              <circle cx="18" cy="18" r="15.9" fill="none" strokeWidth="3.2" className="posdock__gauge-track" />
-              <circle cx="18" cy="18" r="15.9" fill="none" strokeWidth="3.2" className="posdock__gauge-fill" strokeDasharray={`${dash} ${dashTotal}`} strokeLinecap="round" transform="rotate(-90, 18, 18)" />
-              <text x="18" y="18" className="posdock__gauge-text">{scores.percent}%</text>
-            </svg>
-          </div>
-          <div className="posdock__gauge-meta">
-            <span className="posdock__gauge-summary">{scores.met} of {scores.applicable} ready</span>
-            <span className="posdock__gauge-detail">
-              {scores.warn > 0 && <>{scores.warn} attention </>}
-              {scores.blocked > 0 && <>· {scores.blocked} blocked </>}
-              {scores.na > 0 && <>· {scores.na} N/A</>}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="posdock__body">
-        {sections.map(([sectionName, sectionItems]) => (
-          <div key={sectionName}>
-            <div className="posdock__section-head">
-              <span className="posdock__section-label">{sectionName}</span>
-              <span className="posdock__section-head-count">
-                {sectionItems.filter((it) => it.status === "ok").length} / {sectionItems.length}
-              </span>
-            </div>
-            {sectionItems.map((it) => {
-              const nm = it.linkedNM !== undefined ? nmViewById(nms, it.linkedNM) : undefined;
-              return (
-                <div key={it.id} className={`posdock__item posdock__item--${it.status}`}>
-                  <span className="posdock__item-dot" />
-                  <span>
-                    <span className="posdock__item-text">{it.text}</span>
-                    {it.meta !== undefined && <span className="posdock__item-meta">{it.meta}</span>}
-                    {nm !== undefined && (
-                      <button
-                        type="button"
-                        className="posdock__item-link"
-                        onClick={() => onAction(`${nm.id} — Newly Developed Method workbook coming soon`)}
-                      >
-                        <POSIcon.Bolt /> {nm.id}
-                      </button>
-                    )}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-
-      <div className="posdock__foot">
-        <button type="button" className="posnav__btn"><POSIcon.Eye /> Why these items?</button>
-      </div>
     </aside>
   );
 }
 
 const DEFAULT_PERSONAS: PosPersona[] = ["preparer", "reviewer", "approver"];
 
-interface PosWorkbenchActions {
-  postComment: (text: string, severity: "MAJOR" | "MINOR" | "OBSERVATION", stepId: string) => Promise<void>;
-  toggleResolve: (commentId: string, nextResolved: boolean) => Promise<void>;
-  submitForReview: () => Promise<void>;
-  signReview: () => Promise<void>;
-  signApproval: () => Promise<void>;
-  requestRevision: (note: string) => Promise<void>;
-}
-
-interface PosWorkbenchDocuments {
-  list: import("./posWorkbookApi").PosDocumentEntry[];
-  canUpload: boolean;
-  onUpload: (file: File) => Promise<void>;
-  onDelete: (documentId: string) => Promise<void>;
-  onDownload: (documentId: string) => Promise<void>;
-  onUpdate: (documentId: string, fields: { name?: string; notes?: string }) => Promise<void>;
-}
-
-function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availablePersonas = DEFAULT_PERSONAS, onOpenRoles, onLoadExample, onUnloadExample, actions, documents, headerMeta, mefPatch, mefPatchDebounced, renderApprovalTable, renderSignCard, renderRoster, exampleOptions, selectedExample, onSelectExample }: {
+function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availablePersonas = DEFAULT_PERSONAS, onOpenRoles, onLoadExample, onUnloadExample, actions, actingUsername, signers, documents, headerMeta, mefPatch, mefPatchDebounced, renderApprovalTable, renderSignCard, renderRoster, exampleOptions, selectedExample, onSelectExample }: {
   data: PosWorkbookData;
   persona: PosPersona;
   setPersona: (p: PosPersona) => void;
@@ -405,11 +251,13 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
   onOpenRoles?: () => void;
   onLoadExample?: () => void;
   onUnloadExample?: () => void;
-  actions?: PosWorkbenchActions;
-  documents?: PosWorkbenchDocuments;
+  actions: PosReviewActions;
+  actingUsername: string;
+  signers?: PosSigner[];
+  documents?: PosUploads;
   headerMeta: HeaderMeta;
-  mefPatch?: import("./useMefPatch").MefPatcher["patch"];
-  mefPatchDebounced?: import("./useMefPatch").MefPatcher["patchDebounced"];
+  mefPatch?: MefPatcher["patch"];
+  mefPatchDebounced?: MefPatcher["patchDebounced"];
   renderApprovalTable?: () => JSX.Element | null;
   renderSignCard?: () => JSX.Element | null;
   renderRoster?: () => JSX.Element | null;
@@ -433,43 +281,54 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
   useEffect(() => { setCcId(mefCcId); }, [mefCcId]);
   useEffect(() => { setStage(mefStage); }, [mefStage]);
 
-  const initialStep = visibleSteps[0]?.id ?? "setup";
-  const [stepId, setStepIdState] = useState<string>(initialStep);
+  const [savedStepId, setStepIdState] = useWorkbookView<string>("pos.step", visibleSteps[0]?.id ?? "setup", TEXT_VIEW);
+  const stepId = visibleSteps.some((s) => s.id === savedStepId) ? savedStepId : visibleSteps[0]?.id ?? "setup";
   const [dockOpen, setDockOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(true);
   const [railMobileOpen, setRailMobileOpen] = useState(false);
   const [dockMobileOpen, setDockMobileOpen] = useState(false);
-  const [drawer, setDrawer] = useState<DrawerContext | null>(null);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentRequirement, setCommentRequirement] = useState("");
+  const [workspace, showPlace] = usePosPlace(setStepId);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
 
-  const { user: authUser } = useAuth();
-  const actingUsername = authUser?.username ?? "";
-  const [comments, setComments] = useState<CommentView[]>(() => commentsView(data.pos));
-  const [submittedLocal, setSubmittedLocal] = useState(false);
-  const [approvedLocal, setApprovedLocal] = useState(false);
-  const [demoPreparerPhase, setDemoPreparerPhase] = useState(false);
-  const [commentDockOpen, setCommentDockOpen] = useState(false);
-
-  useEffect(() => {
-    setComments(commentsView(data.pos));
-  }, [data.pos]);
-
+  const comments = useMemo(() => commentsView(data.pos), [data.pos]);
   const workflowState = data.pos.workflowState;
-  const submitted = actions === undefined ? submittedLocal : (workflowState === "INTERNAL_APPROVAL" || workflowState === "FINAL");
-  const approved = actions === undefined ? approvedLocal : workflowState === "FINAL";
+  const canEdit = isPreparer && authoring && (workflowState === "DRAFT" || workflowState === "REVISION_REQUIRED");
+  const { daOutages } = data;
+  const hasOutageTypes = data.pos.outageTypes !== undefined;
+  const isInReview = workflowState === "INTERNAL_TECHNICAL_REVIEW";
+  const isInApproval = workflowState === "INTERNAL_APPROVAL";
+  const approved = workflowState === "FINAL";
 
   useEffect(() => {
-    if (visibleSteps.find((s) => s.id === stepId) === undefined) {
-      const fallback = visibleSteps[0]?.id ?? "setup";
-      setStepIdState(fallback);
-    }
-  }, [persona, stepId, visibleSteps]);
+    if (savedStepId !== stepId) setStepIdState(stepId);
+  }, [savedStepId, stepId, setStepIdState]);
+
+  useEffect(() => {
+    if (canEdit && hasOutageTypes && daOutages !== undefined && mefPatch !== undefined) void mefPatch((draft) => draft);
+  }, [canEdit, hasOutageTypes, daOutages, mefPatch]);
 
   function setStepId(id: string): void {
     setStepIdState(id);
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "auto" });
     }
+  }
+
+  function showConformance(): void {
+    setDockOpen(true);
+    setDockMobileOpen(window.matchMedia("(max-width: 1100px)").matches);
+  }
+
+  function openPlace(place: PosPlace): void {
+    if (place.commentOn !== undefined && !isPreparer) {
+      setCommentRequirement(place.commentOn);
+      setCommentsOpen(true);
+    }
+    setDockMobileOpen(false);
+    showPlace(place);
   }
 
   function flash(msg: string): void {
@@ -483,73 +342,39 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
     generatePosReport(data.pos, final).catch(() => flash("Could not generate the report"));
   }
 
-  function handleSubmitDraft(ready: boolean): void {
-    if (actions === undefined) setSubmittedLocal(true);
-    flash(ready ? "Draft submitted to internal review" : "Working draft submitted with open items");
-    setStepId("review");
+  function report(save: Promise<void>, doneText?: string): Promise<boolean> {
+    return save.then(
+      () => {
+        if (doneText !== undefined) flash(doneText);
+        return true;
+      },
+      (error: Error) => {
+        flash(error.message);
+        return false;
+      },
+    );
   }
 
-  function handleSubmitToApproval(): void {
-    if (actions !== undefined) {
-      actions.submitForReview()
-        .then(() => flash("Submitted for internal review"))
-        .catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not submit"));
-      return;
-    }
-    setSubmittedLocal(true);
-    flash("Submitted to internal approval");
+  function submitDraft(): void {
+    void report(actions.submitForReview(), "Submitted for internal review").then((isSubmitted) => {
+      if (isSubmitted) setStepId("review");
+    });
   }
 
-  function handleSign(): void {
-    if (actions !== undefined) {
-      const op = persona === "approver" ? actions.signApproval() : actions.signReview();
-      op
-        .then(() => flash(persona === "approver" ? "Approval signed" : "Review signed"))
-        .catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not sign"));
-      return;
-    }
-    setApprovedLocal(true);
-    flash("Workbook approved · locked from edits");
+  function resolveComment(commentId: string, resolved: boolean): void {
+    void report(actions.resolveComment(commentId, resolved));
   }
 
-  function toggleResolved(commentId: string): void {
-    if (!isReviewer && !isApprover) return;
-    if (actions !== undefined) {
-      const target = comments.find((c) => c.id === commentId);
-      if (target === undefined) return;
-      actions.toggleResolve(commentId, !target.resolved)
-        .catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not update comment"));
-      return;
-    }
-    setComments((prev) => prev.map((c) => {
-      if (c.id !== commentId) return c;
-      const becomingResolved = !c.resolved;
-      return {
-        ...c,
-        resolved: becomingResolved,
-        resolution: becomingResolved ? (c.resolution ?? "Marked resolved by reviewer.") : c.resolution,
-      };
-    }));
+  function saveResolution(commentId: string, resolution: string): Promise<boolean> {
+    return report(actions.saveResolution(commentId, resolution));
   }
 
-  function handlePostComment(text: string, severity: "MAJOR" | "MINOR" | "OBSERVATION"): void {
-    if (actions === undefined) {
-      flash("Comment posted (example workbook)");
-      return;
-    }
-    actions.postComment(text, severity, stepId)
-      .then(() => flash("Comment posted"))
-      .catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not post comment"));
+  function requestRevision(): void {
+    void report(actions.requestRevision(), "Revision requested");
   }
 
-  function handleRequestRevision(): void {
-    if (actions === undefined) {
-      flash("Revision requested (example workbook)");
-      return;
-    }
-    actions.requestRevision("")
-      .then(() => flash("Revision requested"))
-      .catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not request revision"));
+  function startRevision(): Promise<boolean> {
+    return report(actions.startRevision(), "New revision started");
   }
 
   const idx = Math.max(0, visibleSteps.findIndex((s) => s.id === stepId));
@@ -557,98 +382,41 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
   const prev = visibleSteps[idx - 1];
   const next = visibleSteps[idx + 1];
   const cc = CAPABILITY_CATEGORIES.find((c) => c.id === ccId) ?? CAPABILITY_CATEGORIES[0];
-  const scores = ccScore(data.pos, ccId, stage);
-  const h = headersFor(stepId);
+  const conformance = useMemo(
+    () => posConformance({ ...data.pos, capabilityCategory: ccIdToMef(ccId), plantStage: stageToMef(stage) }, daOutages),
+    [data.pos, daOutages, ccId, stage],
+  );
 
-  const canEdit = isPreparer && authoring && (workflowState === "DRAFT" || workflowState === "REVISION_REQUIRED");
-  function addEvolution(): void {
-    if (mefPatch === undefined) return;
-    const ev = blankPlantEvolution();
-    mefPatch((draft) => ({ ...draft, plantEvolutions: [...draft.plantEvolutions, ev] }))
-      .then(() => setDrawer({ kind: "evolution", id: ev.uuid }))
-      .catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not add evolution"));
-  }
-  function addState(): void {
-    if (mefPatch === undefined) return;
-    const firstEvolution = data.pos.plantEvolutions[0]?.uuid ?? "";
-    const st = blankPlantOperatingState(firstEvolution);
-    mefPatch((draft) => ({ ...draft, plantOperatingStates: [...draft.plantOperatingStates, st] }))
-      .then(() => setDrawer({ kind: "state", id: st.uuid }))
-      .catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not add state"));
-  }
-  function addGroup(): void {
-    if (mefPatch === undefined) return;
-    const grp = blankPlantOperatingStateGroup();
-    mefPatch((draft) => ({ ...draft, plantOperatingStateGroups: [...(draft.plantOperatingStateGroups ?? []), grp] }))
-      .then(() => setDrawer({ kind: "group", id: grp.uuid }))
-      .catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not add group"));
-  }
-  const screenProps = { ccId, setCcId, stage, setStage, openDrawer: setDrawer, onAction: flash, mefPatch, mefPatchDebounced, canEdit, onAddEvolution: canEdit && mefPatch !== undefined ? addEvolution : undefined, onAddState: canEdit && mefPatch !== undefined ? addState : undefined, onAddGroup: canEdit && mefPatch !== undefined ? addGroup : undefined };
+  const screenProps = { ccId, setCcId, stage, setStage, onAction: flash, mefPatch, mefPatchDebounced, canEdit };
 
   function renderScreen(): JSX.Element | null {
     switch (stepId) {
-      case "setup": return (
-        <>
-          <SetupScreen {...screenProps} />
-          <DocumentsScreen
-            {...screenProps}
-            realDocuments={documents?.list}
-            canUpload={(documents?.canUpload ?? false) && canEdit}
-            onUploadFile={documents?.onUpload}
-            onDeleteDocument={documents?.onDelete}
-            onDownloadDocument={documents?.onDownload}
-            onUpdateDocument={documents?.onUpdate}
-          />
-        </>
-      );
-      case "evolutions": return <EvolutionsScreen {...screenProps} />;
+      case "setup": return <SetupScreen {...screenProps} />;
       case "states": return <StatesScreen {...screenProps} />;
-      case "interviews": return <InterviewsScreen {...screenProps} />;
-      case "screening": return <ScreeningScreen {...screenProps} />;
-      case "grouping": return <GroupingScreen {...screenProps} />;
-      case "frequency": return <FrequencyScreen {...screenProps} />;
-      case "decayheat": return <DecayHeatScreen {...screenProps} />;
-      case "handoff": return <PosHandoffScreen />;
-      case "draft": return <DraftScreen cc={cc} scores={scores} stage={stage} onGenerate={handleGenerate} onSubmitDraft={(ready) => {
-        if (actions !== undefined) {
-          actions.submitForReview()
-            .then(() => { flash("Submitted for internal review"); setStepId("review"); })
-            .catch((err: unknown) => flash((err as { message?: string }).message ?? "Could not submit for review"));
-        } else {
-          setSubmittedLocal(true);
-          flash(ready ? "Submitted for internal review" : "Working draft submitted for review");
-          setStepId("review");
-        }
-      }} canSubmit={isPreparer && !sharedOnly && (workflowState === "DRAFT" || workflowState === "REVISION_REQUIRED")} />;
-      case "review":
-      case "approval": return (
-        <InternalReviewScreen
-          step={stepId === "approval" ? "approval" : "review"}
-          persona={persona}
-          cc={cc}
-          scores={scores}
+      case "durations": return <DurationsScreen {...screenProps} />;
+      case "uncertainty": return <UncertaintyScreen {...screenProps} />;
+      case "draft": return <DraftScreen cc={cc} conformance={conformance} onShowConformance={showConformance} stage={stage} setCcId={setCcId} setStage={setStage} mefPatch={mefPatch} canEdit={canEdit} documents={
+        <PosDocumentsCard uploads={documents} canEdit={canEdit} mefPatch={mefPatch} onAction={flash} />
+      } onGenerate={handleGenerate} onSubmitDraft={submitDraft} canSubmit={isPreparer && !sharedOnly && (workflowState === "DRAFT" || workflowState === "REVISION_REQUIRED")} />;
+      case "review": return (
+        <PosReviewScreen
           comments={comments}
-          submitted={submitted}
-          approved={approved}
+          onResolve={isPreparer ? undefined : resolveComment}
+          onSaveResolution={isPreparer && !sharedOnly && !approved ? saveResolution : undefined}
+          rosterSlot={renderRoster?.()}
+          signCardSlot={isInReview ? renderSignCard?.() : undefined}
+        />
+      );
+      case "approval": return (
+        <PosApprovalScreen
+          capabilityCategory={cc}
+          conformance={conformance}
+          comments={comments}
+          signers={signers}
           actingUsername={actingUsername}
-          onToggleResolved={toggleResolved}
-          onSubmitToApproval={handleSubmitToApproval}
-          onSign={handleSign}
-          onAction={flash}
-          rosterSlot={stepId === "review" ? renderRoster?.() : undefined}
-          signCardSlot={stepId === "approval" ? (
-            actions === undefined ? (
-              <WorkbookDemoSignCard
-                persona={persona}
-                myOpenComments={comments.filter((c) => c.authorId === actingUsername && !c.resolved).length}
-                submitted={submitted}
-                preparerPhase={demoPreparerPhase}
-                onReviewerApproverSigned={() => setDemoPreparerPhase(true)}
-                onPreparerSigned={() => { setApprovedLocal(true); flash("Workbook approved (example)"); }}
-              />
-            ) : renderSignCard?.()
-          ) : undefined}
-          approvalTableSlot={stepId === "approval" ? renderApprovalTable?.() : undefined}
+          onStartRevision={isPreparer && !sharedOnly && approved ? startRevision : undefined}
+          signCardSlot={isInApproval ? renderSignCard?.() : undefined}
+          approvalTableSlot={renderApprovalTable?.()}
         />
       );
       default: return null;
@@ -656,28 +424,29 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
   }
 
   return (
-    <div className={`posw${isReviewer ? " posw--external posw--reviewer" : ""}${isApprover ? " posw--approver" : ""}`} data-screen-label={`POS — ${step.label}`}>
+    <div ref={workspace} className={`posw pos-workspace${isReviewer ? " posw--external posw--reviewer" : ""}${isApprover ? " posw--approver" : ""}`} data-screen-label={`POS — ${step.label}`}>
       {isReviewer && <div className="poshd__extbar" />}
       {isApprover && <div className="poshd__apprbar" />}
       <WorkspaceHeader stage={stage} setStage={setStage} onBack={() => navigate(-1)} persona={persona} setPersona={setPersona} workflowState={data.pos.workflowState} showPersonaPicker={showPersonaPicker} availablePersonas={availablePersonas} onOpenRoles={onOpenRoles} onLoadExample={onLoadExample} onUnloadExample={onUnloadExample} headerMeta={headerMeta} onToggleRail={() => setRailMobileOpen((v) => !v)} onToggleDock={() => { setDockOpen(true); setDockMobileOpen((v) => !v); }} exampleOptions={exampleOptions} selectedExample={selectedExample} onSelectExample={onSelectExample} />
 
-      <div className={`posw__shell${dockOpen ? "" : " posw__shell--dock-closed"}`}>
-        <StepRail stepId={stepId} setStepId={(id) => { setStepId(id); setRailMobileOpen(false); }} persona={persona} visibleSteps={visibleSteps} mobileOpen={railMobileOpen} />
+      <div className={`posw__shell${railOpen ? "" : " posw__shell--rail-closed"}${dockOpen ? "" : " posw__shell--dock-closed"}`}>
+        {(railOpen || railMobileOpen) && <StepRail stepId={stepId} setStepId={(id) => { setStepId(id); setRailMobileOpen(false); }} persona={persona} visibleSteps={visibleSteps} mobileOpen={railMobileOpen} onClose={() => { if (railMobileOpen) setRailMobileOpen(false); else setRailOpen(false); }} />}
 
         <main className="posmain" aria-label="Step content">
           <div className="posmain__head">
             <div className="posmain__title-block">
-              <div className="posmain__eyebrow">{h.eyebrow}</div>
+              <div className="posmain__eyebrow">{`Step ${step.num}`}</div>
               <PosSectionHeading
-                title={h.title}
+                title={step.label}
                 level={1}
                 className="posmain__title"
                 main
               />
             </div>
             <div className="posmain__actions">
+              {!railOpen && <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => setRailOpen(true)}><POSIcon.Layers /> Show steps</button>}
               {!dockOpen && (
-                <button type="button" className="posnav__btn posnav__btn--sm" onClick={() => setDockOpen(true)}>
+                <button type="button" className="posnav__btn posnav__btn--sm pos-show-conformance" onClick={showConformance}>
                   <POSIcon.Eye /> Show conformance
                 </button>
               )}
@@ -696,24 +465,17 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
               <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={() => setStepId(next.id)}>
                 Next: {next.label} <POSIcon.ArrowR />
               </button>
-            ) : isPreparer && approved ? (
-              <button type="button" className="posnav__btn posnav__btn--sm posnav__btn--primary" onClick={() => flash("Released to external workflows")}>
-                <POSIcon.Send /> Released to external workflows
-              </button>
             ) : <span />}
           </div>
         </main>
 
         {dockOpen && (
-          <ConformanceDock
-            pos={data.pos}
-            ccId={ccId}
-            stage={stage}
-            onGoToSetup={() => setStepId("setup")}
+          <PosConformancePanel
+            conformance={conformance}
+            capabilityCategory={cc}
+            isDrawerOpen={dockMobileOpen}
+            onOpenPlace={openPlace}
             onClose={() => { setDockOpen(false); setDockMobileOpen(false); }}
-            onAction={flash}
-            nms={data.nms}
-            mobileOpen={dockMobileOpen}
           />
         )}
         {(railMobileOpen || dockMobileOpen) && (
@@ -725,24 +487,21 @@ function PosWorkbench({ data, persona, setPersona, showPersonaPicker, availableP
         )}
       </div>
 
-      {drawer !== null && <Drawer context={drawer} onClose={() => setDrawer(null)} canEdit={canEdit} mefPatch={mefPatch} mefPatchDebounced={mefPatchDebounced} />}
 
       {toast !== null && <div className="postoast" role="status">{toast}</div>}
 
-      {(isReviewer || isApprover) && (
-        <ReviewerCommentDock
-          open={commentDockOpen}
-          onToggle={() => setCommentDockOpen((v) => !v)}
-          onClose={() => setCommentDockOpen(false)}
+      {!isPreparer && (
+        <PosCommentPanel
           stepId={stepId}
+          plantStage={data.pos.plantStage}
           comments={comments}
-          onToggleResolved={toggleResolved}
-          onPostComment={handlePostComment}
-          onRequestRevision={handleRequestRevision}
-          canRequestRevision={actions !== undefined && (workflowState === "INTERNAL_TECHNICAL_REVIEW" || workflowState === "INTERNAL_APPROVAL")}
-          onSignReview={actions !== undefined && isReviewer ? handleSign : undefined}
-          canSignReview={actions !== undefined && isReviewer && workflowState === "INTERNAL_TECHNICAL_REVIEW" && comments.filter((c) => c.authorId === actingUsername && !c.resolved).length === 0}
-          onAction={flash}
+          isOpen={commentsOpen}
+          requirement={commentRequirement}
+          onOpenChange={setCommentsOpen}
+          onRequirementChange={setCommentRequirement}
+          onPost={(comment) => report(actions.postComment(comment), "Comment posted")}
+          onResolve={resolveComment}
+          onRequestRevision={isInReview || isInApproval ? requestRevision : undefined}
         />
       )}
     </div>
@@ -755,6 +514,10 @@ function PosDemoPage(): JSX.Element {
   const [data, setData] = useState<PosWorkbookData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [persona, setPersona] = useState<PosPersona>("preparer");
+  const changePos = useCallback((mutator: Mutator): void => {
+    setData((prev) => (prev === null ? prev : { ...prev, pos: mutator(prev.pos) }));
+  }, []);
+  const review = usePosExampleReview(data?.pos, persona, changePos);
 
   useEffect(() => {
     let cancelled = false;
@@ -781,11 +544,7 @@ function PosDemoPage(): JSX.Element {
           if (cancelled) return;
           const example = res.pos.mef as PlantOperatingStatesAnalysis;
           const pos = example.linkedWorkbooks?.DA === undefined ? { ...example, linkedWorkbooks: { ...example.linkedWorkbooks, DA: `${EXAMPLE_PREFIX}${selected}` } } : example;
-          setData({
-            pos,
-            cc: res.configurationControl.mef as PRAConfigurationControl,
-            nms: res.newlyDevelopedMethods.map((nm) => nm.mef as NewlyDevelopedMethod),
-          });
+          setData({ pos });
           void loadPosDaOutages(pos.linkedWorkbooks?.DA).then((daOutages) => {
             if (!cancelled) setData((prev) => (prev === null ? prev : { ...prev, daOutages }));
           });
@@ -815,16 +574,22 @@ function PosDemoPage(): JSX.Element {
 
   return (
     <PosWorkbookProvider key={selected} data={data}>
-      <PosWorkbench
-        data={data}
-        persona={persona}
-        setPersona={setPersona}
-        showPersonaPicker={true}
-        headerMeta={headerMeta}
-        exampleOptions={examples}
-        selectedExample={selected}
-        onSelectExample={setSelected}
-      />
+      <WorkbookViewMemory scope={null}>
+        <PosWorkbench
+          data={data}
+          persona={persona}
+          setPersona={setPersona}
+          showPersonaPicker={true}
+          actions={review.actions}
+          actingUsername={review.actingUsername}
+          signers={review.signers}
+          renderSignCard={() => <PosExampleSignCard key={persona} pos={data.pos} persona={persona} review={review} />}
+          headerMeta={headerMeta}
+          exampleOptions={examples}
+          selectedExample={selected}
+          onSelectExample={setSelected}
+        />
+      </WorkbookViewMemory>
     </PosWorkbookProvider>
   );
 }

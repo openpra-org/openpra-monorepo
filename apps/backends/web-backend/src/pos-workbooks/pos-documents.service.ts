@@ -45,6 +45,36 @@ interface ActingUser {
   username: string;
 }
 
+export interface PosByteRange {
+  start: number;
+  end: number;
+}
+
+export interface PosDocumentContent {
+  stream: Readable;
+  mimeType: string;
+  size: number;
+  range: PosByteRange | null;
+}
+
+export function byteRange(header: string | undefined, size: number): PosByteRange | null {
+  if (header === undefined || !header.startsWith("bytes=") || size <= 0) return null;
+  const spec = (header.slice("bytes=".length).split(",")[0] ?? "").trim();
+  const dash = spec.indexOf("-");
+  if (dash < 0) return null;
+  const startText = spec.slice(0, dash).trim();
+  const endText = spec.slice(dash + 1).trim();
+  if (startText.length === 0) {
+    const suffix = Number(endText);
+    if (endText.length === 0 || !Number.isInteger(suffix) || suffix <= 0) return null;
+    return { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(startText);
+  const end = endText.length === 0 ? size - 1 : Math.min(Number(endText), size - 1);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end) return null;
+  return { start, end };
+}
+
 @Injectable()
 export class PosDocumentsService implements OnModuleInit, WorkbookDocumentStore {
   readonly elementCode = "POS";
@@ -189,6 +219,17 @@ export class PosDocumentsService implements OnModuleInit, WorkbookDocumentStore 
     if (!doc) throw new NotFoundException("Document not found");
     const url = await this.client.presignedGetObject(this.bucket, doc.minioKey, 60 * 5);
     return { url, filename: doc.filename };
+  }
+
+  async content(workbookId: string, documentId: string, acting: ActingUser, rangeHeader?: string): Promise<PosDocumentContent> {
+    await this.loadAuthorize(workbookId, acting, false);
+    const doc = await this.posDocModel.findOne({ workbookId, documentId }).exec();
+    if (!doc) throw new NotFoundException("Document not found");
+    const range = byteRange(rangeHeader, doc.size);
+    const stream = range === null
+      ? await this.client.getObject(this.bucket, doc.minioKey)
+      : await this.client.getPartialObject(this.bucket, doc.minioKey, range.start, range.end - range.start + 1);
+    return { stream, mimeType: doc.mimeType, size: doc.size, range };
   }
 
   async bundleFiles(workbookId: string): Promise<WorkbookBundleFile[]> {

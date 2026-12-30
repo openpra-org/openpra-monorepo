@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
+import { type PlantOperatingStatesAnalysis } from "interfaces-mef-types/pos/plant-operating-state-analysis";
 import { PlantOperatingStatesAnalysisSchema } from "interfaces-mef-types/zod/pos/plant-operating-state-analysis";
 import { ProjectsService } from "../projects/projects.service";
 import { ExampleWorkbooksService } from "../example-workbooks/example-workbooks.service";
@@ -38,6 +39,12 @@ function toResponse(doc: PosWorkbookDocument, myRoles: WorkbookRoleName[]): PosW
     hasPreviousMef: typeof doc.previousMefJson === "string" && doc.previousMefJson.length > 0,
     updatedAt: doc.updatedAt.toISOString(),
   };
+}
+
+function withoutUploadBorders(mef: PlantOperatingStatesAnalysis): PlantOperatingStatesAnalysis {
+  if (mef.documentBorders === undefined) return mef;
+  const exampleIds = (mef.exampleDocuments ?? []).map(({ id }) => id);
+  return { ...mef, documentBorders: mef.documentBorders.filter(({ documentId }) => exampleIds.includes(documentId)) };
 }
 
 @Injectable()
@@ -98,7 +105,7 @@ export class PosWorkbooksService {
       workflowState: "DRAFT",
       workflowHistory: [{ state: "DRAFT", enteredAt: new Date().toISOString(), actor: acting.username, note: "Loaded from example workbook" }],
     };
-    if (typeof doc.previousMefJson !== "string" || doc.previousMefJson.length === 0) doc.previousMefJson = JSON.stringify(doc.mef);
+    if (typeof doc.previousMefJson !== "string" || doc.previousMefJson.length === 0) doc.previousMefJson = JSON.stringify(withoutUploadBorders(doc.mef as PlantOperatingStatesAnalysis));
     doc.mef = cleaned;
     await doc.save();
     await recordWorkbookStatus(this.posWorkbookModel.db, workbookId, (doc.mef as { workflowState?: string }).workflowState);

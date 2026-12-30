@@ -1,0 +1,21 @@
+.pos-conformance__head { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border-bottom: 1px solid var(--color-border); }
+.pos-conformance__title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pos-conformance__title .posdock__close { flex: none; margin-right: -4px; line-height: 0; }
+.pos-conformance__fact { display: grid; grid-template-columns: 116px minmax(0, 1fr) 14px; align-items: center; column-gap: 8px; box-sizing: border-box; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; line-height: 20px; text-align: left; color: var(--color-text); }
+button.pos-conformance__fact { cursor: pointer; }
+
+.pos-conformance__body { flex: 1; overflow-y: auto; padding: 0 8px 16px; }
+.pos-conformance__group { margin: 0; padding: 16px 10px 6px; font-family: var(--font-ui), sans-serif; }
+.pos-conformance__row { display: grid; grid-template-columns: 14px minmax(0, 1fr) 14px; column-gap: 10px; box-sizing: border-box; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; font: inherit; text-align: left; cursor: pointer; }
+.pos-conformance__row:hover { background: var(--color-primary-soft); }
+.pos-conformance__sign { display: flex; align-items: center; justify-content: center; height: 18px; color: var(--color-text-subtle); }
+.pos-conformance__row--open .pos-conformance__sign::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--color-warning); }
+.pos-conformance__row--met .pos-conformance__sign { color: var(--c-complete); }
+.pos-conformance__text { font-size: 13px; line-height: 18px; color: var(--color-text); overflow-wrap: anywhere; text-wrap: pretty; }
+.pos-conformance__where { grid-column: 2; margin-top: 2px; font-size: 12px; line-height: 17px; color: var(--color-text-muted); }
+.pos-conformance :is(.pos-conformance__row, .pos-conformance__fact) svg { width: 14px; height: 14px; }
+.pos-conformance :is(.pos-conformance__row, .pos-conformance__fact) > svg { align-self: center; color: var(--color-text-subtle); }
+.pos-conformance :is(.pos-conformance__row, .pos-conformance__fact):hover > svg { color: var(--color-primary); }
+
+.pos-workspace [data-pos-shown] { scroll-margin: 72px 0 24px; border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-primary-focus); }
+.pos-workspace [type="checkbox"][data-pos-shown] { outline: 3px solid var(--color-primary-focus); outline-offset: 2px; box-shadow: none; }

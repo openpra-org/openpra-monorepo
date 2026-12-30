@@ -145,6 +145,12 @@ export class WorkbookReviewController {
     return this.workflowService.requestRevision(id, body.note ?? "", { username: req.user!.username });
   }
 
+  @Post(":id/workflow/start-revision")
+  @HttpCode(HttpStatus.OK)
+  startRevision(@Param("id") id: string, @Req() req: AuthenticatedRequest): Promise<unknown> {
+    return this.workflowService.startRevision(id, { username: req.user!.username });
+  }
+
   @Post(":id/comments")
   @HttpCode(HttpStatus.OK)
   addComment(@Param("id") id: string, @Body() body: AddCommentBody, @Req() req: AuthenticatedRequest): Promise<unknown> {

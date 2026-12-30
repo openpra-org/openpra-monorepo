@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, isValidObjectId } from "mongoose";
+import { nextWorkbookVersion } from "interfaces-shared-types/workbooks";
 import { ProjectsService } from "../projects/projects.service";
 import { Workbook, type WorkbookDocument } from "./workbook.schema";
 import { WorkbookSignoff, type WorkbookSignoffDocument, type WorkbookSignoffRole } from "./workbook-signoff.schema";
@@ -10,6 +11,7 @@ import { workbookStatusOf } from "./workbook-status";
 import { WorkbookLinkedRevisionsService } from "./workbook-linked-revisions.service";
 
 interface MefShape {
+  version: string;
   workflowState: string;
   workflowHistory: { state: string; enteredAt: string; exitedAt?: string; actor: string; note?: string }[];
   internalReviewComments?: { comments?: { authorId?: string; resolved?: boolean }[] };
@@ -297,6 +299,17 @@ export class WorkbookWorkflowService {
       note.length > 0 ? note : "Revision requested",
       revision,
     );
+  }
+
+  async startRevision(workbookId: string, acting: ActingUser): Promise<unknown> {
+    const { wb, mef, myRoles, revision } = await this.loadAuthorize(workbookId, acting);
+    if (!myRoles.includes("preparer") && !myRoles.includes("co_preparer")) throw new ForbiddenException("Only a preparer can start a new revision");
+    if (mef.workflowState !== "FINAL") throw new BadRequestException("Only an approved workbook can start a new revision");
+    const version = nextWorkbookVersion(mef.version);
+    const started = await this.transition(wb, { ...mef, version }, "DRAFT", acting.username, `Started version ${version}`, revision);
+    await this.signoffModel.deleteMany({ workbookId }).exec();
+    await this.linkedRevisions.clear(workbookId);
+    return started;
   }
 
   async awaitingMe(acting: ActingUser): Promise<{ workbookId: string; projectId: string; workflowState: string; pendingAction: string }[]> {

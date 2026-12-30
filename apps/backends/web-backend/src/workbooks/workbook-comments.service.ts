@@ -27,6 +27,7 @@ interface ActingUser {
 }
 
 interface MefShape {
+  workflowState?: string;
   internalReviewComments: {
     comments: {
       uuid: string;
@@ -50,6 +51,10 @@ interface MefShape {
 function pickAuthorRole(roles: WorkbookRoleName[]): "INTERNAL_REVIEWER" | "INTERNAL_APPROVER" {
   if (roles.includes("approver")) return "INTERNAL_APPROVER";
   return "INTERNAL_REVIEWER";
+}
+
+function isPreparerResolution(roles: WorkbookRoleName[], { resolved, resolution }: UpdateCommentBody): boolean {
+  return (roles.includes("preparer") || roles.includes("co_preparer")) && resolved === undefined && resolution !== undefined;
 }
 
 @Injectable()
@@ -114,11 +119,15 @@ export class WorkbookCommentsService {
 
   async updateComment(workbookId: string, commentUuid: string, body: UpdateCommentBody, acting: ActingUser): Promise<unknown> {
     const { wb, mef, myRoles, revision } = await this.loadAndAuthorize(workbookId, acting);
-    if (!myRoles.includes("reviewer") && !myRoles.includes("approver")) {
+    const isReviewing = myRoles.includes("reviewer") || myRoles.includes("approver");
+    if (!isReviewing && !isPreparerResolution(myRoles, body)) {
       throw new ForbiddenException("Only reviewers and approvers can update comments");
     }
     const target = mef.internalReviewComments.comments.find((c) => c.uuid === commentUuid);
     if (target === undefined) throw new NotFoundException("Comment not found");
+    if (!isReviewing && (target.resolved || mef.workflowState === "FINAL")) {
+      throw new ForbiddenException("The resolution can change only while the comment is open and the workbook is not approved");
+    }
     if (body.resolved !== undefined) {
       target.resolved = body.resolved;
       if (body.resolved) {

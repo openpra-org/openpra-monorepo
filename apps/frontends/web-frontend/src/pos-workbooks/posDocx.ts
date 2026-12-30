@@ -208,7 +208,7 @@ function buildChildren(pos: PlantOperatingStatesAnalysis, final: boolean): (Para
   out.push(
     dataTable(
       ["SR", "HLR", "Category", "Status", "Evidence"],
-      posConformance(a).requirements.map(({ code, isMet, evidence }) => [code, POS_SR_CATALOG[code].hlr, a.capabilityCategory, isMet ? "Met" : "Not met", evidence]),
+      posConformance(a).requirements.map(({ code, isMet, evidence }) => [code, POS_SR_CATALOG[code].hlr, ccLabel, isMet ? "Met" : "Not met", evidence]),
     ),
   );
 

@@ -152,7 +152,7 @@ export const PosUncertainInputSchema = z.object({
   distribution: PosInputDistributionSchema.optional(),
 });
 
-export const PosBorderInputSchema = z.enum([
+export const PosEvidenceInputSchema = z.enum([
   "REACTOR_TYPE",
   "THERMAL_POWER",
   "RADIOACTIVE_SOURCES",
@@ -172,20 +172,20 @@ export const PosBorderInputSchema = z.enum([
   "DISTRIBUTION",
 ]);
 
-export const PosBorderRegionSchema = z.object({
+export const PosEvidenceRegionSchema = z.object({
   x: z.number().min(0).max(1),
   y: z.number().min(0).max(1),
   width: z.number().gt(0).max(1),
   height: z.number().gt(0).max(1),
 });
 
-export const PosDocumentBorderSchema = z.object({
+export const PosDocumentEvidenceSchema = z.object({
   uuid: z.string(),
   number: z.number().int().min(1),
   documentId: z.string(),
   page: z.number().int().min(1),
-  region: PosBorderRegionSchema,
-  inputs: z.array(PosBorderInputSchema),
+  region: PosEvidenceRegionSchema,
+  inputs: z.array(PosEvidenceInputSchema),
 });
 
 export const PosEvidenceTypeSchema = z.enum([
@@ -395,7 +395,7 @@ export const PlantOperatingStatesAnalysisSchema = z.object({
   preOperationalAssumptions: z.array(PreOperationalAssumptionSchema).optional(),
   timeVaryingConditions: z.array(TimeVaryingConditionSchema).optional(),
   documentation: PosDocumentationSchema,
-  documentBorders: z.array(PosDocumentBorderSchema).optional(),
+  documentEvidences: z.array(PosDocumentEvidenceSchema).optional(),
   configurationControlRecordId: z.string().optional(),
   newlyDevelopedMethodIds: z.array(z.string()).optional(),
   // additional-to-example

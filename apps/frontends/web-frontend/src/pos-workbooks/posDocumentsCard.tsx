@@ -1,7 +1,7 @@
 import { useRef, useState, type ChangeEvent, type JSX } from "react";
 import { type ExampleDocumentRef, type PlantOperatingStatesAnalysis } from "interfaces-mef-types/pos/plant-operating-state-analysis";
 import { WorkbookInput } from "../workbooks/commitOnDeactivateFields";
-import { borderCountText, bordersOfDocument, withoutDocumentBorders } from "./posDocumentBorders";
+import { evidenceCountText, evidencesOfDocument, withoutDocumentEvidences } from "./posDocumentEvidences";
 import { PosDocumentEditor } from "./posDocumentEditor";
 import { type PosPageFile } from "./posDocumentPages";
 import { POSIcon } from "./posIcons";
@@ -43,7 +43,7 @@ interface PosListedDocument {
 
 interface PosDocumentRowProps {
   document: PosListedDocument;
-  borderCount: number;
+  evidenceCount: number;
   canEdit: boolean;
   canRemove: boolean;
   onOpen: () => void;
@@ -97,11 +97,11 @@ function listedDocuments(pos: PlantOperatingStatesAnalysis, uploads: PosUploads 
     return POS_DOCUMENTS.map(({ size, uploaded, ...example }) => exampleDocument({ ...example, sizeLabel: size, uploadedLabel: uploaded }));
   }
   const uploaded = uploads === undefined ? [] : uploads.list.map((upload) => uploadedDocument(upload, uploads.contentPath));
-  const shownExamples = examples.filter(({ id }) => uploaded.length === 0 || bordersOfDocument(pos, id).length > 0);
+  const shownExamples = examples.filter(({ id }) => uploaded.length === 0 || evidencesOfDocument(pos, id).length > 0);
   return [...uploaded, ...shownExamples.map(exampleDocument)];
 }
 
-function PosDocumentRow({ document, borderCount, canEdit, canRemove, onOpen, onDownload, onRemove }: PosDocumentRowProps): JSX.Element {
+function PosDocumentRow({ document, evidenceCount, canEdit, canRemove, onOpen, onDownload, onRemove }: PosDocumentRowProps): JSX.Element {
   const [isRemoving, setIsRemoving] = useState(false);
   const { name, kind, details, isUpload, sourceUrl, pages } = document;
   const Icon = DOCUMENT_ICONS[kind];
@@ -111,11 +111,11 @@ function PosDocumentRow({ document, borderCount, canEdit, canRemove, onOpen, onD
       <div className="posdoc__icon"><Icon /></div>
       <div className="posdoc__main">
         <div className="posdoc__name">{name}</div>
-        <div className="posdoc__meta">{borderCount === 0 ? details : `${details} · ${borderCountText(borderCount)}`}</div>
+        <div className="posdoc__meta">{evidenceCount === 0 ? details : `${details} · ${evidenceCountText(evidenceCount)}`}</div>
       </div>
       {isRemoving ? (
         <div className="pos-toolbar__confirm" role="group" aria-label="Remove the document">
-          <span>{`Remove the document and its ${borderCountText(borderCount)}?`}</span>
+          <span>{`Remove the document and its ${evidenceCountText(evidenceCount)}?`}</span>
           <PosSignButton sign="tick" label="Remove the document" onClick={onRemove} />
           <PosSignButton sign="cross" label="Keep the document" focused onClick={() => setIsRemoving(false)} />
         </div>
@@ -124,14 +124,14 @@ function PosDocumentRow({ document, borderCount, canEdit, canRemove, onOpen, onD
           {pages !== undefined && canEdit && (
             <button type="button" className="posnav__btn posnav__btn--sm" onClick={onOpen}><POSIcon.Pencil /> {POS_FIELDS.editDocument}</button>
           )}
-          {pages !== undefined && !canEdit && borderCount > 0 && (
-            <button type="button" className="posnav__btn posnav__btn--sm" onClick={onOpen}><POSIcon.Eye /> View borders</button>
+          {pages !== undefined && !canEdit && evidenceCount > 0 && (
+            <button type="button" className="posnav__btn posnav__btn--sm" onClick={onOpen}><POSIcon.Eye /> View evidences</button>
           )}
           {isUpload && (
             <button type="button" className="posnav__btn posnav__btn--sm" onClick={onDownload}><POSIcon.Eye /> Download</button>
           )}
           {isUpload && canRemove && (
-            <button type="button" className="posnav__btn posnav__btn--sm" onClick={borderCount === 0 ? onRemove : () => setIsRemoving(true)}><POSIcon.Close /> Remove</button>
+            <button type="button" className="posnav__btn posnav__btn--sm" onClick={evidenceCount === 0 ? onRemove : () => setIsRemoving(true)}><POSIcon.Close /> Remove</button>
           )}
           {sourceUrl !== undefined && (
             <a className="posnav__btn posnav__btn--sm" href={sourceUrl} target="_blank" rel="noopener noreferrer"><POSIcon.Eye /> View source</a>
@@ -168,7 +168,7 @@ function PosDocumentsCard({ uploads, canEdit, mefPatch, onAction }: PosDocuments
   }
   function remove(documentId: string): void {
     uploads?.onDelete(documentId).then(() => {
-      patch?.((draft) => withoutDocumentBorders(draft, documentId));
+      patch?.((draft) => withoutDocumentEvidences(draft, documentId));
       onAction("Document removed");
     }, reportProblem("Delete failed"));
   }
@@ -196,7 +196,7 @@ function PosDocumentsCard({ uploads, canEdit, mefPatch, onAction }: PosDocuments
             <PosDocumentRow
               key={document.id}
               document={document}
-              borderCount={bordersOfDocument(pos, document.id).length}
+              evidenceCount={evidencesOfDocument(pos, document.id).length}
               canEdit={patch !== undefined}
               canRemove={canUpload}
               onOpen={() => setOpenedId(document.id)}

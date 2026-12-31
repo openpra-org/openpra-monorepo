@@ -41,10 +41,10 @@ function toResponse(doc: PosWorkbookDocument, myRoles: WorkbookRoleName[]): PosW
   };
 }
 
-function withoutUploadBorders(mef: PlantOperatingStatesAnalysis): PlantOperatingStatesAnalysis {
-  if (mef.documentBorders === undefined) return mef;
+function withoutUploadEvidences(mef: PlantOperatingStatesAnalysis): PlantOperatingStatesAnalysis {
+  if (mef.documentEvidences === undefined) return mef;
   const exampleIds = (mef.exampleDocuments ?? []).map(({ id }) => id);
-  return { ...mef, documentBorders: mef.documentBorders.filter(({ documentId }) => exampleIds.includes(documentId)) };
+  return { ...mef, documentEvidences: mef.documentEvidences.filter(({ documentId }) => exampleIds.includes(documentId)) };
 }
 
 @Injectable()
@@ -105,7 +105,7 @@ export class PosWorkbooksService {
       workflowState: "DRAFT",
       workflowHistory: [{ state: "DRAFT", enteredAt: new Date().toISOString(), actor: acting.username, note: "Loaded from example workbook" }],
     };
-    if (typeof doc.previousMefJson !== "string" || doc.previousMefJson.length === 0) doc.previousMefJson = JSON.stringify(withoutUploadBorders(doc.mef as PlantOperatingStatesAnalysis));
+    if (typeof doc.previousMefJson !== "string" || doc.previousMefJson.length === 0) doc.previousMefJson = JSON.stringify(withoutUploadEvidences(doc.mef as PlantOperatingStatesAnalysis));
     doc.mef = cleaned;
     await doc.save();
     await recordWorkbookStatus(this.posWorkbookModel.db, workbookId, (doc.mef as { workflowState?: string }).workflowState);

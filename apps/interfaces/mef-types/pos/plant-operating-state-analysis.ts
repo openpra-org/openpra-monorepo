@@ -158,7 +158,7 @@ export interface PosUncertainInput extends Unique {
   distribution?: PosInputDistribution;
 }
 
-export type PosBorderInput =
+export type PosEvidenceInput =
   | "REACTOR_TYPE"
   | "THERMAL_POWER"
   | "RADIOACTIVE_SOURCES"
@@ -177,19 +177,19 @@ export type PosBorderInput =
   | "EXCLUDED_OUTAGE_TYPES"
   | "DISTRIBUTION";
 
-export interface PosBorderRegion {
+export interface PosEvidenceRegion {
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-export interface PosDocumentBorder extends Unique {
+export interface PosDocumentEvidence extends Unique {
   number: number;
   documentId: string;
   page: number;
-  region: PosBorderRegion;
-  inputs: PosBorderInput[];
+  region: PosEvidenceRegion;
+  inputs: PosEvidenceInput[];
 }
 
 export type PosEvidenceType =
@@ -398,7 +398,7 @@ export interface PlantOperatingStatesAnalysis
   timeVaryingConditions?: TimeVaryingCondition[];
 
   documentation: PosDocumentation;
-  documentBorders?: PosDocumentBorder[];
+  documentEvidences?: PosDocumentEvidence[];
 
   configurationControlRecordId?: string;
   newlyDevelopedMethodIds?: string[];

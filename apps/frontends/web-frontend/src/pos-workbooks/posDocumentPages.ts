@@ -1,8 +1,8 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import { type PosBorderRegion } from "interfaces-mef-types/pos/plant-operating-state-analysis";
+import { type PosEvidenceRegion } from "interfaces-mef-types/pos/plant-operating-state-analysis";
 import { fetchBytes } from "../api/client";
 import { getToken } from "../auth/authStorage";
-import { regionBetween } from "./posBorderRegions";
+import { regionBetween } from "./posEvidenceRegions";
 
 interface PosPageFile {
   id: string;
@@ -27,7 +27,7 @@ interface PosPageDrawing {
 
 interface PosPageLine {
   text: string;
-  region: PosBorderRegion;
+  region: PosEvidenceRegion;
 }
 
 interface PosSearchHit extends PosPageLine {

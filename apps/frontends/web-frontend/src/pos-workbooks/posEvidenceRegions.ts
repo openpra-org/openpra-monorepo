@@ -1,17 +1,17 @@
-import { type PosBorderRegion, type PosDocumentBorder } from "interfaces-mef-types/pos/plant-operating-state-analysis";
+import { type PosEvidenceRegion, type PosDocumentEvidence } from "interfaces-mef-types/pos/plant-operating-state-analysis";
 
 interface PosPagePoint {
   x: number;
   y: number;
 }
 
-interface PosBorderHandle {
+interface PosEvidenceHandle {
   id: string;
   x: -1 | 0 | 1;
   y: -1 | 0 | 1;
 }
 
-const BORDER_HANDLES: readonly PosBorderHandle[] = [
+const EVIDENCE_HANDLES: readonly PosEvidenceHandle[] = [
   { id: "top", x: 0, y: -1 },
   { id: "top-right", x: 1, y: -1 },
   { id: "left", x: -1, y: 0 },
@@ -39,13 +39,13 @@ function rounded(value: number): number {
   return Math.round(value * STEPS_PER_SIDE) / STEPS_PER_SIDE;
 }
 
-function regionBetween(first: PosPagePoint, second: PosPagePoint): PosBorderRegion {
+function regionBetween(first: PosPagePoint, second: PosPagePoint): PosEvidenceRegion {
   const x = onPage(Math.min(first.x, second.x));
   const y = onPage(Math.min(first.y, second.y));
   return { x, y, width: onPage(Math.max(first.x, second.x)) - x, height: onPage(Math.max(first.y, second.y)) - y };
 }
 
-function movedRegion(region: PosBorderRegion, shift: PosPagePoint): PosBorderRegion {
+function movedRegion(region: PosEvidenceRegion, shift: PosPagePoint): PosEvidenceRegion {
   return {
     ...region,
     x: Math.min(Math.max(0, region.x + shift.x), 1 - region.width),
@@ -53,38 +53,38 @@ function movedRegion(region: PosBorderRegion, shift: PosPagePoint): PosBorderReg
   };
 }
 
-function resizedRegion(region: PosBorderRegion, handle: PosBorderHandle, shift: PosPagePoint): PosBorderRegion {
+function resizedRegion(region: PosEvidenceRegion, handle: PosEvidenceHandle, shift: PosPagePoint): PosEvidenceRegion {
   return regionBetween(
     { x: region.x + (handle.x < 0 ? shift.x : 0), y: region.y + (handle.y < 0 ? shift.y : 0) },
     { x: region.x + region.width + (handle.x > 0 ? shift.x : 0), y: region.y + region.height + (handle.y > 0 ? shift.y : 0) },
   );
 }
 
-function isLargeEnough({ width, height }: PosBorderRegion): boolean {
+function isLargeEnough({ width, height }: PosEvidenceRegion): boolean {
   return width >= SMALLEST_SIDE && height >= SMALLEST_SIDE;
 }
 
-function savedRegion(region: PosBorderRegion): PosBorderRegion {
+function savedRegion(region: PosEvidenceRegion): PosEvidenceRegion {
   const width = Math.max(SMALLEST_SIDE, rounded(region.width));
   const height = Math.max(SMALLEST_SIDE, rounded(region.height));
   return { x: rounded(Math.min(region.x, 1 - width)), y: rounded(Math.min(region.y, 1 - height)), width, height };
 }
 
-function isInside(region: PosBorderRegion, point: PosPagePoint, slack: PosPagePoint): boolean {
+function isInside(region: PosEvidenceRegion, point: PosPagePoint, slack: PosPagePoint): boolean {
   return point.x >= region.x - slack.x
     && point.x <= region.x + region.width + slack.x
     && point.y >= region.y - slack.y
     && point.y <= region.y + region.height + slack.y;
 }
 
-function borderAt(borders: readonly PosDocumentBorder[], point: PosPagePoint, slack: PosPagePoint): PosDocumentBorder | undefined {
-  return borders
+function evidenceAt(evidences: readonly PosDocumentEvidence[], point: PosPagePoint, slack: PosPagePoint): PosDocumentEvidence | undefined {
+  return evidences
     .filter(({ region }) => isInside(region, point, slack))
     .sort((left, right) => left.region.width * left.region.height - right.region.width * right.region.height)
     .at(0);
 }
 
-function numberChip({ number, region }: PosDocumentBorder, pageShape: number, scale = 1): PosBorderRegion {
+function numberChip({ number, region }: PosDocumentEvidence, pageShape: number, scale = 1): PosEvidenceRegion {
   const height = CHIP_HEIGHT * scale;
   const width = height + CHIP_DIGIT_WIDTH * scale * (String(number).length - 1);
   const overlap = CHIP_OVERLAP * scale;
@@ -97,9 +97,9 @@ function numberChip({ number, region }: PosDocumentBorder, pageShape: number, sc
 }
 
 export {
-  BORDER_HANDLES,
+  EVIDENCE_HANDLES,
   CHIP_HEIGHT,
-  borderAt,
+  evidenceAt,
   isInside,
   isLargeEnough,
   movedRegion,
@@ -107,6 +107,6 @@ export {
   regionBetween,
   resizedRegion,
   savedRegion,
-  type PosBorderHandle,
+  type PosEvidenceHandle,
   type PosPagePoint,
 };

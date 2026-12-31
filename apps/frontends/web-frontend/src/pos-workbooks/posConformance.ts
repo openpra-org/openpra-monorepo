@@ -9,7 +9,7 @@ import {
 import { posAssumptions } from "./posAssumptions";
 import { type PosDaOutage } from "./posDaLinks";
 import { decayHeatFraction, decayHeatMethod, decayHeatMw, isAtPower, shutdownHours } from "./posDecayHeat";
-import { DURATION_INPUTS, STATE_INPUTS, borderCountText, bordersOfStep, type PosBorderInputGroup } from "./posDocumentBorders";
+import { DURATION_INPUTS, STATE_INPUTS, evidenceCountText, evidencesOfStep, type PosEvidenceInputGroup } from "./posDocumentEvidences";
 import { reasonsNotKept, stateTemperature, temperatureUnit } from "./posOperatingStates";
 import { hoursPerOutage, restOfYearState, stateYears, withOutageTypes } from "./posOutageTypes";
 import { OUTAGE_TYPES_PER_PAGE, POS_CARDS, POS_FIELDS, nameOr, pageOf, type PosPlace } from "./posPlaces";
@@ -331,15 +331,15 @@ function uncertaintyChecks({ pos }: PosFacts): PosConformanceCheck[] {
   return checksOf("uncertainty", DEFINITION_UNCERTAINTY, { text: `${counted(inputs.length, "input")} with a range`, place: INPUTS_PLACE }, missingInInputs(pos, inputs));
 }
 
-function checksOfBorders(pos: PlantOperatingStatesAnalysis, requirement: string, group: PosBorderInputGroup): PosConformanceCheck[] {
+function checksOfEvidences(pos: PlantOperatingStatesAnalysis, requirement: string, group: PosEvidenceInputGroup): PosConformanceCheck[] {
   const subject = group.step.toLowerCase();
-  const borders = bordersOfStep(pos, group).length;
-  const open = borders === 0 ? { text: `Draw a border for the ${subject} in a document`, place: { ...DOCUMENTS_PLACE, fields: [POS_FIELDS.editDocument, POS_FIELDS.uploadDocument] } } : undefined;
-  return checksOf(`borders of ${subject}`, [requirement], { text: `${borderCountText(borders)} for the ${subject}`, place: DOCUMENTS_PLACE }, [open]);
+  const evidences = evidencesOfStep(pos, group).length;
+  const open = evidences === 0 ? { text: `Mark the evidence for the ${subject} in a document`, place: { ...DOCUMENTS_PLACE, fields: [POS_FIELDS.editDocument, POS_FIELDS.uploadDocument] } } : undefined;
+  return checksOf(`evidences of ${subject}`, [requirement], { text: `${evidenceCountText(evidences)} for the ${subject}`, place: DOCUMENTS_PLACE }, [open]);
 }
 
-function borderChecks({ pos }: PosFacts): PosConformanceCheck[] {
-  return [...checksOfBorders(pos, "POS-A4", STATE_INPUTS), ...checksOfBorders(pos, "POS-C5", DURATION_INPUTS)];
+function evidenceChecks({ pos }: PosFacts): PosConformanceCheck[] {
+  return [...checksOfEvidences(pos, "POS-A4", STATE_INPUTS), ...checksOfEvidences(pos, "POS-C5", DURATION_INPUTS)];
 }
 
 function hazardChecks({ pos, keptStates }: PosFacts): PosConformanceCheck[] {
@@ -364,7 +364,7 @@ const CHECKS: readonly ((facts: PosFacts) => PosConformanceCheck[])[] = [
   hourChecks,
   excludedOutageTypeChecks,
   uncertaintyChecks,
-  borderChecks,
+  evidenceChecks,
   hazardChecks,
 ];
 

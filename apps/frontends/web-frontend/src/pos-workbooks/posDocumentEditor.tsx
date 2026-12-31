@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type JSX, type PointerEvent, type RefObject } from "react";
-import { type PosBorderInput, type PosBorderRegion, type PosDocumentBorder } from "interfaces-mef-types/pos/plant-operating-state-analysis";
+import { type PosEvidenceInput, type PosEvidenceRegion, type PosDocumentEvidence } from "interfaces-mef-types/pos/plant-operating-state-analysis";
 import { COUNT_VIEW, useWorkbookView } from "../workbooks/workbookViewMemory";
-import { PosBordersTable } from "./posBordersTable";
-import { bordersOfDocument, withBorderAdded, withBorderInput, withBorderRegion, withoutBorder } from "./posDocumentBorders";
+import { PosEvidencesTable } from "./posEvidencesTable";
+import { evidencesOfDocument, withEvidenceAdded, withEvidenceInput, withEvidenceRegion, withoutEvidence } from "./posDocumentEvidences";
 import { PAGE_WIDTH_ZOOM, PosPageControls, PosZoomControls, ZOOM_STEPS } from "./posDocumentControls";
 import { PosDocumentPage, type PosPageTarget } from "./posDocumentPage";
 import { closePages, openPages, type PosPageFile, type PosPageSource } from "./posDocumentPages";
@@ -86,13 +86,13 @@ function PosDocumentEditor({ file, mefPatch, onClose }: PosDocumentEditorProps):
   const view = useRef<HTMLDivElement>(null);
   const isBackdropPressed = useRef(false);
   const titleId = useId();
-  const borders = useMemo(() => bordersOfDocument(pos, file.id), [pos, file.id]);
+  const evidences = useMemo(() => evidencesOfDocument(pos, file.id), [pos, file.id]);
   const { source, problem } = useOpenedPages(file);
-  const [firstPage] = useState(() => borders.at(0)?.page ?? 1);
+  const [firstPage] = useState(() => evidences.at(0)?.page ?? 1);
   const [savedPage, setSavedPage] = useWorkbookView(`draft.document.${file.id}.page`, firstPage, COUNT_VIEW);
   const [savedZoom, setSavedZoom] = useWorkbookView("draft.document.zoom", PAGE_WIDTH_ZOOM, COUNT_VIEW);
-  const pages = usePosTablePages(`draft.document.${file.id}.borders.page`, borders.length);
-  const [target, setTarget] = useState<PosPageTarget>(() => ({ region: borders.find((border) => border.page === savedPage)?.region }));
+  const pages = usePosTablePages(`draft.document.${file.id}.evidences.page`, evidences.length);
+  const [target, setTarget] = useState<PosPageTarget>(() => ({ region: evidences.find((evidence) => evidence.page === savedPage)?.region }));
   const [selectedId, setSelectedId] = useState<string>();
   const [markedPages, setMarkedPages] = useState<PosMarkedPagesState>({ isRunning: false });
   const page = Math.min(Math.max(1, savedPage), source?.pageCount ?? savedPage);
@@ -104,7 +104,7 @@ function PosDocumentEditor({ file, mefPatch, onClose }: PosDocumentEditorProps):
 
   useEffect(() => {
     if (document.activeElement === document.body) dialog.current?.focus();
-  }, [borders.length]);
+  }, [evidences.length]);
 
   function showPage(next: number, nextTarget: PosPageTarget = {}): void {
     setSavedPage(next);
@@ -115,34 +115,34 @@ function PosDocumentEditor({ file, mefPatch, onClose }: PosDocumentEditorProps):
     showPage(next);
   }
   function select(uuid: string | undefined): void {
-    const place = borders.findIndex((border) => border.uuid === uuid);
+    const place = evidences.findIndex((evidence) => evidence.uuid === uuid);
     setSelectedId(uuid);
     if (place >= 0) pages.show(Math.floor(place / pages.size));
   }
-  function showBorder(border: PosDocumentBorder): void {
-    setSelectedId(border.uuid);
-    showPage(border.page, { region: border.region });
+  function showEvidence(evidence: PosDocumentEvidence): void {
+    setSelectedId(evidence.uuid);
+    showPage(evidence.page, { region: evidence.region });
   }
-  function draw(region: PosBorderRegion): void {
+  function draw(region: PosEvidenceRegion): void {
     const uuid = crypto.randomUUID();
-    mefPatch?.((draft) => withBorderAdded(draft, { uuid, documentId: file.id, page, region }));
+    mefPatch?.((draft) => withEvidenceAdded(draft, { uuid, documentId: file.id, page, region }));
     setSelectedId(uuid);
-    pages.show(Math.floor(borders.length / pages.size));
+    pages.show(Math.floor(evidences.length / pages.size));
   }
-  function change(uuid: string, region: PosBorderRegion): void {
-    mefPatch?.((draft) => withBorderRegion(draft, uuid, region));
+  function change(uuid: string, region: PosEvidenceRegion): void {
+    mefPatch?.((draft) => withEvidenceRegion(draft, uuid, region));
   }
-  function toggle(uuid: string, input: PosBorderInput, supported: boolean): void {
-    mefPatch?.((draft) => withBorderInput(draft, uuid, input, supported));
+  function toggle(uuid: string, input: PosEvidenceInput, supported: boolean): void {
+    mefPatch?.((draft) => withEvidenceInput(draft, uuid, input, supported));
   }
   function remove(uuid: string): void {
-    mefPatch?.((draft) => withoutBorder(draft, uuid));
+    mefPatch?.((draft) => withoutEvidence(draft, uuid));
     if (uuid === selectedId) setSelectedId(undefined);
   }
   function download(): void {
     if (source === undefined) return;
     setMarkedPages({ isRunning: true });
-    downloadMarkedPages(file, source, borders).then(
+    downloadMarkedPages(file, source, evidences).then(
       () => setMarkedPages({ isRunning: false }),
       () => setMarkedPages({ isRunning: false, problem: "The marked pages could not be made." }),
     );
@@ -182,7 +182,7 @@ function PosDocumentEditor({ file, mefPatch, onClose }: PosDocumentEditorProps):
                   page={page}
                   zoom={zoom}
                   target={target}
-                  borders={borders.filter((border) => border.page === page)}
+                  evidences={evidences.filter((evidence) => evidence.page === page)}
                   selectedId={selectedId}
                   editable={editable}
                   onPress={() => setTarget({})}
@@ -194,21 +194,21 @@ function PosDocumentEditor({ file, mefPatch, onClose }: PosDocumentEditorProps):
               </>
             )}
           </div>
-          <div className="pos-doceditor__borders">
-            <div className="pos-doceditor__bordershead">
-              <h3>Borders</h3>
-              <button type="button" className="posnav__btn" disabled={source === undefined || borders.length === 0 || markedPages.isRunning} onClick={download}>
+          <div className="pos-doceditor__evidences">
+            <div className="pos-doceditor__evidenceshead">
+              <h3>Evidences</h3>
+              <button type="button" className="posnav__btn" disabled={source === undefined || evidences.length === 0 || markedPages.isRunning} onClick={download}>
                 <POSIcon.Download /> {markedPages.isRunning ? "Preparing the pages" : "Download marked pages"}
               </button>
             </div>
             {markedPages.problem !== undefined && <p className="pos-doceditor__problem" role="alert">{markedPages.problem}</p>}
-            <PosBordersTable
-              borders={borders}
+            <PosEvidencesTable
+              evidences={evidences}
               pages={pages}
               hasPages={isPdf}
               selectedId={selectedId}
               editable={editable}
-              onShow={showBorder}
+              onShow={showEvidence}
               onToggle={toggle}
               onRemove={remove}
             />

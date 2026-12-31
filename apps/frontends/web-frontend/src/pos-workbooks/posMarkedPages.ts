@@ -1,6 +1,6 @@
 import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
-import { type PosDocumentBorder } from "interfaces-mef-types/pos/plant-operating-state-analysis";
-import { numberChip } from "./posBorderRegions";
+import { type PosDocumentEvidence } from "interfaces-mef-types/pos/plant-operating-state-analysis";
+import { numberChip } from "./posEvidenceRegions";
 import { openPdfCopy, type PosPageFile, type PosPageSource } from "./posDocumentPages";
 
 type PosPagePlace = [number, number];
@@ -45,14 +45,14 @@ function lineMark(viewport: PageViewport, places: readonly PosPagePlace[], thick
   };
 }
 
-function borderMarks(viewport: PageViewport, border: PosDocumentBorder): object[] {
+function evidenceMarks(viewport: PageViewport, evidence: PosDocumentEvidence): object[] {
   const { width, height, userUnit } = viewport;
-  const { x, y, width: regionWidth, height: regionHeight } = border.region;
+  const { x, y, width: regionWidth, height: regionHeight } = evidence.region;
   const [left, right, top, bottom] = [x * width, (x + regionWidth) * width, y * height, (y + regionHeight) * height];
-  const chip = numberChip(border, height / width);
+  const chip = numberChip(evidence, height / width);
   const [chipLeft, chipRight, middle] = [(chip.x + chip.height / 2) * width, (chip.x + chip.width - chip.height / 2) * width, (chip.y + chip.height / 2) * width];
   const letter = NUMBER_HEIGHT * width;
-  const digits = String(border.number);
+  const digits = String(evidence.number);
   const textWidth = letter * 0.556 * digits.length;
   const center = (chip.x + chip.width / 2) * width;
   return [
@@ -68,13 +68,13 @@ function borderMarks(viewport: PageViewport, border: PosDocumentBorder): object[
   ];
 }
 
-async function markedPdf(pdf: PDFDocumentProxy, borders: readonly PosDocumentBorder[]): Promise<Blob> {
+async function markedPdf(pdf: PDFDocumentProxy, evidences: readonly PosDocumentEvidence[]): Promise<Blob> {
   const copy = await openPdfCopy(pdf);
   try {
-    const pages = [...new Set(borders.map(({ page }) => page))].filter((page) => page <= copy.numPages).sort((left, right) => left - right);
+    const pages = [...new Set(evidences.map(({ page }) => page))].filter((page) => page <= copy.numPages).sort((left, right) => left - right);
     for (const page of pages) {
       const viewport = (await copy.getPage(page)).getViewport({ scale: 1 });
-      const marks = borders.filter((border) => border.page === page).flatMap((border) => borderMarks(viewport, border));
+      const marks = evidences.filter((evidence) => evidence.page === page).flatMap((evidence) => evidenceMarks(viewport, evidence));
       marks.forEach((mark, place) => {
         copy.annotationStorage.setValue(`pdfjs_internal_editor_${page}_${place}`, { ...mark, pageIndex: page - 1, rotation: viewport.rotation, structTreeParentId: null });
       });
@@ -87,10 +87,10 @@ async function markedPdf(pdf: PDFDocumentProxy, borders: readonly PosDocumentBor
   }
 }
 
-function drawBorder(context: CanvasRenderingContext2D, border: PosDocumentBorder): void {
+function drawEvidence(context: CanvasRenderingContext2D, evidence: PosDocumentEvidence): void {
   const { width, height } = context.canvas;
-  const { x, y, width: regionWidth, height: regionHeight } = border.region;
-  const chip = numberChip(border, height / width);
+  const { x, y, width: regionWidth, height: regionHeight } = evidence.region;
+  const chip = numberChip(evidence, height / width);
   context.strokeStyle = colorText(LINE_COLOR);
   context.lineWidth = LINE_WIDTH * width;
   context.strokeRect(x * width, y * height, regionWidth * width, regionHeight * height);
@@ -102,17 +102,17 @@ function drawBorder(context: CanvasRenderingContext2D, border: PosDocumentBorder
   context.font = `700 ${NUMBER_HEIGHT * width}px Helvetica, Arial, sans-serif`;
   context.textAlign = "center";
   context.textBaseline = "middle";
-  context.fillText(String(border.number), (chip.x + chip.width / 2) * width, (chip.y + chip.height / 2 + NUMBER_HEIGHT * 0.06) * width);
+  context.fillText(String(evidence.number), (chip.x + chip.width / 2) * width, (chip.y + chip.height / 2 + NUMBER_HEIGHT * 0.06) * width);
 }
 
-function markedImage(image: ImageBitmap, borders: readonly PosDocumentBorder[]): Promise<Blob> {
+function markedImage(image: ImageBitmap, evidences: readonly PosDocumentEvidence[]): Promise<Blob> {
   const canvas = document.createElement("canvas");
   const scale = Math.max(1, LEGIBLE_NUMBER / (NUMBER_HEIGHT * image.width));
   canvas.width = Math.round(image.width * scale);
   canvas.height = Math.round(image.height * scale);
   const context = canvas.getContext("2d");
   context?.drawImage(image, 0, 0, canvas.width, canvas.height);
-  if (context !== null) borders.forEach((border) => drawBorder(context, border));
+  if (context !== null) evidences.forEach((evidence) => drawEvidence(context, evidence));
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob === null) reject(new Error("The marked pages could not be made."));
@@ -126,8 +126,8 @@ function nameWithoutEnding(name: string): string {
   return FILE_ENDINGS.includes(name.slice(dot + 1).toLowerCase()) ? name.slice(0, dot) : name;
 }
 
-async function downloadMarkedPages(file: PosPageFile, source: PosPageSource, borders: readonly PosDocumentBorder[]): Promise<void> {
-  const blob = source.kind === "pdf" ? await markedPdf(source.pdf, borders) : await markedImage(source.image, borders);
+async function downloadMarkedPages(file: PosPageFile, source: PosPageSource, evidences: readonly PosDocumentEvidence[]): Promise<void> {
+  const blob = source.kind === "pdf" ? await markedPdf(source.pdf, evidences) : await markedImage(source.image, evidences);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

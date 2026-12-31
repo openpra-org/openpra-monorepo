@@ -6,7 +6,7 @@ import {
   type PosScreeningRecord,
   type PosTemperatureRange,
   type PosDocumentation,
-  type PosDocumentBorder,
+  type PosDocumentEvidence,
   type RadioactiveSource,
   type RadionuclideTransportBarrier,
   OperatingMode,
@@ -389,7 +389,7 @@ const REVIEW_COMMENTS = [
   },
 ];
 
-const documentBorders: PosDocumentBorder[] = [
+const documentEvidences: PosDocumentEvidence[] = [
   { uuid: "DB-01", number: 1, documentId: "DOC-01", page: 21, region: { x: 0.1174, y: 0.5808, width: 0.7647, height: 0.0214 }, inputs: ["THERMAL_POWER"] },
   { uuid: "DB-02", number: 2, documentId: "DOC-01", page: 21, region: { x: 0.1174, y: 0.7514, width: 0.7647, height: 0.0411 }, inputs: ["TEMPERATURE"] },
 ];
@@ -448,7 +448,7 @@ const POS_ANALYSIS: PlantOperatingStatesAnalysis = {
   modelUncertainty,
   preOperationalAssumptions,
   documentation,
-  documentBorders,
+  documentEvidences,
   configurationControlRecordId: "cc-2026.04.18-001",
   decayHeatOperatingDays: 540,
   decayHeatCurve: {

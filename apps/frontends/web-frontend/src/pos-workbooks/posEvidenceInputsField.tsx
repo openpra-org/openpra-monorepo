@@ -1,20 +1,20 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { type PosBorderInput } from "interfaces-mef-types/pos/plant-operating-state-analysis";
-import { BORDER_INPUT_GROUPS, BORDER_INPUT_NAMES, borderInputsText } from "./posDocumentBorders";
+import { type PosEvidenceInput } from "interfaces-mef-types/pos/plant-operating-state-analysis";
+import { EVIDENCE_INPUT_GROUPS, EVIDENCE_INPUT_NAMES, evidenceInputsText } from "./posDocumentEvidences";
 import { usePosDismiss } from "./usePosDismiss";
 
-interface PosBorderInputsFieldProps {
+interface PosEvidenceInputsFieldProps {
   label: string;
-  inputs: readonly PosBorderInput[];
-  onToggle: (input: PosBorderInput, supported: boolean) => void;
+  inputs: readonly PosEvidenceInput[];
+  onToggle: (input: PosEvidenceInput, supported: boolean) => void;
 }
 
 const GAP = 4;
 
 const WINDOW_MARGIN = 8;
 
-const COLUMNS = [BORDER_INPUT_GROUPS.slice(0, 2), BORDER_INPUT_GROUPS.slice(2)];
+const COLUMNS = [EVIDENCE_INPUT_GROUPS.slice(0, 2), EVIDENCE_INPUT_GROUPS.slice(2)];
 
 function listPlace(button: HTMLElement, list: HTMLElement): CSSProperties {
   const { top, right, bottom } = button.getBoundingClientRect();
@@ -30,13 +30,13 @@ function listPlace(button: HTMLElement, list: HTMLElement): CSSProperties {
   };
 }
 
-function PosBorderInputsField({ label, inputs, onToggle }: PosBorderInputsFieldProps): JSX.Element {
+function PosEvidenceInputsField({ label, inputs, onToggle }: PosEvidenceInputsFieldProps): JSX.Element {
   const [host, setHost] = useState<Element>();
   const [place, setPlace] = useState<CSSProperties>({});
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const text = borderInputsText(inputs);
+  const text = evidenceInputsText(inputs);
   const isOpen = host !== undefined;
 
   function onButtonClick(event: MouseEvent<HTMLButtonElement>): void {
@@ -100,7 +100,7 @@ function PosBorderInputsField({ label, inputs, onToggle }: PosBorderInputsFieldP
         {text.length === 0 ? <span className="pos-openbarriers__none">None</span> : text}
       </button>
       {host !== undefined && createPortal(
-        <div id={listId} ref={list} className="pos-borderinputs" style={place} role="group" aria-label={label} onClick={(event) => event.stopPropagation()} onKeyDown={onListKeyDown}>
+        <div id={listId} ref={list} className="pos-evidenceinputs" style={place} role="group" aria-label={label} onClick={(event) => event.stopPropagation()} onKeyDown={onListKeyDown}>
           {COLUMNS.map((groups) => (
             <div key={groups[0].step}>
               {groups.map((group) => (
@@ -109,7 +109,7 @@ function PosBorderInputsField({ label, inputs, onToggle }: PosBorderInputsFieldP
                   {group.inputs.map((input) => (
                     <label key={input}>
                       <input type="checkbox" checked={inputs.includes(input)} onChange={(event) => onToggle(input, event.target.checked)} />
-                      {BORDER_INPUT_NAMES[input]}
+                      {EVIDENCE_INPUT_NAMES[input]}
                     </label>
                   ))}
                 </fieldset>
@@ -123,4 +123,4 @@ function PosBorderInputsField({ label, inputs, onToggle }: PosBorderInputsFieldP
   );
 }
 
-export { PosBorderInputsField };
+export { PosEvidenceInputsField };

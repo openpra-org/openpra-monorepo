@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
-import { type PosBorderRegion, type PosDocumentBorder } from "interfaces-mef-types/pos/plant-operating-state-analysis";
+import { type PosEvidenceRegion, type PosDocumentEvidence } from "interfaces-mef-types/pos/plant-operating-state-analysis";
 import {
-  BORDER_HANDLES,
+  EVIDENCE_HANDLES,
   CHIP_HEIGHT,
-  borderAt,
+  evidenceAt,
   isInside,
   isLargeEnough,
   movedRegion,
@@ -11,13 +11,13 @@ import {
   regionBetween,
   resizedRegion,
   savedRegion,
-  type PosBorderHandle,
+  type PosEvidenceHandle,
   type PosPagePoint,
-} from "./posBorderRegions";
+} from "./posEvidenceRegions";
 import { drawPage, pageSize, type PosPageSource } from "./posDocumentPages";
 
 interface PosPageTarget {
-  region?: PosBorderRegion;
+  region?: PosEvidenceRegion;
   isFoundText?: boolean;
 }
 
@@ -26,23 +26,23 @@ interface PosPageShape {
   ratio: number;
 }
 
-type PosBorderAction =
+type PosEvidenceAction =
   | { kind: "draw" }
-  | { kind: "move"; border: PosDocumentBorder; byNumber: boolean }
-  | { kind: "resize"; border: PosDocumentBorder; handle: PosBorderHandle };
+  | { kind: "move"; evidence: PosDocumentEvidence; byNumber: boolean }
+  | { kind: "resize"; evidence: PosDocumentEvidence; handle: PosEvidenceHandle };
 
-interface PosBorderDrag {
+interface PosEvidenceDrag {
   pointerId: number;
-  action: PosBorderAction;
+  action: PosEvidenceAction;
   start: PosPagePoint;
   pressed: PosPagePoint;
   last: PosPagePoint;
   isMoved: boolean;
 }
 
-interface PosBorderPreview {
-  action: PosBorderAction;
-  region: PosBorderRegion;
+interface PosEvidencePreview {
+  action: PosEvidenceAction;
+  region: PosEvidenceRegion;
 }
 
 interface PosDocumentPageProps {
@@ -51,24 +51,24 @@ interface PosDocumentPageProps {
   page: number;
   zoom: number;
   target: PosPageTarget;
-  borders: readonly PosDocumentBorder[];
+  evidences: readonly PosDocumentEvidence[];
   selectedId: string | undefined;
   editable: boolean;
   onPress: () => void;
   onSelect: (uuid: string | undefined) => void;
-  onDraw: (region: PosBorderRegion) => void;
-  onChange: (uuid: string, region: PosBorderRegion) => void;
+  onDraw: (region: PosEvidenceRegion) => void;
+  onChange: (uuid: string, region: PosEvidenceRegion) => void;
   onRemove: (uuid: string) => void;
 }
 
-interface BorderBoxProps {
-  border: PosDocumentBorder;
+interface EvidenceBoxProps {
+  evidence: PosDocumentEvidence;
   width: number;
   height: number;
   isSelected: boolean;
   editable: boolean;
-  onNumberPress: (event: PointerEvent<HTMLElement>, border: PosDocumentBorder) => void;
-  onHandlePress: (event: PointerEvent<HTMLElement>, border: PosDocumentBorder, handle: PosBorderHandle) => void;
+  onNumberPress: (event: PointerEvent<HTMLElement>, evidence: PosDocumentEvidence) => void;
+  onHandlePress: (event: PointerEvent<HTMLElement>, evidence: PosDocumentEvidence, handle: PosEvidenceHandle) => void;
 }
 
 const LETTER_PAGE_RATIO = 11 / 8.5;
@@ -111,15 +111,15 @@ function useInnerWidth(element: RefObject<HTMLElement>): number {
   return width;
 }
 
-function changedRegion(action: PosBorderAction, start: PosPagePoint, end: PosPagePoint): PosBorderRegion {
+function changedRegion(action: PosEvidenceAction, start: PosPagePoint, end: PosPagePoint): PosEvidenceRegion {
   const shift = { x: end.x - start.x, y: end.y - start.y };
   switch (action.kind) {
     case "draw":
       return regionBetween(start, end);
     case "move":
-      return movedRegion(action.border.region, shift);
+      return movedRegion(action.evidence.region, shift);
     case "resize":
-      return resizedRegion(action.border.region, action.handle, shift);
+      return resizedRegion(action.evidence.region, action.handle, shift);
   }
 }
 
@@ -163,26 +163,26 @@ function PageImage({ source, page, width }: { source: PosPageSource; page: numbe
   );
 }
 
-function BorderBox({ border, width, height, isSelected, editable, onNumberPress, onHandlePress }: BorderBoxProps): JSX.Element {
-  const { number, region } = border;
-  const chip = numberChip(border, height / width, Math.max(1, SMALLEST_CHIP / (CHIP_HEIGHT * width)));
+function EvidenceBox({ evidence, width, height, isSelected, editable, onNumberPress, onHandlePress }: EvidenceBoxProps): JSX.Element {
+  const { number, region } = evidence;
+  const chip = numberChip(evidence, height / width, Math.max(1, SMALLEST_CHIP / (CHIP_HEIGHT * width)));
   const box = { left: region.x * width, top: region.y * height, width: region.width * width, height: region.height * height };
-  const handles = BORDER_HANDLES.filter((handle) => (handle.x !== 0 || box.width >= HANDLE_ROOM) && (handle.y !== 0 || box.height >= HANDLE_ROOM));
+  const handles = EVIDENCE_HANDLES.filter((handle) => (handle.x !== 0 || box.width >= HANDLE_ROOM) && (handle.y !== 0 || box.height >= HANDLE_ROOM));
   return (
     <>
-      <div className={`pos-docborder${isSelected ? " pos-docborder--on" : ""}`} style={box} />
+      <div className={`pos-docevidence${isSelected ? " pos-docevidence--on" : ""}`} style={box} />
       {isSelected && editable && handles.map((handle) => (
         <span
           key={handle.id}
           className={`pos-dochandle pos-dochandle--${handle.id}`}
           style={{ left: box.left + (box.width * (handle.x + 1)) / 2, top: box.top + (box.height * (handle.y + 1)) / 2 }}
-          onPointerDown={(event) => onHandlePress(event, border, handle)}
+          onPointerDown={(event) => onHandlePress(event, evidence, handle)}
         />
       ))}
       <span
         className="pos-docnumber pos-docnumber--page"
         style={{ left: chip.x * width, top: chip.y * width, width: chip.width * width, height: chip.height * width, fontSize: chip.height * width * NUMBER_SHARE }}
-        onPointerDown={(event) => onNumberPress(event, border)}
+        onPointerDown={(event) => onNumberPress(event, evidence)}
       >
         {number}
       </span>
@@ -190,12 +190,12 @@ function BorderBox({ border, width, height, isSelected, editable, onNumberPress,
   );
 }
 
-function PosDocumentPage({ view, source, page, zoom, target, borders, selectedId, editable, onPress, onSelect, onDraw, onChange, onRemove }: PosDocumentPageProps): JSX.Element {
+function PosDocumentPage({ view, source, page, zoom, target, evidences, selectedId, editable, onPress, onSelect, onDraw, onChange, onRemove }: PosDocumentPageProps): JSX.Element {
   const sheet = useRef<HTMLDivElement>(null);
-  const drag = useRef<PosBorderDrag>();
+  const drag = useRef<PosEvidenceDrag>();
   const center = useRef<PosPagePoint>({ x: 0.5, y: 0 });
   const shownPage = useRef<number>();
-  const [preview, setPreview] = useState<PosBorderPreview>();
+  const [preview, setPreview] = useState<PosEvidencePreview>();
   const shape = usePageShape(source, page);
   const room = useInnerWidth(view);
   const width = Math.round((room * zoom) / 100);
@@ -203,7 +203,7 @@ function PosDocumentPage({ view, source, page, zoom, target, borders, selectedId
   const isKnown = shape?.page === page && width > 0;
   const isDragging = preview !== undefined;
   const isMoving = isDragging && preview.action.kind !== "draw";
-  const selected = borders.find(({ uuid }) => uuid === selectedId);
+  const selected = evidences.find(({ uuid }) => uuid === selectedId);
 
   useLayoutEffect(() => {
     const area = view.current;
@@ -263,7 +263,7 @@ function PosDocumentPage({ view, source, page, zoom, target, borders, selectedId
     setPreview({ action, region: changedRegion(action, start, pagePoint(last)) });
   }
 
-  function press(event: PointerEvent<HTMLElement>, action: PosBorderAction): void {
+  function press(event: PointerEvent<HTMLElement>, action: PosEvidenceAction): void {
     if (event.button !== 0 || !event.isPrimary || !isKnown) return;
     event.stopPropagation();
     sheet.current?.setPointerCapture(event.pointerId);
@@ -274,7 +274,7 @@ function PosDocumentPage({ view, source, page, zoom, target, borders, selectedId
 
   function pressPage(event: PointerEvent<HTMLElement>): void {
     const isOnSelected = selected !== undefined && isInside(selected.region, pagePoint({ x: event.clientX, y: event.clientY }), slack());
-    press(event, isOnSelected ? { kind: "move", border: selected, byNumber: false } : { kind: "draw" });
+    press(event, isOnSelected ? { kind: "move", evidence: selected, byNumber: false } : { kind: "draw" });
   }
 
   function slack(): PosPagePoint {
@@ -294,12 +294,12 @@ function PosDocumentPage({ view, source, page, zoom, target, borders, selectedId
     const { action, start, isMoved } = drag.current;
     endDrag();
     if (!isMoved) {
-      if (action.kind === "draw" || (action.kind === "move" && !action.byNumber)) onSelect(borderAt(borders, start, slack())?.uuid);
+      if (action.kind === "draw" || (action.kind === "move" && !action.byNumber)) onSelect(evidenceAt(evidences, start, slack())?.uuid);
       return;
     }
     if (!editable) return;
     const region = changedRegion(action, start, pagePoint({ x: event.clientX, y: event.clientY }));
-    if (action.kind !== "draw") onChange(action.border.uuid, savedRegion(region));
+    if (action.kind !== "draw") onChange(action.evidence.uuid, savedRegion(region));
     else if (isLargeEnough(region)) onDraw(savedRegion(region));
   }
 
@@ -313,8 +313,8 @@ function PosDocumentPage({ view, source, page, zoom, target, borders, selectedId
     if (editable && selected !== undefined && (event.key === "Delete" || event.key === "Backspace")) onRemove(selected.uuid);
   }
 
-  const previewed = preview === undefined || preview.action.kind === "draw" ? undefined : { ...preview.action.border, region: preview.region };
-  const shown = borders.map((border) => (border.uuid === previewed?.uuid ? previewed : border));
+  const previewed = preview === undefined || preview.action.kind === "draw" ? undefined : { ...preview.action.evidence, region: preview.region };
+  const shown = evidences.map((evidence) => (evidence.uuid === previewed?.uuid ? previewed : evidence));
 
   return (
     <div ref={view} className="pos-docview" tabIndex={0} role="group" aria-label="Page view" onScroll={onScroll} onKeyDown={onKeyDown}>
@@ -331,23 +331,23 @@ function PosDocumentPage({ view, source, page, zoom, target, borders, selectedId
         {isKnown && target.isFoundText === true && target.region !== undefined && (
           <div className="pos-docsheet__found" style={{ left: target.region.x * width, top: target.region.y * height, width: target.region.width * width, height: target.region.height * height }} />
         )}
-        {isKnown && shown.map((border) => (
-          <BorderBox
-            key={border.uuid}
-            border={border}
+        {isKnown && shown.map((evidence) => (
+          <EvidenceBox
+            key={evidence.uuid}
+            evidence={evidence}
             width={width}
             height={height}
-            isSelected={border.uuid === selectedId}
+            isSelected={evidence.uuid === selectedId}
             editable={editable}
             onNumberPress={(event, pressed) => {
               onSelect(pressed.uuid);
-              press(event, { kind: "move", border: pressed, byNumber: true });
+              press(event, { kind: "move", evidence: pressed, byNumber: true });
             }}
-            onHandlePress={(event, pressed, handle) => press(event, { kind: "resize", border: pressed, handle })}
+            onHandlePress={(event, pressed, handle) => press(event, { kind: "resize", evidence: pressed, handle })}
           />
         ))}
         {preview?.action.kind === "draw" && (
-          <div className="pos-docborder" style={{ left: preview.region.x * width, top: preview.region.y * height, width: preview.region.width * width, height: preview.region.height * height }} />
+          <div className="pos-docevidence" style={{ left: preview.region.x * width, top: preview.region.y * height, width: preview.region.width * width, height: preview.region.height * height }} />
         )}
       </div>
     </div>

@@ -13,7 +13,7 @@ The data contract is `apps/interfaces/mef-types/pos/plant-operating-state-analys
 | 02 States | Operating states, Decay heat curve, Assumptions | `plantOperatingStates`, `screeningRecords`, `decayHeatCurve`, `preOperationalAssumptions` |
 | 03 Durations | Outage types, Hours of each state | `outageTypes`, `restOfYearStateId` |
 | 04 Uncertainty | Uncertain inputs, Range of each state, Effect on the risk | `uncertainInputs` |
-| 05 Draft | Report, documents and submission for review | `documentation`, `plantStage`, `documentBorders` |
+| 05 Draft | Report, documents and submission for review | `documentation`, `plantStage`, `documentEvidences` |
 | 06 Review | Workbook roster, All review comments, Signature of the reviewer | `internalReviewComments`, `workflowState`, backend records |
 | 07 Approval | State of the workflow, What is being attested, Signatures, After the approval | `workflowState`, `version`, backend records |
 
@@ -50,16 +50,16 @@ The data contract is `apps/interfaces/mef-types/pos/plant-operating-state-analys
 - Only an input with a parameter that fits its mean counts.
 - The effect of the ranges on the risk is not supported yet.
 
-## Step 05 borders in documents
+## Step 05 evidences in documents
 
 - The "Upload" button shows only to a person who can edit the draft.
-- "Edit" opens an uploaded PDF or image, and a drag on the page draws a border.
-- A border has a number, a page, a region and the inputs of Steps 01 to 04 that it supports.
+- "Edit" opens an uploaded PDF or image, and a drag on the page marks an evidence.
+- An evidence has a number, a page, a region and the inputs of Steps 01 to 04 that it supports.
 - The region is a fraction of the page, so it fits each zoom and each screen.
 - The page is the page of the file, not the number that is printed on it.
-- "Download marked pages" makes a file that has only the pages with borders.
-- For an operational plant, POS-A4 needs a border for an input of Step 02, and POS-C5 needs a border for an input of Step 03.
-- The removal of a document also removes its borders.
+- "Download marked pages" makes a file that has only the pages with evidences.
+- For an operational plant, POS-A4 needs an evidence for an input of Step 02, and POS-C5 needs an evidence for an input of Step 03.
+- The removal of a document also removes its evidences.
 
 ## Step 06 review
 
